@@ -66,13 +66,16 @@ jobs:
               ti._run_ai = AsyncMock()
               user = SimpleNamespace(id=42, is_bot=False)
               chat = SimpleNamespace(id=-100123456789, type=ChatType.GROUP)
+              sent_updates = []
               for text_value, caption_value in (("سلام گروه", None), (None, "این هم کپشن عکس")):
                   message = SimpleNamespace(text=text_value, caption=caption_value, reply_to_message=None)
                   update = SimpleNamespace(effective_message=message, effective_user=user, effective_chat=chat)
                   context = SimpleNamespace(bot=SimpleNamespace(username="foxyai_1bot", id=99))
+                  sent_updates.append(update)
                   await ti.text_chat(update, context)
               assert ti._run_ai.await_count == 2, "plain group text and media captions should both reach AI"
-              assert ti._run_ai.await_args_list[0].args == (update.__class__(effective_message=message, effective_user=user, effective_chat=chat), "سلام گروه") if False else True
+              assert ti._run_ai.await_args_list[0].args == (sent_updates[0], "سلام گروه")
+              assert ti._run_ai.await_args_list[1].args == (sent_updates[1], "این هم کپشن عکس")
 
           asyncio.run(verify_group_always_on())
           soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
