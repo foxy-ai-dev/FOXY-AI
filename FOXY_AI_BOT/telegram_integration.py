@@ -281,9 +281,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     text = raw_text.strip()
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        # Keep the moderation filters, but the AI itself is always available.
-        if await _moderate_group_message(update, context):
-            return
+        # Keep moderation filters when storage/API are healthy, but a filter
+        # failure must never silently block the always-on AI reply.
+        try:
+            if await _moderate_group_message(update, context):
+                return
+        except Exception:
+            logger.exception("Telegram group moderation check failed; continuing with AI reply")
         if text.startswith("/"):
             return
         await _run_ai(update, text, group_mode=True)
