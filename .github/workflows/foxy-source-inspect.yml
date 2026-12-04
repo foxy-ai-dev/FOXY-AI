@@ -35,14 +35,32 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: |
           python - <<'PY'
+          import asyncio
           import telegram
           from telegram.ext import Application
-          from telegram_integration import telegram_application
+          import telegram_integration as ti
+
           assert telegram.__version__.startswith("22.")
-          assert isinstance(telegram_application, Application)
-          assert telegram_application.handlers
+          assert isinstance(ti.telegram_application, Application)
+          assert ti.telegram_application.handlers
+          assert ti._has_foxy_mention("فاکسی AI")
+          assert ti._has_foxy_mention("سلام، FOXY AI")
+          assert ti._strip_foxy_mention("فاکسی AI سلام") == "سلام"
+          assert ti._has_foxy_mention("@foxyai_1bot", "foxyai_1bot")
+          assert ti._strip_foxy_mention("@foxyai_1bot سلام", "foxyai_1bot") == "سلام"
+
+          async def verify_group_sleep():
+              ti._GROUP_WAKE_SECONDS = 0.02
+              chat_id = -100123456789
+              assert ti._refresh_group_session(chat_id) is True
+              assert ti._refresh_group_session(chat_id) is False
+              await asyncio.sleep(0.05)
+              assert chat_id not in ti._GROUP_WAKE_GENERATIONS
+
+          asyncio.run(verify_group_sleep())
           print("python-telegram-bot:", telegram.__version__)
-          print("Registered Telegram handlers:", sum(len(x) for x in telegram_application.handlers.values()))
+          print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
+          print("FOXY AI group wake/sleep checks: passed")
           PY
 
       - name: Upload source bundle
