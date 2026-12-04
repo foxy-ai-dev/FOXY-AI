@@ -336,8 +336,13 @@ async def telegram_webhook(secret: str, request: Request):
         if await block_unjoined_telegram_update(update, telegram_application.bot):
             logger.info("Telegram update blocked by private-chat membership gate: update_id=%s", update_id)
             return {"ok": True, "blocked": True}
-        await telegram_application.process_update(update)
-        logger.info("Telegram update dispatched: update_id=%s", update_id)
+
+        # A webhook must acknowledge Telegram immediately. Running the AI
+        # handler inside this HTTP request can take several seconds and cause
+        # Telegram/Render 502 timeouts. Queue the update for PTB's running
+        # dispatcher instead; the dispatcher processes it asynchronously.
+        telegram_application.update_queue.put_nowait(update)
+        logger.info("Telegram update queued: update_id=%s", update_id)
         return {"ok": True}
     except HTTPException:
         raise
