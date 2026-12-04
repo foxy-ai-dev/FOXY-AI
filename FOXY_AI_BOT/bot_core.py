@@ -508,15 +508,6 @@ async def joke(message):
 @bot.on_message(commands=["ask", "ai"])
 async def ask(message):
     prompt = _args(message)
-    if _is_group(message):
-        chat_id = _chat_id(message)
-        if _has_foxy_mention(prompt):
-            is_new_session = _refresh_group_session(chat_id)
-            prompt = _strip_foxy_mention(prompt)
-            if is_new_session:
-                await message.reply("بله، چی کارم داری؟ 🦊")
-        elif chat_id not in _GROUP_WAKE_GENERATIONS:
-            return
     if not prompt:
         await message.reply("مثال: /ask چرا آسمان آبی است؟")
         return
