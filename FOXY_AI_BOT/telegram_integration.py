@@ -159,7 +159,18 @@ async def _run_ai(update: Update, prompt: str, *, search_context: str = "", grou
         await message.reply_text("سؤالت را بعد از دستور بنویس. مثال: /ask چرا آسمان آبی است؟")
         return
 
-    status_message = await message.reply_text("🤔 در حال فکر کردن...")
+    started_at = time.monotonic()
+    status_message = None
+    # A missing send permission must not prevent AI processing. Try the
+    # progress message, but always continue to the final-answer attempt.
+    try:
+        status_message = await message.reply_text("🤔 در حال فکر کردن...")
+    except TelegramError as exc:
+        logger.warning(
+            "Telegram progress message could not be sent (chat_type=%s, error=%s); continuing",
+            chat.type, type(exc).__name__,
+        )
+
     final_text = ""
     try:
         final_text = await ai_answer(
@@ -179,20 +190,36 @@ async def _run_ai(update: Update, prompt: str, *, search_context: str = "", grou
         logger.exception("Unexpected Telegram AI error")
         final_text = "⚠️ پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
 
-    final_text = final_text[:15000]
+    final_text = (final_text or "پاسخی از سرویس هوش مصنوعی دریافت نشد.").strip()[:15000]
     edited = False
-    try:
-        await status_message.edit_text(final_text[:3900], disable_web_page_preview=True)
-        edited = True
-    except TelegramError:
+    if status_message is not None:
         try:
-            await status_message.delete()
-        except TelegramError:
-            pass
+            await status_message.edit_text(final_text[:3900], disable_web_page_preview=True)
+            edited = True
+        except TelegramError as exc:
+            logger.warning("Telegram progress message edit failed (%s); sending a new reply", type(exc).__name__)
+            try:
+                await status_message.delete()
+            except TelegramError:
+                pass
+
     if not edited:
-        await _reply_long(message, final_text)
+        try:
+            await _reply_long(message, final_text)
+        except TelegramError:
+            logger.exception("Telegram final AI reply could not be sent (chat_type=%s)", chat.type)
+            raise
     elif len(final_text) > 3900:
-        await _reply_long(message, final_text[3900:])
+        try:
+            await _reply_long(message, final_text[3900:])
+        except TelegramError:
+            logger.exception("Telegram remaining AI reply could not be sent (chat_type=%s)", chat.type)
+            raise
+
+    logger.info(
+        "Telegram AI response completed: chat_type=%s group_mode=%s elapsed_seconds=%.2f",
+        chat.type, group_mode, time.monotonic() - started_at,
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -281,10 +308,15 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     text = raw_text.strip()
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        logger.info(
+            "Telegram group text handler matched: has_text=%s has_caption=%s",
+            bool(message.text), bool(message.caption),
+        )
         # Keep moderation filters when storage/API are healthy, but a filter
         # failure must never silently block the always-on AI reply.
         try:
             if await _moderate_group_message(update, context):
+                logger.info("Telegram group message removed by an enabled moderation filter")
                 return
         except Exception:
             logger.exception("Telegram group moderation check failed; continuing with AI reply")
@@ -1012,7 +1044,9 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
 def build_telegram_application() -> Application | None:
     if not TELEGRAM_BOT_TOKEN:
         return None
-    application = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
+    # Process several group messages concurrently so one slow AI response
+    # does not block every other incoming update.
+    application = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).concurrent_updates(16).build()
     commands: Iterable[tuple[str, object]] = [
         ("start", start),
         ("verify", verify),
@@ -1069,6 +1103,17 @@ def build_telegram_application() -> Application | None:
         application.add_handler(CommandHandler(name, handler))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, group_welcome))
     application.add_handler(MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, text_chat))
+
+    async def _handle_telegram_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        error = context.error
+        if error is not None:
+            logger.error(
+                "Unhandled Telegram update handler error: %s",
+                type(error).__name__,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+
+    application.add_error_handler(_handle_telegram_error)
     return application
 
 
