@@ -5,7 +5,6 @@ while keeping Telegram-specific user/chat identifiers separate.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -63,60 +62,10 @@ from storage import (
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
-_GROUP_WAKE_SECONDS = 55.0
-_GROUP_WAKE_GENERATIONS: dict[int, int] = {}
-_GROUP_WAKE_TASKS: dict[int, asyncio.Task] = {}
-_FOXY_NAME_RE = re.compile(r"(?:فاکسی\s*(?:AI|ای\s*آی)|FOXY\s*AI|@foxyai(?:_bot|_1bot)?)", re.IGNORECASE)
 _GROUP_LINK_RE = re.compile(r"(?:https?://|www\.|t\.me/|telegram\.me/)", re.IGNORECASE)
 _GROUP_RECENT: dict[tuple[int, int], deque[tuple[float, str]]] = defaultdict(deque)
 _ADMIN_CACHE: dict[tuple[int, int], tuple[float, bool]] = {}
 _ADMIN_CACHE_TTL = 12.0
-
-
-def _has_foxy_mention(text: str, bot_username: str = "") -> bool:
-    normalized = str(text or "").replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ").replace("\u200f", "")
-    if _FOXY_NAME_RE.search(normalized):
-        return True
-    username = str(bot_username or "").lstrip("@")
-    return bool(username and ("@" + username).casefold() in normalized.casefold())
-
-
-def _strip_foxy_mention(text: str, bot_username: str = "") -> str:
-    normalized = str(text or "").replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ").replace("\u200f", "")
-    cleaned = _FOXY_NAME_RE.sub(" ", normalized)
-    username = str(bot_username or "").lstrip("@")
-    if username:
-        cleaned = re.sub(re.escape("@" + username), " ", cleaned, flags=re.IGNORECASE)
-    return re.sub(r"^[\s,:،!؟?؛.\-]+|[\s,:،!؟?؛.\-]+$", "", cleaned).strip()
-
-
-async def _expire_group_session(chat_id: int, generation: int) -> None:
-    try:
-        await asyncio.sleep(_GROUP_WAKE_SECONDS)
-    except asyncio.CancelledError:
-        return
-    if _GROUP_WAKE_GENERATIONS.get(chat_id) == generation:
-        _GROUP_WAKE_GENERATIONS.pop(chat_id, None)
-        _GROUP_WAKE_TASKS.pop(chat_id, None)
-        logger.info("FOXY AI returned to sleep in Telegram group")
-
-
-def _refresh_group_session(chat_id: int) -> bool:
-    was_active = chat_id in _GROUP_WAKE_GENERATIONS
-    generation = _GROUP_WAKE_GENERATIONS.get(chat_id, 0) + 1
-    _GROUP_WAKE_GENERATIONS[chat_id] = generation
-    previous = _GROUP_WAKE_TASKS.get(chat_id)
-    if previous and not previous.done():
-        previous.cancel()
-    _GROUP_WAKE_TASKS[chat_id] = asyncio.create_task(_expire_group_session(chat_id, generation))
-    return not was_active
-
-
-def _is_reply_to_foxy(message, bot) -> bool:
-    replied = getattr(message, "reply_to_message", None)
-    sender = getattr(replied, "from_user", None) if replied else None
-    bot_id = getattr(bot, "id", None)
-    return bool(sender and bot_id is not None and getattr(sender, "id", None) == bot_id)
 
 
 def _telegram_user_key(user_id: int) -> int:
@@ -338,20 +287,10 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     text = raw_text.strip()
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        # Keep the moderation filters, but the AI itself is always available.
         if await _moderate_group_message(update, context):
             return
-        username = getattr(context.bot, "username", "")
-        mentioned = _has_foxy_mention(text, username) or _is_reply_to_foxy(message, context.bot)
-        was_active = chat.id in _GROUP_WAKE_GENERATIONS
-        if mentioned:
-            is_new_session = _refresh_group_session(chat.id)
-            prompt = _strip_foxy_mention(text, username) if _has_foxy_mention(text, username) else text
-            if is_new_session:
-                await message.reply_text("بله، چی کارم داری؟ 🦊")
-            if prompt:
-                await _run_ai(update, prompt)
-            return
-        if not was_active or text.startswith("/"):
+        if text.startswith("/"):
             return
         await _run_ai(update, text)
         return
