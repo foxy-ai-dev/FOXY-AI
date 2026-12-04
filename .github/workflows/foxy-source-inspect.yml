@@ -206,6 +206,7 @@ jobs:
           asyncio.run(verify_group_prompt_override())
           soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
           web_source = Path("web_app.py").read_text(encoding="utf-8")
+          requirements_source = Path("requirements.txt").read_text(encoding="utf-8")
           assert "_GROUP_WAKE_GENERATIONS" not in soroush_source
           assert "_GROUP_WAKE_GENERATIONS" not in Path("telegram_integration.py").read_text(encoding="utf-8")
           assert 'if chat_type not in {"private", "user"}:' in web_source
@@ -213,6 +214,8 @@ jobs:
           assert "telegram_application.update_queue.put_nowait(update)" in web_source
           assert "can_read_all_group_messages" in web_source
           assert "can_join_groups" in web_source
+          assert 'telemetry={"tracing": False, "metrics": False, "logs": False}' in web_source
+          assert "fastapi>=0.143,<1" in requirements_source
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
           print("Always-on group text/caption and AI prompt override checks: passed")
