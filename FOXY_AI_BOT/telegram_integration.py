@@ -240,7 +240,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     ):
         await message.reply_text(_required_channel_text(), disable_web_page_preview=True)
         return
-    owner_text = "\n\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
+    chat = update.effective_chat
+    if chat and chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        if context.args and context.args[0].strip().lower() == "download":
+            await message.reply_text(
+                "✅ FOXY AI به این گروه اضافه شد.\n\n"
+                "برای دانلود یک فایل، روی پیام حاوی عکس، ویدئو، صدا یا فایل ریپلای کن "
+                "و دستور /download را بفرست. سقف دریافت فعلی ۲۰ مگابایت است."
+            )
+        else:
+            await message.reply_text(
+                "🦊 سلام! FOXY AI به گروه اضافه شد. برای راهنما /grouphelp و "
+                "برای دانلود فایل با ریپلای /download را بفرست."
+            )
+        return
+
+    owner_text = "\\n\\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
     await message.reply_text(
         "سلام! من 🦊 FOXY AI هستم.\n\n"
         "می‌توانی همین‌جا با من گفتگو کنی، سؤال بپرسی، جست‌وجو کنی و از ابزارهای آموزشی استفاده کنی.\n"
