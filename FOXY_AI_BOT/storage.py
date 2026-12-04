@@ -88,6 +88,10 @@ def init_db() -> None:
                 chat_id TEXT PRIMARY KEY,
                 antilink INTEGER NOT NULL DEFAULT 0,
                 antispam INTEGER NOT NULL DEFAULT 0,
+                antirepeat INTEGER NOT NULL DEFAULT 0,
+                welcome_enabled INTEGER NOT NULL DEFAULT 0,
+                welcome_text TEXT NOT NULL DEFAULT '',
+                bad_words TEXT NOT NULL DEFAULT '',
                 rules TEXT NOT NULL DEFAULT ''
             )""",
             """CREATE TABLE IF NOT EXISTS warnings (
@@ -139,6 +143,13 @@ def init_db() -> None:
         ]
         with _connect() as db:
             for statement in statements:
+                db.execute(statement)
+            for statement in (
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS antirepeat INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_enabled INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_text TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS bad_words TEXT NOT NULL DEFAULT ''",
+            ):
                 db.execute(statement)
         return
 
@@ -215,6 +226,16 @@ def init_db() -> None:
             );
             """
         )
+        existing_columns = {row[1] for row in db.execute("PRAGMA table_info(group_settings)").fetchall()}
+        migrations = {
+            "antirepeat": "INTEGER NOT NULL DEFAULT 0",
+            "welcome_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "welcome_text": "TEXT NOT NULL DEFAULT ''",
+            "bad_words": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column, definition in migrations.items():
+            if column not in existing_columns:
+                db.execute(f"ALTER TABLE group_settings ADD COLUMN {column} {definition}")
 
 
 def add_memory(user_id: int, note: str) -> None:
@@ -299,7 +320,7 @@ def get_group_settings(chat_id: str) -> dict[str, Any]:
 
 
 def set_group_setting(chat_id: str, key: str, value: Any) -> None:
-    if key not in {"antilink", "antispam", "rules"}:
+    if key not in {"antilink", "antispam", "antirepeat", "welcome_enabled", "welcome_text", "bad_words", "rules"}:
         raise ValueError("Invalid group setting")
     with _connect() as db:
         _ensure_group(db, chat_id)
