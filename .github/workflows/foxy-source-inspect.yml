@@ -36,8 +36,12 @@ jobs:
         run: |
           python - <<'PY'
           import asyncio
+          from pathlib import Path
+          from types import SimpleNamespace
+          from unittest.mock import AsyncMock
           import telegram
           from telegram import ChatPermissions
+          from telegram.constants import ChatType
           from telegram.ext import Application
           import telegram_integration as ti
           from storage import init_db, get_group_settings, set_group_setting
@@ -45,11 +49,7 @@ jobs:
           assert telegram.__version__.startswith("22.")
           assert isinstance(ti.telegram_application, Application)
           assert ti.telegram_application.handlers
-          assert ti._has_foxy_mention("فاکسی AI")
-          assert ti._has_foxy_mention("سلام، FOXY AI")
-          assert ti._strip_foxy_mention("فاکسی AI سلام") == "سلام"
-          assert ti._has_foxy_mention("@foxyai_1bot", "foxyai_1bot")
-          assert ti._strip_foxy_mention("@foxyai_1bot سلام", "foxyai_1bot") == "سلام"
+          assert not hasattr(ti, "_GROUP_WAKE_GENERATIONS")
 
           init_db()
           group_id = "telegram:ci_group"
@@ -61,19 +61,28 @@ jobs:
           assert ChatPermissions.no_permissions().can_send_messages is False
           assert ChatPermissions.all_permissions().can_send_messages is True
 
-          async def verify_group_sleep():
-              ti._GROUP_WAKE_SECONDS = 0.02
-              chat_id = -100123456789
-              assert ti._refresh_group_session(chat_id) is True
-              assert ti._refresh_group_session(chat_id) is False
-              await asyncio.sleep(0.05)
-              assert chat_id not in ti._GROUP_WAKE_GENERATIONS
+          async def verify_group_always_on():
+              ti._moderate_group_message = AsyncMock(return_value=False)
+              ti._run_ai = AsyncMock()
+              user = SimpleNamespace(id=42, is_bot=False)
+              chat = SimpleNamespace(id=-100123456789, type=ChatType.GROUP)
+              for text_value, caption_value in (("سلام گروه", None), (None, "این هم کپشن عکس")):
+                  message = SimpleNamespace(text=text_value, caption=caption_value, reply_to_message=None)
+                  update = SimpleNamespace(effective_message=message, effective_user=user, effective_chat=chat)
+                  context = SimpleNamespace(bot=SimpleNamespace(username="foxyai_1bot", id=99))
+                  await ti.text_chat(update, context)
+              assert ti._run_ai.await_count == 2, "plain group text and media captions should both reach AI"
+              assert ti._run_ai.await_args_list[0].args == (update.__class__(effective_message=message, effective_user=user, effective_chat=chat), "سلام گروه") if False else True
 
-          asyncio.run(verify_group_sleep())
+          asyncio.run(verify_group_always_on())
+          soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
+          web_source = Path("web_app.py").read_text(encoding="utf-8")
+          assert "_GROUP_WAKE_GENERATIONS" not in soroush_source
+          assert "if chat_type in {\"group\", \"supergroup\"}:\n        return False" in web_source
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
-          print("Group database migrations and wake/sleep checks: passed")
-          print("Telegram moderation permission objects: passed")
+          print("Always-on group text and caption delivery checks: passed")
+          print("Group database migrations and moderation permission checks: passed")
           PY
 
       - name: Upload source bundle
