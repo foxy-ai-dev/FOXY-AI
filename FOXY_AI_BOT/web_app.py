@@ -195,10 +195,16 @@ async def lifespan(app: FastAPI):
                 try:
                     telegram_me = await telegram_application.bot.get_me()
                     can_read_all = getattr(telegram_me, "can_read_all_group_messages", None)
+                    can_join_groups = getattr(telegram_me, "can_join_groups", None)
                     logger.info(
-                        "Telegram bot identity verified: username=%s can_read_all_group_messages=%s",
-                        telegram_me.username or "unknown", can_read_all,
+                        "Telegram bot identity verified: username=%s can_join_groups=%s "
+                        "can_read_all_group_messages=%s",
+                        telegram_me.username or "unknown", can_join_groups, can_read_all,
                     )
+                    if can_join_groups is False:
+                        logger.warning(
+                            "Telegram group adding is disabled for this bot; enable it with /setjoingroups in BotFather"
+                        )
                     if can_read_all is not True:
                         logger.warning(
                             "Telegram privacy mode may filter ordinary group messages unless "
