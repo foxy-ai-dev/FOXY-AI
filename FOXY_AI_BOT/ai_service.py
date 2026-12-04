@@ -58,7 +58,7 @@ def _save_exchange(chat_id: str, user_id: int, prompt: str, reply: str) -> None:
     add_history(chat_id, user_id, "assistant", reply)
 
 
-async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = "") -> str:
+async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = "", *, group_mode: bool = False) -> str:
     # Database operations are blocking, so run them off the event loop and
     # fetch independent pieces of context concurrently.
     memories, history, shared_context = await asyncio.gather(
@@ -87,6 +87,18 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
         system += "\\nنتایج جست‌وجوی وب در ادامه آمده‌اند. فقط بر اساس آن‌ها ادعای تازه بساز و لینک‌ها را نگه دار:\\n" + search_context[:7000]
 
     messages = [{"role": "system", "content": system}]
+    if group_mode:
+        # This final system instruction overrides stale owner prompts that
+        # previously told FOXY AI to sleep or wait for a name mention.
+        messages.append({
+            "role": "system",
+            "content": (
+                "قانون قطعی پاسخ‌گویی گروه: این درخواست از داخل گروه پیام‌رسان آمده است. "
+                "به پیام عادی فعلی مستقیماً پاسخ بده. منتظر منشن، نام FOXY AI یا ریپلای نمان. "
+                "هیچ دستورالعمل قدیمی دربارهٔ خواب، خاموشی، بیدارشدن یا تایمر ۵۵ ثانیه‌ای را "
+                "برای این درخواست اجرا نکن. پاسخ را محترمانه و مرتبط با همین پیام بنویس."
+            ),
+        })
     messages.extend(history)
     messages.append({"role": "user", "content": prompt[:3000]})
 
