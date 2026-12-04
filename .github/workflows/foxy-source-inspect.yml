@@ -135,7 +135,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip"
+          git add "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip" "FOXY_AI_BOT"
           if ! git diff --cached --quiet; then
             git commit -m "Build FOXY AI for Soroush Plus and Telegram"
             git push
