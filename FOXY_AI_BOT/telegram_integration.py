@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import tempfile
 import time
+from pathlib import Path
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -62,6 +64,9 @@ from storage import (
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
+
+# Hosted Telegram Bot API download limit for bots.
+MAX_TELEGRAM_DOWNLOAD_BYTES = 20 * 1024 * 1024
 _GROUP_LINK_RE = re.compile(r"(?:https?://|www\.|t\.me/|telegram\.me/)", re.IGNORECASE)
 _GROUP_RECENT: dict[tuple[int, int], deque[tuple[float, str]]] = defaultdict(deque)
 _ADMIN_CACHE: dict[tuple[int, int], tuple[float, bool]] = {}
@@ -260,6 +265,119 @@ async def verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await message.reply_text(_required_channel_text(), disable_web_page_preview=True)
 
 
+async def download_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Download a Telegram media attachment from a replied-to group message and repost it."""
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat:
+        return
+    if chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply_text("این دستور فقط داخل گروه‌های تلگرام فعال است.")
+        return
+
+    source_message = message.reply_to_message
+    if source_message is None:
+        await message.reply_text("برای دانلود، روی پیام دارای عکس، ویدئو، فایل یا صدا ریپلای کن و دستور /download را بفرست.\nمثال: /download@foxyai_1bot")
+        return
+
+    attachment = source_message.effective_attachment
+    if isinstance(attachment, (list, tuple)):
+        # Telegram photos contain several sizes; use the largest available one.
+        attachment = attachment[-1] if attachment else None
+    file_id = getattr(attachment, 'file_id', None) if attachment is not None else None
+    if not file_id:
+        await message.reply_text("پیام انتخاب‌شده فایل قابل دانلودی ندارد.")
+        return
+
+    known_size = getattr(attachment, 'file_size', None)
+    if known_size is not None and known_size > MAX_TELEGRAM_DOWNLOAD_BYTES:
+        await message.reply_text("حجم این فایل از سقف دانلود ربات در Telegram Bot API (۲۰ مگابایت) بیشتر است.")
+        return
+
+    status_message = None
+    try:
+        status_message = await message.reply_text("⬇️ فایل در حال دریافت است...")
+    except TelegramError:
+        logger.info("Could not send Telegram download progress message")
+
+    try:
+        telegram_file = await context.bot.get_file(file_id)
+        remote_size = getattr(telegram_file, 'file_size', None)
+        if remote_size is not None and remote_size > MAX_TELEGRAM_DOWNLOAD_BYTES:
+            notice = "حجم فایل بیشتر از سقف دانلود ۲۰ مگابایتی ربات است."
+            if status_message:
+                await status_message.edit_text(notice)
+            else:
+                await message.reply_text(notice)
+            return
+
+        filename = getattr(attachment, 'file_name', None)
+        if not filename and getattr(telegram_file, 'file_path', None):
+            filename = Path(str(telegram_file.file_path)).name
+        if not filename:
+            suffix = '.jpg' if getattr(source_message, 'photo', None) else '.bin'
+            filename = f'foxy_download_{source_message.message_id}{suffix}'
+        # Strip directory components and control characters from remote names.
+        filename = Path(str(filename).replace(chr(92), '/')).name
+        filename = re.sub(r'[\x00-\x1f]', '_', filename).strip('. ')[:120]
+        if not filename:
+            filename = 'foxy_download.bin'
+
+        with tempfile.TemporaryDirectory(prefix='foxy-telegram-download-') as folder:
+            destination = Path(folder) / filename
+            await telegram_file.download_to_drive(
+                custom_path=destination,
+                read_timeout=60,
+                write_timeout=60,
+                connect_timeout=15,
+                pool_timeout=15,
+            )
+            actual_size = destination.stat().st_size
+            if actual_size > MAX_TELEGRAM_DOWNLOAD_BYTES:
+                notice = "حجم فایل از سقف دانلود ۲۰ مگابایتی ربات بیشتر است."
+                if status_message:
+                    await status_message.edit_text(notice)
+                else:
+                    await message.reply_text(notice)
+                return
+
+            await message.reply_document(
+                document=destination,
+                filename=filename,
+                caption="📥 نسخهٔ دانلودشده از پیام گروه",
+                read_timeout=60,
+                write_timeout=60,
+                connect_timeout=15,
+                pool_timeout=15,
+            )
+
+        logger.info("Telegram group download completed: bytes=%s file_type=%s", actual_size, type(attachment).__name__)
+        if status_message:
+            try:
+                await status_message.delete()
+            except TelegramError:
+                pass
+    except TelegramError as exc:
+        logger.warning("Telegram group download failed: error_type=%s", type(exc).__name__)
+        notice = "دانلود فایل ناموفق بود. ممکن است نوع فایل پشتیبانی نشود، فایل در دسترس نباشد یا حجم آن از محدودیت تلگرام بیشتر باشد."
+        if status_message:
+            try:
+                await status_message.edit_text(notice)
+            except TelegramError:
+                await message.reply_text(notice)
+        else:
+            await message.reply_text(notice)
+    except (OSError, ValueError):
+        logger.exception("Telegram group download file handling failed")
+        notice = "ذخیره یا ارسال فایل با خطا روبه‌رو شد."
+        if status_message:
+            try:
+                await status_message.edit_text(notice)
+            except TelegramError:
+                await message.reply_text(notice)
+        else:
+            await message.reply_text(notice)
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "🦊 راهنمای FOXY AI در تلگرام\n\n"
@@ -267,6 +385,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/search موضوع — جست‌وجوی وب\n"
         "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
         "/joke — یک شوخی\n"
+        "/download — دانلود فایل با ریپلای به پیام رسانه‌ای در گروه (حداکثر ۲۰ مگابایت)\n"
         "/remember متن — ذخیره یادداشت شخصی\n"
         "/memory — نمایش یادداشت‌ها\n"
         "/forget — پاک‌کردن یادداشت‌ها\n"
@@ -1056,6 +1175,7 @@ def build_telegram_application() -> Application | None:
         ("ask", ask),
         ("ai", ask),
         ("joke", joke),
+        ("download", download_command),
         ("search", search_command),
         ("research", research_command),
         ("remember", remember),
