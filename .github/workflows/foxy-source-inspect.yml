@@ -36,6 +36,11 @@ jobs:
       - name: Apply Telegram integration
         run: python FOXY_AI_OVERLAY/patch.py
 
+      - name: Apply AI speed optimizations
+        run: |
+          cp FOXY_AI_OVERLAY/ai_service_optimized.py FOXY_AI_BOT/ai_service.py
+          grep -q '^httpx>=' FOXY_AI_BOT/requirements.txt || echo 'httpx>=0.27,<1' >> FOXY_AI_BOT/requirements.txt
+
       - name: Install dependencies
         run: python -m pip install --upgrade pip && python -m pip install -r FOXY_AI_BOT/requirements.txt
 
