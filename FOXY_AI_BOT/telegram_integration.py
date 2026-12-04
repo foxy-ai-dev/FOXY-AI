@@ -15,7 +15,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from telegram import BotCommand, ChatPermissions, Update
+from telegram import BotCommand, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -378,6 +378,24 @@ async def download_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         else:
             await message.reply_text(notice)
 
+async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Give the user Telegram's official group-add link for FOXY AI."""
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat:
+        return
+    if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply_text("🦊 من همین حالا عضو این گروه هستم. برای دانلود فایل از دستور /download استفاده کن.")
+        return
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("➕ افزودن FOXY AI به گروه", url="https://t.me/foxyai_1bot?startgroup=download")
+    ]])
+    await message.reply_text(
+        "برای افزودن FOXY AI، دکمهٔ زیر را بزن و گروه موردنظرت را انتخاب کن. افزودن نهایی باید توسط خودت یا مدیر گروه تأیید شود.",
+        reply_markup=keyboard,
+    )
+
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "🦊 راهنمای FOXY AI در تلگرام\n\n"
@@ -386,6 +404,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
         "/joke — یک شوخی\n"
         "/download — دانلود فایل با ریپلای به پیام رسانه‌ای در گروه (حداکثر ۲۰ مگابایت)\n"
+        "/installgroup — دریافت لینک افزودن ربات به گروه\n"
         "/remember متن — ذخیره یادداشت شخصی\n"
         "/memory — نمایش یادداشت‌ها\n"
         "/forget — پاک‌کردن یادداشت‌ها\n"
@@ -1176,6 +1195,7 @@ def build_telegram_application() -> Application | None:
         ("ai", ask),
         ("joke", joke),
         ("download", download_command),
+        ("installgroup", installgroup_command),
         ("search", search_command),
         ("research", research_command),
         ("remember", remember),
