@@ -1,6 +1,6 @@
 attapy==0.1.0
 ddgs>=9.0.0
-fastapi>=0.110,<1
+fastapi>=0.143,<1
 uvicorn[standard]>=0.29,<1
 python-dotenv>=1.0
 psycopg[binary]>=3.2,<4
