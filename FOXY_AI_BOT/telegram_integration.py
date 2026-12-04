@@ -149,7 +149,7 @@ async def _reply_long(message, text: str) -> None:
         await message.reply_text(text[start:start + 3900], disable_web_page_preview=True)
 
 
-async def _run_ai(update: Update, prompt: str, *, search_context: str = "") -> None:
+async def _run_ai(update: Update, prompt: str, *, search_context: str = "", group_mode: bool = False) -> None:
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
@@ -167,6 +167,7 @@ async def _run_ai(update: Update, prompt: str, *, search_context: str = "") -> N
             _telegram_user_key(user.id),
             prompt,
             search_context=search_context,
+            group_mode=group_mode,
         )
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
@@ -263,7 +264,9 @@ async def about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     prompt = _args(context)
-    await _run_ai(update, prompt)
+    chat = update.effective_chat
+    group_mode = bool(chat and chat.type in {ChatType.GROUP, ChatType.SUPERGROUP})
+    await _run_ai(update, prompt, group_mode=group_mode)
 
 
 async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -283,7 +286,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         if text.startswith("/"):
             return
-        await _run_ai(update, text)
+        await _run_ai(update, text, group_mode=True)
         return
 
     if chat.type == ChatType.PRIVATE:
@@ -337,8 +340,9 @@ async def research_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         context_text = "\n\n".join(
             f"عنوان: {x['title']}\nخلاصه: {x['body']}\nپیوند: {x['url']}" for x in results
         )
+        group_mode = bool(update.effective_chat and update.effective_chat.type in {ChatType.GROUP, ChatType.SUPERGROUP})
         await _run_ai(update, "با استفاده از نتایج وب، این موضوع را خلاصه و منبع‌ها را ذکر کن: " + query,
-                      search_context=context_text)
+                      search_context=context_text, group_mode=group_mode)
     except Exception:
         logger.exception("Telegram research failed")
         await message.reply_text("جست‌وجو ناموفق بود؛ بعداً دوباره امتحان کن.")
