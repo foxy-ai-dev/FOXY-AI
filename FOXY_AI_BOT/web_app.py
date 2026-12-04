@@ -117,9 +117,11 @@ async def _block_unapproved_update(update: dict) -> bool:
             logger.warning("Could not send required-channel notice to %s: %r", user_id, exc)
         return True
 
-    # In groups, silently ignore non-approved users to avoid flooding the group.
+    # The required-channel gate applies to private bot conversations only.
+    # Group messages must reach the group handler so the always-on group assistant
+    # can answer members without silently dropping their updates.
     if chat_type in {"group", "supergroup"}:
-        return True
+        return False
 
     return False
 
