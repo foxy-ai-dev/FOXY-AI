@@ -1,5 +1,5 @@
+import asyncio
 import logging
-import re
 import os
 import re
 from contextlib import asynccontextmanager
@@ -37,6 +37,26 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger("foxy_ai.web")
+
+# Soroush group AI responses can take longer than a webhook request timeout.
+# Keep strong references to background tasks and acknowledge webhooks quickly.
+_SOROUSH_UPDATE_TASKS: set[asyncio.Task] = set()
+
+
+async def _dispatch_soroush_update(update: dict, update_id: object) -> None:
+    try:
+        await bot.process_update(update)
+        logger.info("Soroush update dispatched: update_id=%s", update_id)
+    except Exception as exc:
+        logger.exception(
+            "Soroush update dispatch failed: update_id=%s error_type=%s",
+            update_id, type(exc).__name__,
+        )
+
+
+def _track_soroush_task(task: asyncio.Task) -> None:
+    _SOROUSH_UPDATE_TASKS.add(task)
+    task.add_done_callback(_SOROUSH_UPDATE_TASKS.discard)
 
 PRE_APPROVAL_COMMANDS = {"/start", "/channels", "/updates", "/myid", "/verify"}
 REQUIRED_CHANNELS_NOTICE = (
@@ -78,12 +98,14 @@ async def _block_unapproved_update(update: dict) -> bool:
     except (TypeError, ValueError):
         return False
     chat_id = chat.get("id")
-    chat_type = str(chat.get("type", "")).lower()
+    raw_chat_type = chat.get("type", "")
+    chat_type = str(getattr(raw_chat_type, "value", raw_chat_type)).lower().split(".")[-1]
     command = _command_name(str(incoming.get("text") or ""))
 
-    # Group membership is not gated: always pass group updates to the handlers.
-    # The required-channel approval applies only to private bot conversations.
-    if chat_type in {"group", "supergroup"}:
+    # The mandatory approval gate applies only to private bot conversations.
+    # Any non-private update (including alternate group/supergroup enum formats)
+    # must pass through to the group handlers.
+    if chat_type not in {"private", "user"}:
         return False
 
     # Owner IDs configured in Render are always exempt.
@@ -166,6 +188,24 @@ async def lifespan(app: FastAPI):
 
                 await telegram_application.initialize()
                 telegram_initialized = True
+
+                # Report the Telegram bot identity and its privacy-mode flag.
+                # If privacy is enabled, ordinary group messages are delivered
+                # only when the bot is an administrator in that group.
+                try:
+                    telegram_me = await telegram_application.bot.get_me()
+                    can_read_all = getattr(telegram_me, "can_read_all_group_messages", None)
+                    logger.info(
+                        "Telegram bot identity verified: username=%s can_read_all_group_messages=%s",
+                        telegram_me.username or "unknown", can_read_all,
+                    )
+                    if can_read_all is not True:
+                        logger.warning(
+                            "Telegram privacy mode may filter ordinary group messages unless "
+                            "this bot is an administrator in the target group"
+                        )
+                except Exception as exc:
+                    logger.warning("Telegram bot identity details unavailable (%s)", type(exc).__name__)
 
                 # Registering the optional command menu must never take down
                 # the Soroush webhook if Telegram's API is temporarily slow.
@@ -299,10 +339,30 @@ async def webhook(secret: str, request: Request):
         update = await request.json()
         if not isinstance(update, dict):
             raise HTTPException(status_code=400, detail="Invalid update payload")
+
+        incoming = update.get("message") or update.get("edited_message") or {}
+        incoming_chat = incoming.get("chat") or {}
+        update_id = update.get("update_id")
+        chat_type = incoming_chat.get("type", "unknown")
+        logger.info(
+            "Soroush update received: update_id=%s chat_type=%s has_text=%s has_caption=%s",
+            update_id, chat_type, bool(incoming.get("text")), bool(incoming.get("caption")),
+        )
+
         if await _block_unapproved_update(update):
+            logger.info("Soroush update blocked by private-chat membership gate: update_id=%s", update_id)
             return {"ok": True, "blocked": True}
-        await bot.process_update(update)
-        return {"ok": True}
+
+        # Acknowledge the platform immediately. AI generation and message
+        # delivery continue in the background so slow providers cannot cause
+        # webhook timeouts/502 responses.
+        task = asyncio.create_task(
+            _dispatch_soroush_update(update, update_id),
+            name=f"soroush-update-{update_id}",
+        )
+        _track_soroush_task(task)
+        logger.info("Soroush update queued: update_id=%s", update_id)
+        return {"ok": True, "queued": True}
     except HTTPException:
         raise
     except Exception as exc:
