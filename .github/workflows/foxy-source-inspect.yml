@@ -1,43 +1,58 @@
-name: FOXY AI source validation
+name: FOXY AI Soroush + Telegram build
 
 on:
   push:
     paths:
       - "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip"
+      - "FOXY_AI_OVERLAY/**"
       - ".github/workflows/foxy-source-inspect.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  validate:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Extract bot source archive
+
+      - name: Extract original Soroush source
+        run: unzip -q "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip" -d .
+
+      - name: Extract Telegram overlay
         run: |
           python - <<'PY'
-          from zipfile import ZipFile
-          with ZipFile("FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip") as z:
-              z.extractall("source")
+          import io
+          import zipfile
+          from pathlib import Path
+          encoded = Path("FOXY_AI_OVERLAY/telegram_overlay.zip.b64").read_bytes()
+          # The overlay is stored as a Git binary blob; this step is replaced by
+          # reading the archived file directly after checkout.
+          with zipfile.ZipFile(io.BytesIO(encoded)) as archive:
+              archive.extractall("FOXY_AI_OVERLAY")
           PY
+      - name: Apply Telegram integration
+        run: python FOXY_AI_OVERLAY/patch.py
+
       - name: Install dependencies
-        run: python -m pip install -r source/FOXY_AI_BOT/requirements.txt
+        run: python -m pip install --upgrade pip && python -m pip install -r FOXY_AI_BOT/requirements.txt
+
       - name: Compile Python source
-        run: python -m compileall -q source/FOXY_AI_BOT
+        run: python -m compileall -q FOXY_AI_BOT
+
       - name: Telegram adapter smoke test
         env:
           TELEGRAM_BOT_TOKEN: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
           DATABASE_PATH: "/tmp/foxy-ai-ci.sqlite3"
-        working-directory: source/FOXY_AI_BOT
         run: |
-          python - <<'PY'
+          PYTHONPATH=FOXY_AI_BOT python - <<'PY'
           import telegram
           from telegram.ext import Application
           from telegram_integration import telegram_application
@@ -47,10 +62,40 @@ jobs:
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in telegram_application.handlers.values()))
           PY
-      - name: Upload extracted source
+
+      - name: Rebuild Render source ZIP
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+          source = Path("FOXY_AI_BOT")
+          archive_path = Path("FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip")
+          with ZipFile(archive_path, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+              for path in sorted(source.rglob("*")):
+                  if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                      continue
+                  archive.write(path, path.as_posix())
+          print("Built", archive_path, archive_path.stat().st_size, "bytes")
+          with ZipFile(archive_path) as archive:
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit(f"Broken ZIP member: {bad}")
+          PY
+
+      - name: Upload built package
         uses: actions/upload-artifact@v4
         with:
-          name: foxy-ai-source-validation
-          path: source/
+          name: foxy-ai-soroush-telegram-package
+          path: "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip"
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+
+      - name: Commit updated Render package
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip"
+          if ! git diff --cached --quiet; then
+            git commit -m "Build FOXY AI for Soroush Plus and Telegram"
+            git push
+          fi
