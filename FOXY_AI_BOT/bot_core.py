@@ -9,7 +9,7 @@ from attapy import Robot, Button
 from ai_service import answer as ai_answer
 from jokes import get_joke
 from search_service import search as web_search
-from settings import BOT_TOKEN, OWNER_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
+from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from storage import (
     init_db, add_memory, get_memories, clear_memories, clear_history,
     get_group_settings, set_group_setting, add_warning, get_warnings,
@@ -32,6 +32,7 @@ logger.info("FOXY AI storage backend: %s", get_storage_backend())
 bot = Robot(BOT_TOKEN, timeout=45)
 
 _recent: dict[tuple[str, int], deque[float]] = defaultdict(deque)
+_recent_texts: dict[tuple[str, int], deque[tuple[float, str]]] = defaultdict(deque)
 _GROUP_WAKE_SECONDS = 55.0
 _GROUP_WAKE_GENERATIONS: dict[str, int] = {}
 _GROUP_WAKE_TASKS: dict[str, asyncio.Task] = {}
@@ -804,14 +805,16 @@ async def reject_suggestion(message):
     await message.reply("پیشنهاد رد و حذف شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
 
 
-@bot.on_message(commands=["admin"])
+@bot.on_message(commands=["admin", "grouphelp"])
 async def admin_panel(message):
     if not await _need_mod(message):
         return
     await message.reply(
         "🛡 پنل مدیریت گروه FOXY AI\n\n"
         "/antilink on|off — حذف پیام‌های لینک‌دار\n"
-        "/antispam on|off — کنترل پیام‌های پشت‌سرهم\n"
+        "/antispam on|off — کنترل سرعت ارسال پیام\n"
+        "/antirepeat on|off — حذف پیام‌های تکراری\n"
+        "/badwords add|remove|list|clear — فیلتر واژه‌ها\n"
         "/setrules متن — تنظیم قوانین گروه\n"
         "/rules — مشاهده قوانین\n"
         "/warn (با ریپلای) — ثبت اخطار\n"
@@ -819,8 +822,10 @@ async def admin_panel(message):
         "/del (با ریپلای) — حذف پیام\n"
         "/pin یا /unpin (با ریپلای)\n"
         "/modlog — گزارش اقدامات\n"
-        "/groupstats — شمارنده پیام‌ها\n\n"
-        "برای حذف پیام، ربات باید در گروه دسترسی مدیریت پیام داشته باشد."
+        "/groupstats — آمار گروه\n"
+        "/announce متن — ارسال اطلاعیه مدیریتی\n"
+        "/report (با ریپلای) — گزارش پیام به مالک/مدیران\n\n"
+        "برای حذف و سنجاق پیام، ربات باید مجوز مدیریت پیام داشته باشد. سروش‌پلاس در Bot API فعلی اخراج/سکوت عضو را پشتیبانی نمی‌کند."
     )
 
 
@@ -850,6 +855,93 @@ async def antispam(message):
     set_group_setting(chat_id, "antispam", 1 if value == "on" else 0)
     log_action(chat_id, _uid(message), None, "antispam", value)
     await message.reply("ضداسپم روشن شد ✅" if value == "on" else "ضداسپم خاموش شد.")
+
+
+@bot.on_message(commands=["antirepeat"])
+async def antirepeat(message):
+    if not await _need_mod(message):
+        return
+    value = _args(message).lower()
+    if value not in {"on", "off"}:
+        await message.reply("استفاده: /antirepeat on یا /antirepeat off")
+        return
+    set_group_setting(_chat_id(message), "antirepeat", 1 if value == "on" else 0)
+    log_action(_chat_id(message), _uid(message), None, "antirepeat", value)
+    await message.reply("ضدتکرار روشن شد ✅" if value == "on" else "ضدتکرار خاموش شد.")
+
+
+@bot.on_message(commands=["badwords"])
+async def badwords(message):
+    if not await _need_mod(message):
+        return
+    parts = _args(message).split(maxsplit=1)
+    action = parts[0].lower() if parts else "list"
+    value = parts[1].strip() if len(parts) > 1 else ""
+    chat_id = _chat_id(message)
+    settings = get_group_settings(chat_id)
+    words = [x.strip() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+    if action == "list":
+        await message.reply("📋 واژه‌های فیلترشده:\n" + ("\n".join(f"• {x}" for x in words) or "فهرست خالی است."))
+        return
+    if action == "clear":
+        words = []
+    elif action == "add" and value:
+        if len(value) > 60:
+            await message.reply("هر عبارت باید حداکثر ۶۰ نویسه باشد.")
+            return
+        if value.casefold() not in {x.casefold() for x in words}:
+            words.append(value)
+    elif action == "remove" and value:
+        words = [x for x in words if x.casefold() != value.casefold()]
+    else:
+        await message.reply("استفاده: /badwords add عبارت | /badwords remove عبارت | /badwords list | /badwords clear")
+        return
+    set_group_setting(chat_id, "bad_words", "\n".join(words[:40]))
+    log_action(chat_id, _uid(message), None, "badwords", action)
+    await message.reply("✅ فهرست فیلتر به‌روزرسانی شد.")
+
+
+@bot.on_message(commands=["report"])
+async def report_message(message):
+    if not _is_group(message):
+        await message.reply("گزارش را داخل گروه و با ریپلای به پیام موردنظر بفرست.")
+        return
+    target = getattr(message, "reply_to_message", None)
+    if not target:
+        await message.reply("برای گزارش، روی پیام موردنظر ریپلای کن و /report دلیل را بفرست.")
+        return
+    reporter_id = _uid(message)
+    target_id = _target_id(message)
+    reason = _args(message)[:300] or "بدون توضیح"
+    report_text = (
+        "🚨 گزارش گروه FOXY AI\n"
+        f"گروه: {getattr(getattr(message, 'chat', None), 'title', 'گروه')} ({_chat_id(message)})\n"
+        f"گزارش‌دهنده: {reporter_id}\n"
+        f"کاربر گزارش‌شده: {target_id}\n"
+        f"دلیل: {reason}\n"
+        f"متن پیام: {(getattr(target, 'text', '') or getattr(target, 'caption', '') or '[پیام غیرمتنی]')[:700]}"
+    )
+    log_action(_chat_id(message), reporter_id, target_id, "report", reason)
+    delivered = 0
+    for admin_id in sorted(OWNER_IDS | MODERATOR_IDS):
+        try:
+            await bot.send_message(admin_id, report_text[:3500])
+            delivered += 1
+        except Exception as exc:
+            logger.info("Could not deliver group report to configured admin: %s", type(exc).__name__)
+    await message.reply("✅ گزارش ثبت شد و برای مدیران ارسال شد." if delivered else "✅ گزارش ثبت شد؛ فعلاً پیام‌رسانی خصوصی به مدیران ممکن نشد.")
+
+
+@bot.on_message(commands=["announce"])
+async def announce(message):
+    if not await _need_mod(message):
+        return
+    text = _args(message)
+    if not text:
+        await message.reply("استفاده: /announce متن اطلاعیه")
+        return
+    await bot.send_message(_chat_id(message), "📢 اطلاعیه مدیران\n\n" + text[:2500])
+    log_action(_chat_id(message), _uid(message), None, "announce", text[:300])
 
 
 @bot.on_message(commands=["setrules"])
@@ -1032,12 +1124,41 @@ async def catch_all(message):
                 if len(window) > ANTISPAM_MAX_MESSAGES:
                     try:
                         await message.delete()
-                        log_action(chat_id, None, user_id, "antispam-delete", "پیام پرتکرار حذف شد")
-                        await bot.send_message(chat_id, "⏳ لطفاً از ارسال پیام‌های پشت‌سرهم خودداری کن.")
+                        log_action(chat_id, None, user_id, "antispam-delete", "ارسال پرتعداد حذف شد")
+                        await bot.send_message(chat_id, "⏳ لطفاً پیام‌ها را با فاصله ارسال کن.")
                     except Exception as exc:
                         logger.warning("Antispam action failed: %r", exc)
                     window.clear()
                     return
+
+            if settings.get("antirepeat"):
+                key = (chat_id, user_id)
+                now = time.monotonic()
+                repeated = _recent_texts[key]
+                while repeated and now - repeated[0][0] > 45:
+                    repeated.popleft()
+                normalized = " ".join(text.casefold().split())
+                if any(old_text == normalized for _, old_text in repeated):
+                    try:
+                        await message.delete()
+                    except Exception as exc:
+                        logger.warning("Repeated-message deletion failed: %r", exc)
+                    log_action(chat_id, None, user_id, "antirepeat-delete", "پیام تکراری حذف شد")
+                    return
+                repeated.append((now, normalized))
+                while len(repeated) > 6:
+                    repeated.popleft()
+
+            bad_words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+            normalized_text = text.casefold()
+            matched_word = next((word for word in bad_words if word in normalized_text), None)
+            if matched_word:
+                try:
+                    await message.delete()
+                except Exception as exc:
+                    logger.warning("Filtered-word deletion failed: %r", exc)
+                log_action(chat_id, None, user_id, "badword-delete", "عبارت فیلترشده شناسایی شد")
+                return
         # In groups, the bot sleeps until someone calls its name. Each group
         # has an independent 55-second active window, renewed only by a new call.
         sender = getattr(message, "from_user", None)
