@@ -106,6 +106,13 @@ jobs:
                   if isinstance(handler, CommandHandler) and "installgroup" in handler.commands
               ]
               assert install_handlers, "/installgroup must be registered"
+              short_install_handlers = [
+                  handler
+                  for handlers in ti.telegram_application.handlers.values()
+                  for handler in handlers
+                  if isinstance(handler, CommandHandler) and "install" in handler.commands
+              ]
+              assert short_install_handlers, "/install must be registered"
 
               install_message = SimpleNamespace(reply_text=AsyncMock())
               install_update = SimpleNamespace(
