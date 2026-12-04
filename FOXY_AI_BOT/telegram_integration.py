@@ -8,10 +8,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from telegram import BotCommand, Update
-from telegram.constants import ChatType
+from telegram import BotCommand, ChatPermissions, Update
+from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import TelegramError
 from telegram.ext import (
     Application,
@@ -32,6 +35,9 @@ from settings import (
     TELEGRAM_OWNER_IDS,
     TELEGRAM_REQUIRED_CHANNELS,
     TELEGRAM_REQUIRED_CHANNEL_LINKS,
+    WARNING_LIMIT,
+    ANTISPAM_WINDOW_SECONDS,
+    ANTISPAM_MAX_MESSAGES,
 )
 from storage import (
     add_memory,
@@ -45,6 +51,14 @@ from storage import (
     get_training_prompt,
     set_training_prompt,
     check_storage_connection,
+    get_group_settings,
+    set_group_setting,
+    add_warning,
+    get_warnings,
+    clear_warnings,
+    log_action,
+    get_modlog,
+    increment_group_messages,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -52,6 +66,10 @@ _GROUP_WAKE_SECONDS = 55.0
 _GROUP_WAKE_GENERATIONS: dict[int, int] = {}
 _GROUP_WAKE_TASKS: dict[int, asyncio.Task] = {}
 _FOXY_NAME_RE = re.compile(r"(?:فاکسی\s*(?:AI|ای\s*آی)|FOXY\s*AI|@foxyai(?:_bot|_1bot)?)", re.IGNORECASE)
+_GROUP_LINK_RE = re.compile(r"(?:https?://|www\.|t\.me/|telegram\.me/)", re.IGNORECASE)
+_GROUP_RECENT: dict[tuple[int, int], deque[tuple[float, str]]] = defaultdict(deque)
+_ADMIN_CACHE: dict[tuple[int, int], tuple[float, bool]] = {}
+_ADMIN_CACHE_TTL = 12.0
 
 
 def _has_foxy_mention(text: str, bot_username: str = "") -> bool:
@@ -316,6 +334,8 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     text = message.text.strip()
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        if await _moderate_group_message(update, context):
+            return
         username = getattr(context.bot, "username", "")
         mentioned = _has_foxy_mention(text, username) or _is_reply_to_foxy(message, context.bot)
         was_active = chat.id in _GROUP_WAKE_GENERATIONS
@@ -508,6 +528,532 @@ async def dbstatus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text("❌ اتصال پایگاه داده برقرار نشد. تنظیم DATABASE_URL را بررسی کن.")
 
 
+
+
+async def _is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    chat = update.effective_chat
+    user = update.effective_user
+    if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP} or not user:
+        return False
+    if _is_owner(user.id):
+        return True
+    key = (chat.id, user.id)
+    now = time.monotonic()
+    cached = _ADMIN_CACHE.get(key)
+    if cached and now - cached[0] < _ADMIN_CACHE_TTL:
+        return cached[1]
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+        is_admin = member.status in {ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR}
+    except TelegramError:
+        is_admin = False
+    _ADMIN_CACHE[key] = (now, is_admin)
+    return is_admin
+
+
+async def _require_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    chat = update.effective_chat
+    if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply_text("این دستور فقط داخل گروه قابل استفاده است.")
+        return False
+    if not await _is_group_admin(update, context):
+        await message.reply_text("این فرمان فقط برای مدیران واقعی گروه فعال است.")
+        return False
+    return True
+
+
+def _reply_target(update: Update):
+    message = update.effective_message
+    target_message = getattr(message, "reply_to_message", None) if message else None
+    target = getattr(target_message, "from_user", None) if target_message else None
+    return target
+
+
+async def _safe_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    target = _reply_target(update)
+    if not target:
+        await update.effective_message.reply_text("برای این فرمان باید روی پیام عضو موردنظر ریپلای کنی.")
+        return None
+    user = update.effective_user
+    if user and target.id == user.id:
+        await update.effective_message.reply_text("نمی‌توانی این عملیات را روی حساب خودت اجرا کنی.")
+        return None
+    if _is_owner(target.id):
+        await update.effective_message.reply_text("این عملیات روی مالک ثبت‌شدهٔ ربات اجرا نمی‌شود.")
+        return None
+    try:
+        member = await context.bot.get_chat_member(update.effective_chat.id, target.id)
+        if member.status in {ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR}:
+            await update.effective_message.reply_text("این عملیات روی مدیران گروه اجرا نمی‌شود.")
+            return None
+    except TelegramError:
+        pass
+    return target
+
+
+async def group_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    await update.effective_message.reply_text(
+        "🛡 پنل مدیریت گروه FOXY AI\n\n"
+        "مدیریت اعضا: /warn /warnings /clearwarns /ban /kick /mute /unmute /unban\n"
+        "پیام‌ها: /del /pin /unpin /announce\n"
+        "قفل گروه: /lock /unlock\n"
+        "فیلترها: /antilink /antispam /antirepeat /badwords\n"
+        "تنظیمات: /welcome /setwelcome /setrules /rules\n"
+        "گزارش‌ها: /report /modlog /groupstats /groupinfo /invite\n\n"
+        "برای فرمان‌های عضو، روی پیام او ریپلای کن. ربات برای عملیات مدیریتی باید مدیر گروه و دارای مجوز مربوطه باشد."
+    )
+
+
+async def group_warn(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = await _safe_target(update, context)
+    if not target:
+        return
+    chat_id = _chat_key(update.effective_chat.id)
+    count = add_warning(chat_id, target.id)
+    log_action(chat_id, update.effective_user.id, target.id, "warn", f"count={count}")
+    suffix = " به حد هشدار رسید؛ مدیران باید بررسی کنند." if count >= WARNING_LIMIT else ""
+    await update.effective_message.reply_text(f"⚠️ برای {target.full_name} اخطار ثبت شد: {count}/{WARNING_LIMIT}.{suffix}")
+
+
+async def group_warnings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = _reply_target(update)
+    if not target:
+        await update.effective_message.reply_text("برای مشاهده اخطارها روی پیام عضو ریپلای کن.")
+        return
+    count = get_warnings(_chat_key(update.effective_chat.id), target.id)
+    await update.effective_message.reply_text(f"اخطارهای {target.full_name}: {count}")
+
+
+async def group_clearwarns(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = await _safe_target(update, context)
+    if not target:
+        return
+    chat_id = _chat_key(update.effective_chat.id)
+    clear_warnings(chat_id, target.id)
+    log_action(chat_id, update.effective_user.id, target.id, "clearwarns")
+    await update.effective_message.reply_text("✅ اخطارهای این عضو پاک شد.")
+
+
+async def group_ban(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = await _safe_target(update, context)
+    if not target:
+        return
+    reason = " ".join(context.args or [])[:250] or "بدون دلیل"
+    try:
+        await context.bot.ban_chat_member(update.effective_chat.id, target.id)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, target.id, "ban", reason)
+        await update.effective_message.reply_text(f"🚫 {target.full_name} از گروه مسدود شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("عملیات انجام نشد؛ دسترسی Ban Users ربات را بررسی کن.")
+
+
+async def group_kick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = await _safe_target(update, context)
+    if not target:
+        return
+    try:
+        await context.bot.ban_chat_member(update.effective_chat.id, target.id)
+        await context.bot.unban_chat_member(update.effective_chat.id, target.id, only_if_banned=True)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, target.id, "kick")
+        await update.effective_message.reply_text(f"👢 {target.full_name} از گروه خارج شد و امکان ورود دوباره دارد.")
+    except TelegramError:
+        await update.effective_message.reply_text("اخراج انجام نشد؛ مجوز Ban Users ربات را بررسی کن.")
+
+
+async def group_unban(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    raw = (context.args or [""])[0].strip()
+    if not raw.isdigit():
+        await update.effective_message.reply_text("استفاده: /unban شناسه_عددی_کاربر")
+        return
+    user_id = int(raw)
+    try:
+        await context.bot.unban_chat_member(update.effective_chat.id, user_id, only_if_banned=True)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, user_id, "unban")
+        await update.effective_message.reply_text("✅ محدودیت ورود این شناسه برداشته شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("رفع مسدودی انجام نشد؛ شناسه و مجوز ربات را بررسی کن.")
+
+
+async def group_mute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = await _safe_target(update, context)
+    if not target:
+        return
+    raw = (context.args or ["60"])[0]
+    try:
+        minutes = max(1, min(10080, int(raw)))
+    except ValueError:
+        await update.effective_message.reply_text("مدت را به دقیقه وارد کن؛ مثال: /mute 30 دلیل")
+        return
+    reason = " ".join(context.args[1:])[:200] if len(context.args or []) > 1 else "بدون دلیل"
+    until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+    permissions = ChatPermissions(
+        can_send_messages=False, can_send_audios=False, can_send_documents=False,
+        can_send_photos=False, can_send_videos=False, can_send_video_notes=False,
+        can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False,
+        can_add_web_page_previews=False,
+    )
+    try:
+        await context.bot.restrict_chat_member(
+            update.effective_chat.id, target.id, permissions=permissions, until_date=until
+        )
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, target.id, "mute", f"{minutes}m: {reason}")
+        await update.effective_message.reply_text(f"🔇 {target.full_name} به مدت {minutes} دقیقه محدود شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("سکوت انجام نشد؛ مجوز Restrict Members ربات را بررسی کن.")
+
+
+async def group_unmute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target = await _safe_target(update, context)
+    if not target:
+        return
+    try:
+        chat = await context.bot.get_chat(update.effective_chat.id)
+        permissions = chat.permissions or ChatPermissions(can_send_messages=True)
+        await context.bot.restrict_chat_member(update.effective_chat.id, target.id, permissions=permissions)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, target.id, "unmute")
+        await update.effective_message.reply_text(f"✅ محدودیت پیام {target.full_name} برداشته شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("رفع سکوت انجام نشد؛ مجوز Restrict Members ربات را بررسی کن.")
+
+
+async def group_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target_message = getattr(update.effective_message, "reply_to_message", None)
+    if not target_message:
+        await update.effective_message.reply_text("برای حذف، روی پیام موردنظر ریپلای کن و /del بزن.")
+        return
+    try:
+        await target_message.delete()
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, getattr(target_message.from_user, "id", None), "delete")
+    except TelegramError:
+        await update.effective_message.reply_text("حذف نشد؛ مجوز Delete Messages را بررسی کن.")
+
+
+async def group_pin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    target_message = getattr(update.effective_message, "reply_to_message", None)
+    if not target_message:
+        await update.effective_message.reply_text("برای سنجاق، روی پیام ریپلای کن و /pin بزن.")
+        return
+    try:
+        await target_message.pin()
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, getattr(target_message.from_user, "id", None), "pin")
+        await update.effective_message.reply_text("📌 پیام سنجاق شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("سنجاق نشد؛ مجوز Pin Messages را بررسی کن.")
+
+
+async def group_unpin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    try:
+        target_message = getattr(update.effective_message, "reply_to_message", None)
+        if target_message:
+            await target_message.unpin()
+        else:
+            await context.bot.unpin_chat_message(update.effective_chat.id)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "unpin")
+        await update.effective_message.reply_text("✅ سنجاق برداشته شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("برداشتن سنجاق نشد؛ مجوز Pin Messages را بررسی کن.")
+
+
+async def group_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    try:
+        await context.bot.set_chat_permissions(
+            update.effective_chat.id,
+            ChatPermissions(can_send_messages=False),
+        )
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "lock")
+        await update.effective_message.reply_text("🔒 ارسال پیام برای اعضای عادی قفل شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("قفل گروه انجام نشد؛ مجوز مدیریت مجوزهای گروه را بررسی کن.")
+
+
+async def group_unlock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    try:
+        chat = await context.bot.get_chat(update.effective_chat.id)
+        permissions = chat.permissions or ChatPermissions(can_send_messages=True)
+        await context.bot.set_chat_permissions(update.effective_chat.id, permissions)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "unlock")
+        await update.effective_message.reply_text("🔓 تنظیمات پیش‌فرض مجوزهای گروه بازیابی شد.")
+    except TelegramError:
+        await update.effective_message.reply_text("بازکردن گروه انجام نشد؛ مجوز مدیریت مجوزهای گروه را بررسی کن.")
+
+
+async def _toggle_group_setting(update: Update, context: ContextTypes.DEFAULT_TYPE, key: str, label: str) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    value = (context.args or [""])[0].lower()
+    if value not in {"on", "off"}:
+        await update.effective_message.reply_text(f"استفاده: /{key} on یا /{key} off")
+        return
+    set_group_setting(_chat_key(update.effective_chat.id), key, 1 if value == "on" else 0)
+    log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, key, value)
+    await update.effective_message.reply_text(f"{label} " + ("روشن شد ✅" if value == "on" else "خاموش شد."))
+
+
+async def group_antilink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _toggle_group_setting(update, context, "antilink", "ضدلینک")
+
+
+async def group_antispam(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _toggle_group_setting(update, context, "antispam", "ضداسپم")
+
+
+async def group_antirepeat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _toggle_group_setting(update, context, "antirepeat", "ضدتکرار")
+
+
+async def group_badwords(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    parts = context.args or []
+    action = parts[0].lower() if parts else "list"
+    phrase = " ".join(parts[1:]).strip()
+    chat_id = _chat_key(update.effective_chat.id)
+    settings = get_group_settings(chat_id)
+    words = [x.strip() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+    if action == "list":
+        await update.effective_message.reply_text("📋 فهرست فیلتر:\n" + ("\n".join(f"• {x}" for x in words) or "خالی است."))
+        return
+    if action == "clear":
+        words = []
+    elif action == "add" and phrase:
+        if len(phrase) > 60:
+            await update.effective_message.reply_text("هر عبارت باید حداکثر ۶۰ نویسه باشد.")
+            return
+        if phrase.casefold() not in {x.casefold() for x in words}:
+            words.append(phrase)
+    elif action == "remove" and phrase:
+        words = [x for x in words if x.casefold() != phrase.casefold()]
+    else:
+        await update.effective_message.reply_text("استفاده: /badwords add عبارت | /badwords remove عبارت | /badwords list | /badwords clear")
+        return
+    set_group_setting(chat_id, "bad_words", "\n".join(words[:40]))
+    log_action(chat_id, update.effective_user.id, None, "badwords", action)
+    await update.effective_message.reply_text("✅ فهرست فیلتر به‌روزرسانی شد.")
+
+
+async def group_setrules(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await update.effective_message.reply_text("استفاده: /setrules متن قوانین")
+        return
+    set_group_setting(_chat_key(update.effective_chat.id), "rules", text[:1500])
+    log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "setrules")
+    await update.effective_message.reply_text("✅ قوانین گروه ذخیره شد.")
+
+
+async def group_rules(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    settings = get_group_settings(_chat_key(chat.id))
+    await update.effective_message.reply_text("📜 قوانین گروه:\n" + (settings.get("rules") or "هنوز قانونی ثبت نشده است."))
+
+
+async def group_welcome_toggle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    value = (context.args or [""])[0].lower()
+    if value not in {"on", "off"}:
+        await update.effective_message.reply_text("استفاده: /welcome on یا /welcome off")
+        return
+    set_group_setting(_chat_key(update.effective_chat.id), "welcome_enabled", 1 if value == "on" else 0)
+    log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "welcome", value)
+    await update.effective_message.reply_text("خوشامدگویی روشن شد ✅" if value == "on" else "خوشامدگویی خاموش شد.")
+
+
+async def group_setwelcome(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await update.effective_message.reply_text("استفاده: /setwelcome متن؛ متغیرهای {name} و {title} قابل استفاده‌اند.")
+        return
+    set_group_setting(_chat_key(update.effective_chat.id), "welcome_text", text[:800])
+    await update.effective_message.reply_text("✅ متن خوشامدگویی ذخیره شد.")
+
+
+async def group_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    chat = update.effective_chat
+    settings = get_group_settings(_chat_key(chat.id))
+    if not settings.get("welcome_enabled"):
+        return
+    members = getattr(message, "new_chat_members", []) or []
+    template = settings.get("welcome_text") or "سلام {name}، به گروه {title} خوش آمدی! 🦊"
+    for member in members[:10]:
+        if member.is_bot:
+            continue
+        greeting = template.replace("{name}", member.full_name).replace("{title}", chat.title or "گروه")
+        await message.reply_text(greeting[:1000])
+
+
+async def group_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    target_message = getattr(message, "reply_to_message", None)
+    if not target_message:
+        await message.reply_text("برای گزارش، روی پیام موردنظر ریپلای کن و /report دلیل را بفرست.")
+        return
+    reason = " ".join(context.args or [])[:250] or "بدون توضیح"
+    target_user = getattr(target_message, "from_user", None)
+    target_id = target_user.id if target_user else None
+    chat_id = _chat_key(update.effective_chat.id)
+    log_action(chat_id, update.effective_user.id, target_id, "report", reason)
+    report_text = (
+        "🚨 گزارش گروه FOXY AI\n"
+        f"گروه: {update.effective_chat.title or update.effective_chat.id}\n"
+        f"گزارش‌دهنده: {update.effective_user.full_name} ({update.effective_user.id})\n"
+        f"کاربر گزارش‌شده: {getattr(target_user, 'full_name', 'نامشخص')} ({target_id})\n"
+        f"دلیل: {reason}\n"
+        f"متن: {(target_message.text or target_message.caption or '[پیام غیرمتنی]')[:700]}"
+    )
+    delivered = 0
+    for owner_id in TELEGRAM_OWNER_IDS:
+        try:
+            await context.bot.send_message(owner_id, report_text[:3500])
+            delivered += 1
+        except TelegramError:
+            continue
+    await message.reply_text("✅ گزارش ثبت شد و برای مالک ارسال شد." if delivered else "✅ گزارش ثبت شد؛ پیام خصوصی به مالک تحویل نشد.")
+
+
+async def group_announce(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await update.effective_message.reply_text("استفاده: /announce متن اطلاعیه")
+        return
+    await context.bot.send_message(update.effective_chat.id, "📢 اطلاعیه مدیران\n\n" + text[:2500])
+    log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "announce")
+
+
+async def group_modlog(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    entries = get_modlog(_chat_key(update.effective_chat.id), 15)
+    if not entries:
+        await update.effective_message.reply_text("هنوز اقدامی ثبت نشده است.")
+        return
+    lines = ["🧾 آخرین اقدامات مدیریتی:"]
+    for item in entries:
+        lines.append(f"• {item['action']} | مدیر: {item['actor_id']} | هدف: {item['target_id']} | {item['created_at']}")
+    await update.effective_message.reply_text("\n".join(lines)[:3900])
+
+
+async def group_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    count = increment_group_messages(_chat_key(update.effective_chat.id))
+    settings = get_group_settings(_chat_key(update.effective_chat.id))
+    await update.effective_message.reply_text(
+        f"📊 آمار گروه\nپیام‌های ثبت‌شده: {count}\n"
+        f"ضدلینک: {'روشن' if settings.get('antilink') else 'خاموش'} | "
+        f"ضداسپم: {'روشن' if settings.get('antispam') else 'خاموش'} | "
+        f"ضدتکرار: {'روشن' if settings.get('antirepeat') else 'خاموش'}"
+    )
+
+
+async def group_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = await context.bot.get_chat(update.effective_chat.id)
+    try:
+        member_count = await context.bot.get_chat_member_count(update.effective_chat.id)
+    except TelegramError:
+        member_count = "نامشخص"
+    await update.effective_message.reply_text(
+        f"👥 اطلاعات گروه\nنام: {chat.title or 'بدون نام'}\nشناسه: {chat.id}\nتعداد اعضا: {member_count}"
+    )
+
+
+async def group_invite(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    try:
+        invite = await context.bot.create_chat_invite_link(update.effective_chat.id)
+        await update.effective_message.reply_text(f"🔗 لینک دعوت گروه:\n{invite.invite_link}")
+    except TelegramError:
+        await update.effective_message.reply_text("ساخت لینک دعوت نشد؛ مجوز Invite Users را بررسی کن.")
+
+
+async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not message or not chat or not user or user.is_bot:
+        return False
+    increment_group_messages(_chat_key(chat.id))
+    if await _is_group_admin(update, context):
+        return False
+    settings = get_group_settings(_chat_key(chat.id))
+    text = (message.text or message.caption or "").strip()
+    if settings.get("antilink") and _GROUP_LINK_RE.search(text):
+        action = "antilink"
+    else:
+        action = ""
+    if not action and settings.get("antispam"):
+        key = (chat.id, user.id)
+        now = time.monotonic()
+        window = _GROUP_RECENT[key]
+        while window and now - window[0][0] > ANTISPAM_WINDOW_SECONDS:
+            window.popleft()
+        window.append((now, text.casefold()))
+        if len(window) > ANTISPAM_MAX_MESSAGES:
+            action = "antispam"
+            window.clear()
+    if not action and settings.get("antirepeat"):
+        key = (chat.id, user.id)
+        now = time.monotonic()
+        window = _GROUP_RECENT[key]
+        while window and now - window[0][0] > 45:
+            window.popleft()
+        normalized = " ".join(text.casefold().split())
+        if normalized and any(old == normalized for _, old in list(window)[:-1]):
+            action = "antirepeat"
+    if not action:
+        bad_words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+        lowered = text.casefold()
+        if any(word in lowered for word in bad_words):
+            action = "badword"
+    if not action:
+        return False
+    try:
+        await message.delete()
+    except TelegramError:
+        logger.info("Group moderation filter could not delete a message (action=%s)", action)
+        return False
+    log_action(_chat_key(chat.id), None, user.id, f"{action}-delete")
+    return True
+
+
+
 def build_telegram_application() -> Application | None:
     if not TELEGRAM_BOT_TOKEN:
         return None
@@ -534,9 +1080,39 @@ def build_telegram_application() -> Application | None:
         ("knowledge", knowledge),
         ("unlearn", unlearn),
         ("dbstatus", dbstatus),
+        ("admin", group_admin_panel),
+        ("grouphelp", group_admin_panel),
+        ("warn", group_warn),
+        ("warnings", group_warnings),
+        ("clearwarns", group_clearwarns),
+        ("ban", group_ban),
+        ("kick", group_kick),
+        ("unban", group_unban),
+        ("mute", group_mute),
+        ("unmute", group_unmute),
+        ("del", group_delete),
+        ("pin", group_pin),
+        ("unpin", group_unpin),
+        ("lock", group_lock),
+        ("unlock", group_unlock),
+        ("antilink", group_antilink),
+        ("antispam", group_antispam),
+        ("antirepeat", group_antirepeat),
+        ("badwords", group_badwords),
+        ("setrules", group_setrules),
+        ("rules", group_rules),
+        ("welcome", group_welcome_toggle),
+        ("setwelcome", group_setwelcome),
+        ("report", group_report),
+        ("announce", group_announce),
+        ("modlog", group_modlog),
+        ("groupstats", group_stats),
+        ("groupinfo", group_info),
+        ("invite", group_invite),
     ]
     for name, handler in commands:
         application.add_handler(CommandHandler(name, handler))
+    application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, group_welcome))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_chat))
     return application
 
