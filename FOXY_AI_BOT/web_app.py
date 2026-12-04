@@ -155,67 +155,82 @@ async def lifespan(app: FastAPI):
         logger.info("FOXY AI Soroush webhook active. Bot identity verified: %s", bool(me))
 
         if TELEGRAM_BOT_TOKEN:
-            if telegram_application is None:
-                raise RuntimeError("Telegram application could not be initialized")
-            if len(TELEGRAM_WEBHOOK_SECRET) < 24:
-                raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must be at least 24 characters")
-            if not re.fullmatch(r"[A-Za-z0-9_-]{24,256}", TELEGRAM_WEBHOOK_SECRET):
-                raise RuntimeError("TELEGRAM_WEBHOOK_SECRET may contain only A-Z, a-z, 0-9, _ and -")
+            try:
+                if telegram_application is None:
+                    raise RuntimeError("Telegram application could not be initialized")
+                if len(TELEGRAM_WEBHOOK_SECRET) < 24:
+                    raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must be at least 24 characters")
+                if not re.fullmatch(r"[A-Za-z0-9_-]{24,256}", TELEGRAM_WEBHOOK_SECRET):
+                    raise RuntimeError("TELEGRAM_WEBHOOK_SECRET may contain only A-Z, a-z, 0-9, _ and -")
 
-            await telegram_application.initialize()
-            telegram_initialized = True
-            await telegram_application.bot.set_my_commands([
-                BotCommand("start", "شروع ربات"),
-                BotCommand("help", "راهنمای دستورات"),
-                BotCommand("ask", "گفتگو با هوش مصنوعی"),
-                BotCommand("search", "جست‌وجوی وب"),
-                BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
-                BotCommand("joke", "یک شوخی"),
-                BotCommand("remember", "ذخیره یادداشت شخصی"),
-                BotCommand("memory", "نمایش یادداشت‌ها"),
-                BotCommand("forget", "پاک‌کردن یادداشت‌ها"),
-                BotCommand("clearhistory", "پاک‌کردن تاریخچه"),
-                BotCommand("myid", "نمایش شناسه تلگرام"),
-                BotCommand("verify", "بررسی عضویت کانال‌ها"),
-                BotCommand("admin", "پنل مدیریت گروه"),
-                BotCommand("warn", "اخطار با ریپلای"),
-                BotCommand("warnings", "مشاهده اخطارها"),
-                BotCommand("clearwarns", "پاک‌کردن اخطارها"),
-                BotCommand("ban", "مسدودکردن با ریپلای"),
-                BotCommand("kick", "اخراج با ریپلای"),
-                BotCommand("unban", "رفع مسدودی با شناسه"),
-                BotCommand("mute", "سکوت زمان‌دار با ریپلای"),
-                BotCommand("unmute", "رفع سکوت با ریپلای"),
-                BotCommand("del", "حذف پیام با ریپلای"),
-                BotCommand("pin", "سنجاق پیام با ریپلای"),
-                BotCommand("unpin", "برداشتن سنجاق"),
-                BotCommand("lock", "قفل ارسال پیام گروه"),
-                BotCommand("unlock", "بازیابی مجوزهای گروه"),
-                BotCommand("antilink", "تنظیم ضدلینک"),
-                BotCommand("antispam", "تنظیم ضداسپم"),
-                BotCommand("antirepeat", "تنظیم ضدتکرار"),
-                BotCommand("badwords", "مدیریت فیلتر واژه‌ها"),
-                BotCommand("welcome", "تنظیم خوشامدگویی"),
-                BotCommand("setwelcome", "تغییر متن خوشامدگویی"),
-                BotCommand("setrules", "تنظیم قوانین گروه"),
-                BotCommand("rules", "مشاهده قوانین"),
-                BotCommand("report", "گزارش پیام با ریپلای"),
-                BotCommand("announce", "ارسال اطلاعیه"),
-                BotCommand("modlog", "گزارش اقدامات مدیران"),
-                BotCommand("groupstats", "آمار گروه"),
-                BotCommand("groupinfo", "اطلاعات گروه"),
-                BotCommand("invite", "ساخت لینک دعوت"),
-            ])
-            telegram_webhook_url = f"{RENDER_EXTERNAL_URL}/telegram/hook/{TELEGRAM_WEBHOOK_SECRET}"
-            await telegram_application.bot.set_webhook(
-                url=telegram_webhook_url,
-                secret_token=TELEGRAM_WEBHOOK_SECRET,
-                allowed_updates=["message"],
-                drop_pending_updates=False,
-            )
-            await telegram_application.start()
-            telegram_started = True
-            logger.info("FOXY AI Telegram webhook activated")
+                await telegram_application.initialize()
+                telegram_initialized = True
+
+                # Registering the optional command menu must never take down
+                # the Soroush webhook if Telegram's API is temporarily slow.
+                try:
+                    await telegram_application.bot.set_my_commands([
+                        BotCommand("start", "شروع ربات"),
+                        BotCommand("help", "راهنمای دستورات"),
+                        BotCommand("ask", "گفتگو با هوش مصنوعی"),
+                        BotCommand("search", "جست‌وجوی وب"),
+                        BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
+                        BotCommand("joke", "یک شوخی"),
+                        BotCommand("remember", "ذخیره یادداشت شخصی"),
+                        BotCommand("memory", "نمایش یادداشت‌ها"),
+                        BotCommand("forget", "پاک‌کردن یادداشت‌ها"),
+                        BotCommand("clearhistory", "پاک‌کردن تاریخچه"),
+                        BotCommand("myid", "نمایش شناسه تلگرام"),
+                        BotCommand("verify", "بررسی عضویت کانال‌ها"),
+                        BotCommand("admin", "پنل مدیریت گروه"),
+                        BotCommand("warn", "اخطار با ریپلای"),
+                        BotCommand("warnings", "مشاهده اخطارها"),
+                        BotCommand("clearwarns", "پاک‌کردن اخطارها"),
+                        BotCommand("ban", "مسدودکردن با ریپلای"),
+                        BotCommand("kick", "اخراج با ریپلای"),
+                        BotCommand("unban", "رفع مسدودی با شناسه"),
+                        BotCommand("mute", "سکوت زمان‌دار با ریپلای"),
+                        BotCommand("unmute", "رفع سکوت با ریپلای"),
+                        BotCommand("del", "حذف پیام با ریپلای"),
+                        BotCommand("pin", "سنجاق پیام با ریپلای"),
+                        BotCommand("unpin", "برداشتن سنجاق"),
+                        BotCommand("lock", "قفل ارسال پیام گروه"),
+                        BotCommand("unlock", "بازیابی مجوزهای گروه"),
+                        BotCommand("antilink", "تنظیم ضدلینک"),
+                        BotCommand("antispam", "تنظیم ضداسپم"),
+                        BotCommand("antirepeat", "تنظیم ضدتکرار"),
+                        BotCommand("badwords", "مدیریت فیلتر واژه‌ها"),
+                        BotCommand("welcome", "تنظیم خوشامدگویی"),
+                        BotCommand("setwelcome", "تغییر متن خوشامدگویی"),
+                        BotCommand("setrules", "تنظیم قوانین گروه"),
+                        BotCommand("rules", "مشاهده قوانین"),
+                        BotCommand("report", "گزارش پیام با ریپلای"),
+                        BotCommand("announce", "ارسال اطلاعیه"),
+                        BotCommand("modlog", "گزارش اقدامات مدیران"),
+                        BotCommand("groupstats", "آمار گروه"),
+                        BotCommand("groupinfo", "اطلاعات گروه"),
+                        BotCommand("invite", "ساخت لینک دعوت"),
+                    ])
+                except Exception as exc:
+                    logger.warning("Telegram command menu registration failed (%s); continuing startup", type(exc).__name__)
+
+                telegram_webhook_url = f"{RENDER_EXTERNAL_URL}/telegram/hook/{TELEGRAM_WEBHOOK_SECRET}"
+                await telegram_application.bot.set_webhook(
+                    url=telegram_webhook_url,
+                    secret_token=TELEGRAM_WEBHOOK_SECRET,
+                    allowed_updates=["message"],
+                    drop_pending_updates=False,
+                )
+                await telegram_application.start()
+                telegram_started = True
+                logger.info("FOXY AI Telegram webhook activated")
+            except Exception as exc:
+                # Telegram is an optional adapter. Keep the Soroush service
+                # online when Telegram API calls time out or are unavailable.
+                logger.warning(
+                    "Telegram startup did not complete (%s); Soroush remains available",
+                    type(exc).__name__,
+                )
 
         yield
     finally:
