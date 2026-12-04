@@ -1,0 +1,39 @@
+name: FOXY AI source inspection
+
+on:
+  push:
+    paths:
+      - ".github/workflows/foxy-source-inspect.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Extract bot source archive
+        run: |
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          archives = list(Path(".").glob("*.zip"))
+          if not archives:
+              raise SystemExit("No source ZIP found")
+          with ZipFile(archives[0]) as z:
+              z.extractall("source")
+          print("Archive:", archives[0])
+          for p in sorted(Path("source").rglob("*")):
+              if p.is_file():
+                  print(p, p.stat().st_size)
+          PY
+      - name: Upload extracted source
+        uses: actions/upload-artifact@v4
+        with:
+          name: foxy-ai-source-inspection
+          path: source/
+          if-no-files-found: error
+          retention-days: 1
