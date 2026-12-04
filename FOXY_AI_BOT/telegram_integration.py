@@ -255,7 +255,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             )
         return
 
-    owner_text = "\\n\\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
+    owner_text = "\n\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
     await message.reply_text(
         "سلام! من 🦊 FOXY AI هستم.\n\n"
         "می‌توانی همین‌جا با من گفتگو کنی، سؤال بپرسی، جست‌وجو کنی و از ابزارهای آموزشی استفاده کنی.\n"
