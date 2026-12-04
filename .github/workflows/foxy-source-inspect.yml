@@ -1,18 +1,17 @@
-name: FOXY AI Soroush + Telegram build
+name: FOXY AI source validation
 
 on:
   push:
     paths:
-      - "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip"
-      - "FOXY_AI_OVERLAY/**"
+      - "FOXY_AI_BOT/**"
       - ".github/workflows/foxy-source-inspect.yml"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -22,65 +21,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Extract original Soroush source
-        run: unzip -q "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip" -d .
-
-      - name: Extract Telegram overlay
-        run: |
-          python - <<'PY'
-          import zipfile
-          with zipfile.ZipFile("FOXY_AI_OVERLAY/telegram_overlay.zip") as archive:
-              archive.extractall("FOXY_AI_OVERLAY")
-          PY
-      - name: Apply Telegram integration
-        run: python FOXY_AI_OVERLAY/patch.py
-
-      - name: Apply AI speed optimizations
-        run: |
-          cp FOXY_AI_OVERLAY/ai_service_optimized.py FOXY_AI_BOT/ai_service.py
-          grep -q '^httpx>=' FOXY_AI_BOT/requirements.txt || echo 'httpx>=0.27,<1' >> FOXY_AI_BOT/requirements.txt
-
-      - name: Redact secrets and suppress HTTP request URLs in logs
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          import os
-
-          path = Path("FOXY_AI_BOT/web_app.py")
-          source = path.read_text(encoding="utf-8")
-          marker = "logging.basicConfig(level=logging.INFO)"
-          patch = '''logging.basicConfig(level=logging.INFO)
-
-          class _SecretRedactionFilter(logging.Filter):
-              def filter(self, record):
-                  try:
-                      message = record.getMessage()
-                      for key in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET"):
-                          secret = os.environ.get(key)
-                          if secret:
-                              message = message.replace(secret, "[REDACTED]")
-                      record.msg = message
-                      record.args = ()
-                  except Exception:
-                      pass
-                  return True
-
-          _secret_filter = _SecretRedactionFilter()
-          for _handler in logging.getLogger().handlers:
-              _handler.addFilter(_secret_filter)
-          logging.getLogger("httpx").setLevel(logging.WARNING)
-          logging.getLogger("httpcore").setLevel(logging.WARNING)
-          '''
-          if marker not in source:
-              raise SystemExit("Could not find logging initialization in web_app.py")
-          if "_SecretRedactionFilter" not in source:
-              source = source.replace(marker, patch, 1)
-          if "import os" not in source:
-              source = source.replace("import logging", chr(10).join(("import logging", "import os")), 1)
-          path.write_text(source, encoding="utf-8")
-          print("Added secret redaction and disabled URL-bearing HTTP info logs.")
-          PY
 
       - name: Install dependencies
         run: python -m pip install --upgrade pip && python -m pip install -r FOXY_AI_BOT/requirements.txt
@@ -92,8 +32,9 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
           DATABASE_PATH: "/tmp/foxy-ai-ci.sqlite3"
+        working-directory: FOXY_AI_BOT
         run: |
-          PYTHONPATH=FOXY_AI_BOT python - <<'PY'
+          python - <<'PY'
           import telegram
           from telegram.ext import Application
           from telegram_integration import telegram_application
@@ -104,39 +45,10 @@ jobs:
           print("Registered Telegram handlers:", sum(len(x) for x in telegram_application.handlers.values()))
           PY
 
-      - name: Rebuild Render source ZIP
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZIP_DEFLATED, ZipFile
-          source = Path("FOXY_AI_BOT")
-          archive_path = Path("FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip")
-          with ZipFile(archive_path, "w", ZIP_DEFLATED, compresslevel=9) as archive:
-              for path in sorted(source.rglob("*")):
-                  if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-                      continue
-                  archive.write(path, path.as_posix())
-          print("Built", archive_path, archive_path.stat().st_size, "bytes")
-          with ZipFile(archive_path) as archive:
-              bad = archive.testzip()
-              if bad:
-                  raise SystemExit(f"Broken ZIP member: {bad}")
-          PY
-
-      - name: Upload built package
+      - name: Upload source bundle
         uses: actions/upload-artifact@v4
         with:
-          name: foxy-ai-soroush-telegram-package
-          path: "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip"
+          name: foxy-ai-source
+          path: FOXY_AI_BOT/
           if-no-files-found: error
           retention-days: 7
-
-      - name: Commit updated Render package
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "FOXY_AI_SOROUSH_BOT_CHANNELS (1).zip" "FOXY_AI_BOT"
-          if ! git diff --cached --quiet; then
-            git commit -m "Build FOXY AI for Soroush Plus and Telegram"
-            git push
-          fi
