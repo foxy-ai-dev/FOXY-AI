@@ -88,7 +88,7 @@ def _has_foxy_mention(text: str) -> bool:
 
 def _strip_foxy_mention(text: str) -> str:
     cleaned = _FOXY_NAME_RE.sub(" ", _normalize_foxy_text(text))
-    return cleaned.strip(" \\t\\r\\n,:،!؟?؛.-")
+    return cleaned.strip().strip(",:،!؟?؛.-")
 
 
 async def _expire_group_session(chat_id: str, generation: int) -> None:
