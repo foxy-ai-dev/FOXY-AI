@@ -96,7 +96,10 @@ jobs:
           web_source = Path("web_app.py").read_text(encoding="utf-8")
           assert "_GROUP_WAKE_GENERATIONS" not in soroush_source
           assert "_GROUP_WAKE_GENERATIONS" not in Path("telegram_integration.py").read_text(encoding="utf-8")
-          assert "if chat_type in {\"group\", \"supergroup\"}:\n        return False" in web_source
+          assert 'if chat_type not in {"private", "user"}:\\n        return False' in web_source
+          assert "asyncio.create_task(" in web_source and "_dispatch_soroush_update" in web_source
+          assert "telegram_application.update_queue.put_nowait(update)" in web_source
+          assert "can_read_all_group_messages" in web_source
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
           print("Always-on group text/caption and AI prompt override checks: passed")
