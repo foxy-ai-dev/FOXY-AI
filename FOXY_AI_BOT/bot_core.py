@@ -518,7 +518,7 @@ async def ask(message):
     thinking_message = await message.reply("🤔 در حال فکر کردن...")
     final_text = None
     try:
-        result = await ai_answer(_chat_id(message), user_id, prompt)
+        result = await ai_answer(_chat_id(message), user_id, prompt, group_mode=_is_group(message))
         final_text = result[:3800]
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
@@ -580,6 +580,7 @@ async def research_command(message):
             _chat_id(message), user_id,
             "با توجه به نتایج جست‌وجوی زیر، یک خلاصهٔ فارسی دقیق تهیه کن. تاریخ/قطعیت را حدس نزن و در پایان منابع را با لینک بیاور. پرسش: " + query,
             search_context=source_text,
+            group_mode=_is_group(message),
         )
         await message.reply(response[:3800])
     except RuntimeError as exc:
