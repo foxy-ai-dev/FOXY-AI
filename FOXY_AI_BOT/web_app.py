@@ -222,6 +222,33 @@ async def lifespan(app: FastAPI):
                     allowed_updates=["message"],
                     drop_pending_updates=False,
                 )
+                # Verify Telegram's actual webhook state without logging its
+                # URL (which contains the secret path).
+                try:
+                    webhook_info = await telegram_application.bot.get_webhook_info()
+                    last_error = (webhook_info.last_error_message or "").replace(
+                        TELEGRAM_WEBHOOK_SECRET, "[REDACTED]"
+                    )[:300]
+                    last_error_date = (
+                        webhook_info.last_error_date.isoformat()
+                        if webhook_info.last_error_date else "none"
+                    )
+                    expected_webhook = webhook_info.url == telegram_webhook_url
+                    logger.info(
+                        "Telegram webhook check: url_matches=%s pending=%s "
+                        "last_error_date=%s last_error=%s allowed_updates=%s",
+                        expected_webhook,
+                        webhook_info.pending_update_count,
+                        last_error_date,
+                        last_error or "none",
+                        ",".join(webhook_info.allowed_updates or []),
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Telegram webhook status verification failed (%s)",
+                        type(exc).__name__,
+                    )
+
                 await telegram_application.start()
                 telegram_started = True
                 logger.info("FOXY AI Telegram webhook activated")
@@ -296,10 +323,21 @@ async def telegram_webhook(secret: str, request: Request):
         payload = await request.json()
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="Invalid update payload")
+        incoming = payload.get("message") or {}
+        incoming_chat = incoming.get("chat") or {}
+        update_id = payload.get("update_id")
+        update_kind = "message" if payload.get("message") else "other"
+        chat_type = incoming_chat.get("type", "unknown")
+        logger.info(
+            "Telegram update received: update_id=%s kind=%s chat_type=%s",
+            update_id, update_kind, chat_type,
+        )
         update = Update.de_json(payload, telegram_application.bot)
         if await block_unjoined_telegram_update(update, telegram_application.bot):
+            logger.info("Telegram update blocked by private-chat membership gate: update_id=%s", update_id)
             return {"ok": True, "blocked": True}
         await telegram_application.process_update(update)
+        logger.info("Telegram update dispatched: update_id=%s", update_id)
         return {"ok": True}
     except HTTPException:
         raise
