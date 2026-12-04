@@ -1,0 +1,263 @@
+import logging
+import re
+import os
+import re
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from telegram import BotCommand, Update
+from settings import (
+    BOT_MODE, BOT_TOKEN, RENDER_EXTERNAL_URL, WEBHOOK_SECRET, OWNER_IDS,
+    TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
+)
+from bot_core import bot
+from storage import get_access_status, get_owner_id
+from telegram_integration import telegram_application, block_unjoined_telegram_update
+
+logging.basicConfig(level=logging.INFO)
+
+class _SecretRedactionFilter(logging.Filter):
+    def filter(self, record):
+        try:
+            message = record.getMessage()
+            for key in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET"):
+                secret = os.environ.get(key)
+                if secret:
+                    message = message.replace(secret, "[REDACTED]")
+            record.msg = message
+            record.args = ()
+        except Exception:
+            pass
+        return True
+
+_secret_filter = _SecretRedactionFilter()
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_secret_filter)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+logger = logging.getLogger("foxy_ai.web")
+
+PRE_APPROVAL_COMMANDS = {"/start", "/channels", "/updates", "/myid", "/verify"}
+REQUIRED_CHANNELS_NOTICE = (
+    "🔒 دسترسی FOXY AI قفل است و عضویت در هر دو فضای رسمی اجباری است.\n\n"
+    "📢 کانال اصلی: https://splus.ir/FOXY_AI\n"
+    "💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\n\n"
+    "بعد از عضویت در هر دو، در گفت‌وگوی خصوصی ربات /verify را بفرست. "
+    "مالک پس از بررسی دستی عضویت در هر دو فضا، دسترسی را فعال می‌کند.\n"
+    "تا پیش از تأیید مالک، تمام دستورها و امکانات ربات قفل می‌مانند."
+)
+
+
+def _command_name(text: str) -> str:
+    if not text:
+        return ""
+    first = text.strip().split(maxsplit=1)[0]
+    return first.split("@", 1)[0].lower()
+
+
+async def _block_unapproved_update(update: dict) -> bool:
+    """Apply required-channel access gate before dispatching message handlers.
+
+    Access stays blocked until the owner manually verifies membership in both
+    official spaces and approves the user. The published Soroush Plus Bot API
+    currently has no documented getChatMember method, so the bot must not claim
+    to auto-verify membership from a button click.
+    """
+    incoming = update.get("message") or update.get("edited_message")
+    if not isinstance(incoming, dict):
+        return False
+
+    chat = incoming.get("chat") or {}
+    user = incoming.get("from") or incoming.get("from_user") or {}
+    if not isinstance(chat, dict) or not isinstance(user, dict):
+        return False
+
+    try:
+        user_id = int(user.get("id"))
+    except (TypeError, ValueError):
+        return False
+    chat_id = chat.get("id")
+    chat_type = str(chat.get("type", "")).lower()
+    command = _command_name(str(incoming.get("text") or ""))
+
+    # Owner IDs configured in Render are always exempt.
+    if user_id in OWNER_IDS:
+        return False
+
+    try:
+        registered_owner = get_owner_id()
+        if registered_owner is not None and user_id == int(registered_owner):
+            return False
+        # Permit the first /start to claim ownership only while no owner exists.
+        if registered_owner is None and command == "/start":
+            return False
+        if get_access_status(user_id) == "approved":
+            return False
+    except Exception as exc:
+        logger.exception("Access-gate database check failed: %r", exc)
+        if chat_type == "private" and chat_id is not None:
+            try:
+                await bot.send_message(
+                    chat_id,
+                    "⚠️ پایگاه داده بررسی دسترسی موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کن.",
+                )
+            except Exception:
+                pass
+        return True
+
+    # Allow onboarding and the verification-request command only.
+    if chat_type == "private" and command in PRE_APPROVAL_COMMANDS:
+        return False
+
+    if chat_type == "private" and chat_id is not None:
+        try:
+            await bot.send_message(chat_id, REQUIRED_CHANNELS_NOTICE)
+        except Exception as exc:
+            logger.warning("Could not send required-channel notice to %s: %r", user_id, exc)
+        return True
+
+    # In groups, silently ignore non-approved users to avoid flooding the group.
+    if chat_type in {"group", "supergroup"}:
+        return True
+
+    return False
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    telegram_initialized = False
+    telegram_started = False
+    try:
+        if not BOT_TOKEN:
+            raise RuntimeError("BOT_TOKEN is missing")
+        if BOT_MODE != "webhook":
+            raise RuntimeError("For Render Web Service set BOT_MODE=webhook. For local polling run: python bot.py")
+        if len(WEBHOOK_SECRET) < 24:
+            raise RuntimeError("WEBHOOK_SECRET must be at least 24 characters")
+        if not RENDER_EXTERNAL_URL.startswith("https://"):
+            raise RuntimeError("RENDER_EXTERNAL_URL must be the public HTTPS service URL")
+
+        me = await bot.get_me()
+        try:
+            await bot.set_my_commands([
+                ("start", "شروع ربات"), ("help", "راهنما"), ("channels", "کانال‌های اطلاع‌رسانی"), ("telegram", "نسخه تلگرام FOXY AI"), ("verify", "درخواست بررسی عضویت کانال‌ها"), ("ask", "گفتگو با هوش مصنوعی"),
+                ("search", "جست‌وجوی وب"), ("research", "جست‌وجو و خلاصه‌سازی"), ("joke", "شوخی"),
+                ("myid", "شناسه من"), ("dbstatus", "وضعیت پایگاه داده (مالک)"), ("suggest", "پیشنهاد دانش برای ربات"), ("admin", "پنل مدیریت گروه"),
+                ("ownerpanel", "پنل مالک و آموزش ربات"), ("teach", "آموزش دانش مشترک"), ("accesspending", "درخواست‌های عضویت (مالک)"),
+                ("teachprompt", "تنظیم پرامپت آموزشی مالک"),
+            ])
+        except Exception as exc:
+            logger.warning("Could not register Soroush command menu: %r", exc)
+        webhook_url = f"{RENDER_EXTERNAL_URL}/hook/{WEBHOOK_SECRET}"
+        await bot.set_webhook(webhook_url, drop_pending_updates=False)
+        logger.info("FOXY AI Soroush webhook active. Bot identity verified: %s", bool(me))
+
+        if TELEGRAM_BOT_TOKEN:
+            if telegram_application is None:
+                raise RuntimeError("Telegram application could not be initialized")
+            if len(TELEGRAM_WEBHOOK_SECRET) < 24:
+                raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must be at least 24 characters")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{24,256}", TELEGRAM_WEBHOOK_SECRET):
+                raise RuntimeError("TELEGRAM_WEBHOOK_SECRET may contain only A-Z, a-z, 0-9, _ and -")
+
+            await telegram_application.initialize()
+            telegram_initialized = True
+            await telegram_application.bot.set_my_commands([
+                BotCommand("start", "شروع ربات"),
+                BotCommand("help", "راهنمای دستورات"),
+                BotCommand("ask", "گفتگو با هوش مصنوعی"),
+                BotCommand("search", "جست‌وجوی وب"),
+                BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
+                BotCommand("joke", "یک شوخی"),
+                BotCommand("remember", "ذخیره یادداشت شخصی"),
+                BotCommand("memory", "نمایش یادداشت‌ها"),
+                BotCommand("forget", "پاک‌کردن یادداشت‌ها"),
+                BotCommand("clearhistory", "پاک‌کردن تاریخچه"),
+                BotCommand("myid", "نمایش شناسه تلگرام"),
+                BotCommand("verify", "بررسی عضویت کانال‌ها"),
+            ])
+            telegram_webhook_url = f"{RENDER_EXTERNAL_URL}/telegram/hook/{TELEGRAM_WEBHOOK_SECRET}"
+            await telegram_application.bot.set_webhook(
+                url=telegram_webhook_url,
+                secret_token=TELEGRAM_WEBHOOK_SECRET,
+                allowed_updates=["message"],
+                drop_pending_updates=False,
+            )
+            await telegram_application.start()
+            telegram_started = True
+            logger.info("FOXY AI Telegram webhook activated")
+
+        yield
+    finally:
+        if telegram_application is not None and telegram_started:
+            try:
+                await telegram_application.stop()
+            except Exception as exc:
+                logger.warning("Telegram application stop failed: %r", exc)
+        if telegram_application is not None and telegram_initialized:
+            try:
+                await telegram_application.shutdown()
+            except Exception as exc:
+                logger.warning("Telegram application shutdown failed: %r", exc)
+        try:
+            await bot.close()
+        except Exception:
+            pass
+
+
+app = FastAPI(title="FOXY AI Multi-Platform Bot", version="1.3.0", lifespan=lifespan)
+
+
+@app.get("/")
+async def home():
+    return {"service": "FOXY AI", "status": "running", "mode": "webhook"}
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True, "service": "FOXY AI", "telegram_enabled": bool(TELEGRAM_BOT_TOKEN)}
+
+
+@app.post("/hook/{secret}")
+async def webhook(secret: str, request: Request):
+    if secret != WEBHOOK_SECRET:
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        update = await request.json()
+        if not isinstance(update, dict):
+            raise HTTPException(status_code=400, detail="Invalid update payload")
+        if await _block_unapproved_update(update):
+            return {"ok": True, "blocked": True}
+        await bot.process_update(update)
+        return {"ok": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Webhook processing failed: %r", exc)
+        raise HTTPException(status_code=500, detail="Update processing failed") from exc
+
+
+@app.post("/telegram/hook/{secret}")
+async def telegram_webhook(secret: str, request: Request):
+    if not TELEGRAM_BOT_TOKEN or telegram_application is None:
+        raise HTTPException(status_code=404, detail="Telegram webhook is not enabled")
+    if secret != TELEGRAM_WEBHOOK_SECRET:
+        raise HTTPException(status_code=404, detail="Not found")
+    received_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if received_secret != TELEGRAM_WEBHOOK_SECRET:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Invalid update payload")
+        update = Update.de_json(payload, telegram_application.bot)
+        if await block_unjoined_telegram_update(update, telegram_application.bot):
+            return {"ok": True, "blocked": True}
+        await telegram_application.process_update(update)
+        return {"ok": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Telegram webhook processing failed: %r", exc)
+        raise HTTPException(status_code=500, detail="Telegram update processing failed") from exc

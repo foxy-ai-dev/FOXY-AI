@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: foxy-ai-soroush
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn web_app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: BOT_MODE
+        value: webhook
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_OWNER_IDS
+        sync: false
+      - key: TELEGRAM_REQUIRED_CHANNELS
+        sync: false
+      - key: TELEGRAM_REQUIRED_CHANNEL_LINKS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false

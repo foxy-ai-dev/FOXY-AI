@@ -1,0 +1,587 @@
+"""Persistent storage for FOXY AI.
+
+Uses PostgreSQL when DATABASE_URL is configured (recommended for Render).
+Falls back to SQLite for local development. Render Free's local filesystem is
+ephemeral, so SQLite data is NOT durable across redeploys/restarts there.
+"""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+import sqlite3
+
+from settings import DATABASE_PATH, DATABASE_URL, MAX_AI_HISTORY
+
+USE_POSTGRES = DATABASE_URL.lower().startswith(("postgres://", "postgresql://"))
+
+
+@contextmanager
+def _connect() -> Iterator[Any]:
+    """Open a short-lived DB connection and always commit/rollback + close."""
+    if USE_POSTGRES:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:  # pragma: no cover - deployment configuration error
+            raise RuntimeError(
+                "DATABASE_URL is set, but psycopg is not installed. Install requirements.txt again."
+            ) from exc
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=12,
+            row_factory=dict_row,
+        )
+    else:
+        DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(DATABASE_PATH, timeout=15)
+        conn.row_factory = sqlite3.Row
+
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _execute(db: Any, sql: str, params: tuple[Any, ...] | list[Any] = ()):
+    """Run SQL with portable ? placeholders for SQLite and PostgreSQL."""
+    if USE_POSTGRES:
+        sql = sql.replace("?", "%s")
+    return db.execute(sql, params)
+
+
+def _insert_id(db: Any, sql: str, params: tuple[Any, ...]) -> int:
+    if USE_POSTGRES:
+        row = _execute(db, sql + " RETURNING id", params).fetchone()
+        return int(row["id"])
+    cursor = _execute(db, sql, params)
+    return int(cursor.lastrowid)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def init_db() -> None:
+    """Create all tables without deleting existing data."""
+    if USE_POSTGRES:
+        statements = [
+            """CREATE TABLE IF NOT EXISTS memories (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                note TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS history (
+                id BIGSERIAL PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                user_id BIGINT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_history_chat_user ON history(chat_id,user_id,id)",
+            """CREATE TABLE IF NOT EXISTS group_settings (
+                chat_id TEXT PRIMARY KEY,
+                antilink INTEGER NOT NULL DEFAULT 0,
+                antispam INTEGER NOT NULL DEFAULT 0,
+                rules TEXT NOT NULL DEFAULT ''
+            )""",
+            """CREATE TABLE IF NOT EXISTS warnings (
+                chat_id TEXT NOT NULL,
+                user_id BIGINT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
+            )""",
+            """CREATE TABLE IF NOT EXISTS moderation_log (
+                id BIGSERIAL PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                actor_id BIGINT,
+                target_id BIGINT,
+                action TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS group_stats (
+                chat_id TEXT PRIMARY KEY,
+                message_count BIGINT NOT NULL DEFAULT 0
+            )""",
+            """CREATE TABLE IF NOT EXISTS bot_config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS learning_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS shared_knowledge (
+                id BIGSERIAL PRIMARY KEY,
+                content TEXT NOT NULL,
+                created_by BIGINT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS knowledge_suggestions (
+                id BIGSERIAL PRIMARY KEY,
+                content TEXT NOT NULL,
+                suggested_by BIGINT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS access_control (
+                user_id BIGINT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','revoked')),
+                requested_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                approved_by BIGINT
+            )""",
+        ]
+        with _connect() as db:
+            for statement in statements:
+                db.execute(statement)
+        return
+
+    # SQLite schema remains compatible with existing local databases.
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with _connect() as db:
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS memories (
+                user_id INTEGER NOT NULL,
+                note TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_history_chat_user ON history(chat_id,user_id,id);
+            CREATE TABLE IF NOT EXISTS group_settings (
+                chat_id TEXT PRIMARY KEY,
+                antilink INTEGER NOT NULL DEFAULT 0,
+                antispam INTEGER NOT NULL DEFAULT 0,
+                rules TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS warnings (
+                chat_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS moderation_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id TEXT NOT NULL,
+                actor_id INTEGER,
+                target_id INTEGER,
+                action TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS group_stats (
+                chat_id TEXT PRIMARY KEY,
+                message_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS bot_config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS learning_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS shared_knowledge (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL,
+                created_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS knowledge_suggestions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL,
+                suggested_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS access_control (
+                user_id INTEGER PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','revoked')),
+                requested_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                approved_by INTEGER
+            );
+            """
+        )
+
+
+def add_memory(user_id: int, note: str) -> None:
+    with _connect() as db:
+        _execute(db, "INSERT INTO memories(user_id,note,created_at) VALUES(?,?,?)", (user_id, note[:500], _now()))
+        if USE_POSTGRES:
+            _execute(
+                db,
+                "DELETE FROM memories WHERE user_id=? AND id NOT IN "
+                "(SELECT id FROM memories WHERE user_id=? ORDER BY id DESC LIMIT 20)",
+                (user_id, user_id),
+            )
+        else:
+            _execute(
+                db,
+                "DELETE FROM memories WHERE user_id=? AND rowid NOT IN "
+                "(SELECT rowid FROM memories WHERE user_id=? ORDER BY rowid DESC LIMIT 20)",
+                (user_id, user_id),
+            )
+
+
+def get_memories(user_id: int) -> list[str]:
+    order_column = "id" if USE_POSTGRES else "rowid"
+    with _connect() as db:
+        rows = _execute(
+            db,
+            f"SELECT note FROM memories WHERE user_id=? ORDER BY {order_column} DESC LIMIT 20",
+            (user_id,),
+        ).fetchall()
+    return [r["note"] for r in reversed(rows)]
+
+
+def clear_memories(user_id: int) -> None:
+    with _connect() as db:
+        _execute(db, "DELETE FROM memories WHERE user_id=?", (user_id,))
+
+
+def add_history(chat_id: str, user_id: int, role: str, content: str) -> None:
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO history(chat_id,user_id,role,content,created_at) VALUES(?,?,?,?,?)",
+            (chat_id, user_id, role, content[:3000], _now()),
+        )
+        keep = MAX_AI_HISTORY * 2
+        _execute(
+            db,
+            "DELETE FROM history WHERE chat_id=? AND user_id=? AND id NOT IN "
+            "(SELECT id FROM history WHERE chat_id=? AND user_id=? ORDER BY id DESC LIMIT ?)",
+            (chat_id, user_id, chat_id, user_id, keep),
+        )
+
+
+def get_history(chat_id: str, user_id: int) -> list[dict[str, str]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT role,content FROM history WHERE chat_id=? AND user_id=? ORDER BY id DESC LIMIT ?",
+            (chat_id, user_id, MAX_AI_HISTORY * 2),
+        ).fetchall()
+    return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+
+
+def clear_history(chat_id: str, user_id: int) -> None:
+    with _connect() as db:
+        _execute(db, "DELETE FROM history WHERE chat_id=? AND user_id=?", (chat_id, user_id))
+
+
+def _ensure_group(db: Any, chat_id: str) -> None:
+    _execute(
+        db,
+        "INSERT INTO group_settings(chat_id) VALUES(?) ON CONFLICT(chat_id) DO NOTHING",
+        (chat_id,),
+    )
+
+
+def get_group_settings(chat_id: str) -> dict[str, Any]:
+    with _connect() as db:
+        _ensure_group(db, chat_id)
+        row = _execute(db, "SELECT * FROM group_settings WHERE chat_id=?", (chat_id,)).fetchone()
+    return dict(row)
+
+
+def set_group_setting(chat_id: str, key: str, value: Any) -> None:
+    if key not in {"antilink", "antispam", "rules"}:
+        raise ValueError("Invalid group setting")
+    with _connect() as db:
+        _ensure_group(db, chat_id)
+        _execute(db, f"UPDATE group_settings SET {key}=? WHERE chat_id=?", (value, chat_id))
+
+
+def add_warning(chat_id: str, user_id: int) -> int:
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
+            "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1",
+            (chat_id, user_id),
+        )
+        row = _execute(db, "SELECT count FROM warnings WHERE chat_id=? AND user_id=?", (chat_id, user_id)).fetchone()
+    return int(row["count"])
+
+
+def get_warnings(chat_id: str, user_id: int) -> int:
+    with _connect() as db:
+        row = _execute(db, "SELECT count FROM warnings WHERE chat_id=? AND user_id=?", (chat_id, user_id)).fetchone()
+    return int(row["count"]) if row else 0
+
+
+def clear_warnings(chat_id: str, user_id: int) -> None:
+    with _connect() as db:
+        _execute(db, "DELETE FROM warnings WHERE chat_id=? AND user_id=?", (chat_id, user_id))
+
+
+def log_action(chat_id: str, actor_id: int | None, target_id: int | None, action: str, detail: str = "") -> None:
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO moderation_log(chat_id,actor_id,target_id,action,detail,created_at) VALUES(?,?,?,?,?,?)",
+            (chat_id, actor_id, target_id, action, detail[:500], _now()),
+        )
+
+
+def get_modlog(chat_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT actor_id,target_id,action,detail,created_at FROM moderation_log "
+            "WHERE chat_id=? ORDER BY id DESC LIMIT ?",
+            (chat_id, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def increment_group_messages(chat_id: str) -> int:
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO group_stats(chat_id,message_count) VALUES(?,1) "
+            "ON CONFLICT(chat_id) DO UPDATE SET message_count=message_count+1",
+            (chat_id,),
+        )
+        row = _execute(db, "SELECT message_count FROM group_stats WHERE chat_id=?", (chat_id,)).fetchone()
+    return int(row["message_count"])
+
+
+# --- First-start ownership and moderated shared learning --------------------
+def get_owner_id() -> int | None:
+    with _connect() as db:
+        row = _execute(db, "SELECT value FROM bot_config WHERE key='owner_id'").fetchone()
+    if not row:
+        return None
+    try:
+        return int(row["value"])
+    except (TypeError, ValueError):
+        return None
+
+
+def claim_first_owner(user_id: int, fallback_owner_ids: set[int] | None = None) -> bool:
+    """Atomically claim ownership once. Caller must already verify private chat."""
+    fallback_owner_ids = fallback_owner_ids or set()
+    candidate = sorted(int(x) for x in fallback_owner_ids)[0] if fallback_owner_ids else int(user_id)
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO bot_config(key,value) VALUES('owner_id',?) ON CONFLICT(key) DO NOTHING",
+            (str(candidate),),
+        )
+        row = _execute(db, "SELECT value FROM bot_config WHERE key='owner_id'").fetchone()
+    try:
+        return bool(row and int(row["value"]) == int(user_id))
+    except (TypeError, ValueError):
+        return False
+
+
+def set_training_prompt(prompt: str) -> None:
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO learning_settings(key,value) VALUES('owner_prompt',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (prompt[:2500],),
+        )
+
+
+def get_training_prompt() -> str:
+    with _connect() as db:
+        row = _execute(db, "SELECT value FROM learning_settings WHERE key='owner_prompt'").fetchone()
+    return str(row["value"]) if row else ""
+
+
+def add_shared_knowledge(content: str, created_by: int) -> int:
+    with _connect() as db:
+        item_id = _insert_id(
+            db,
+            "INSERT INTO shared_knowledge(content,created_by,created_at) VALUES(?,?,?)",
+            (content[:1200], int(created_by), _now()),
+        )
+        _execute(
+            db,
+            "DELETE FROM shared_knowledge WHERE id NOT IN "
+            "(SELECT id FROM shared_knowledge ORDER BY id DESC LIMIT 100)",
+        )
+    return item_id
+
+
+def get_shared_knowledge(limit: int = 30) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT id,content FROM shared_knowledge ORDER BY id DESC LIMIT ?",
+            (max(1, min(50, limit)),),
+        ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def delete_shared_knowledge(item_id: int) -> bool:
+    with _connect() as db:
+        cur = _execute(db, "DELETE FROM shared_knowledge WHERE id=?", (int(item_id),))
+        return cur.rowcount > 0
+
+
+def suggest_knowledge(content: str, suggested_by: int) -> int:
+    with _connect() as db:
+        item_id = _insert_id(
+            db,
+            "INSERT INTO knowledge_suggestions(content,suggested_by,created_at) VALUES(?,?,?)",
+            (content[:1200], int(suggested_by), _now()),
+        )
+        _execute(
+            db,
+            "DELETE FROM knowledge_suggestions WHERE id NOT IN "
+            "(SELECT id FROM knowledge_suggestions ORDER BY id DESC LIMIT 200)",
+        )
+    return item_id
+
+
+def get_knowledge_suggestions(limit: int = 20) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT id,content,suggested_by,created_at FROM knowledge_suggestions "
+            "ORDER BY id ASC LIMIT ?",
+            (max(1, min(50, limit)),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def approve_knowledge_suggestion(item_id: int, owner_id: int) -> bool:
+    with _connect() as db:
+        select_sql = "SELECT content FROM knowledge_suggestions WHERE id=?"
+        if USE_POSTGRES:
+            select_sql += " FOR UPDATE"
+        row = _execute(db, select_sql, (int(item_id),)).fetchone()
+        if not row:
+            return False
+        _execute(
+            db,
+            "INSERT INTO shared_knowledge(content,created_by,created_at) VALUES(?,?,?)",
+            (row["content"], int(owner_id), _now()),
+        )
+        _execute(db, "DELETE FROM knowledge_suggestions WHERE id=?", (int(item_id),))
+        _execute(
+            db,
+            "DELETE FROM shared_knowledge WHERE id NOT IN "
+            "(SELECT id FROM shared_knowledge ORDER BY id DESC LIMIT 100)",
+        )
+        return True
+
+
+def reject_knowledge_suggestion(item_id: int) -> bool:
+    with _connect() as db:
+        cur = _execute(db, "DELETE FROM knowledge_suggestions WHERE id=?", (int(item_id),))
+        return cur.rowcount > 0
+
+
+def get_storage_backend() -> str:
+    """Return the active database backend for diagnostics."""
+    return "postgresql" if USE_POSTGRES else "sqlite"
+
+
+def check_storage_connection() -> bool:
+    """Return True when the configured database accepts a simple query."""
+    with _connect() as db:
+        _execute(db, "SELECT 1").fetchone()
+    return True
+
+
+# --- Manual required-channel access gate ------------------------------------
+def get_access_status(user_id: int) -> str | None:
+    """Return pending/approved/rejected/revoked, or None if no request exists."""
+    with _connect() as db:
+        row = _execute(db, "SELECT status FROM access_control WHERE user_id=?", (int(user_id),)).fetchone()
+    return str(row["status"]) if row else None
+
+
+def is_access_approved(user_id: int) -> bool:
+    return get_access_status(user_id) == "approved"
+
+
+def request_access(user_id: int) -> str:
+    """Create or re-open an access request. Existing approvals are preserved."""
+    now = _now()
+    with _connect() as db:
+        row = _execute(db, "SELECT status FROM access_control WHERE user_id=?", (int(user_id),)).fetchone()
+        if row and row["status"] == "approved":
+            return "approved"
+        if row:
+            _execute(
+                db,
+                "UPDATE access_control SET status='pending', requested_at=?, updated_at=?, approved_by=NULL WHERE user_id=?",
+                (now, now, int(user_id)),
+            )
+        else:
+            _execute(
+                db,
+                "INSERT INTO access_control(user_id,status,requested_at,updated_at,approved_by) VALUES(?,'pending',?,?,NULL)",
+                (int(user_id), now, now),
+            )
+    return "pending"
+
+
+def get_pending_access_users(limit: int = 50) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT user_id,status,requested_at FROM access_control WHERE status='pending' ORDER BY requested_at ASC LIMIT ?",
+            (max(1, min(100, int(limit))),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def approve_access_user(user_id: int, approved_by: int) -> None:
+    now = _now()
+    with _connect() as db:
+        row = _execute(db, "SELECT user_id FROM access_control WHERE user_id=?", (int(user_id),)).fetchone()
+        if row:
+            _execute(
+                db,
+                "UPDATE access_control SET status='approved', updated_at=?, approved_by=? WHERE user_id=?",
+                (now, int(approved_by), int(user_id)),
+            )
+        else:
+            _execute(
+                db,
+                "INSERT INTO access_control(user_id,status,requested_at,updated_at,approved_by) VALUES(?,'approved',?,?,?)",
+                (int(user_id), now, now, int(approved_by)),
+            )
+
+
+def reject_access_user(user_id: int) -> bool:
+    now = _now()
+    with _connect() as db:
+        cur = _execute(
+            db,
+            "UPDATE access_control SET status='rejected', updated_at=?, approved_by=NULL WHERE user_id=? AND status='pending'",
+            (now, int(user_id)),
+        )
+        return cur.rowcount > 0
+
+
+def revoke_access_user(user_id: int) -> bool:
+    now = _now()
+    with _connect() as db:
+        cur = _execute(
+            db,
+            "UPDATE access_control SET status='revoked', updated_at=?, approved_by=NULL WHERE user_id=? AND status='approved'",
+            (now, int(user_id)),
+        )
+        return cur.rowcount > 0

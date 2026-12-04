@@ -1,0 +1,1008 @@
+import asyncio
+import logging
+import re
+import time
+from collections import defaultdict, deque
+from typing import Any
+
+from attapy import Robot, Button
+from ai_service import answer as ai_answer
+from jokes import get_joke
+from search_service import search as web_search
+from settings import BOT_TOKEN, OWNER_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
+from storage import (
+    init_db, add_memory, get_memories, clear_memories, clear_history,
+    get_group_settings, set_group_setting, add_warning, get_warnings,
+    clear_warnings, log_action, get_modlog, increment_group_messages,
+    get_owner_id, claim_first_owner, set_training_prompt, get_training_prompt,
+    add_shared_knowledge, get_shared_knowledge, delete_shared_knowledge,
+    suggest_knowledge, get_knowledge_suggestions, approve_knowledge_suggestion,
+    reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
+    get_access_status, request_access, get_pending_access_users,
+    approve_access_user, reject_access_user, revoke_access_user,
+)
+
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN تنظیم نشده است. آن را در Environment Variables قرار بده.")
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+logger = logging.getLogger("foxy_ai")
+init_db()
+logger.info("FOXY AI storage backend: %s", get_storage_backend())
+bot = Robot(BOT_TOKEN, timeout=45)
+
+_recent: dict[tuple[str, int], deque[float]] = defaultdict(deque)
+_LINK_RE = re.compile(r"(?:https?://|www\.|splus\.ir/|rubika\.ir/|t\.me/)", re.IGNORECASE)
+_ALLOWED_LINKS = {"splus.ir", "www.splus.ir"}
+
+UPDATE_CHANNELS = (
+    ("📢 کانال اصلی FOXY AI", "https://splus.ir/FOXY_AI"),
+    ("💬 فضای گفت‌وگوی FOXY AI", "https://splus.ir/FOXYAI_Chat"),
+)
+UPDATE_CHANNELS_TEXT = (
+    "🔒 عضویت اجباری FOXY AI\n\n"
+    "برای استفاده از امکانات ربات، باید در هر دو فضای رسمی زیر عضو باشی:\n"
+    "۱) کانال اصلی FOXY AI\n"
+    "۲) فضای گفت‌وگوی FOXY AI\n\n"
+    "بعد از عضویت در هر دو، دستور /verify را بفرست. درخواستت برای مالک ارسال می‌شود "
+    "و پس از بررسی دستی عضویت در هر دو فضا، دسترسی فعال خواهد شد.\n"
+    "تا قبل از تأیید مالک، همهٔ دستورها و امکانات ربات قفل هستند.\n\n"
+    "از همراهی‌ات ممنونیم! 🦊"
+)
+UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
+    [Button.inline(UPDATE_CHANNELS[0][0], url=UPDATE_CHANNELS[0][1])],
+    [Button.inline(UPDATE_CHANNELS[1][0], url=UPDATE_CHANNELS[1][1])],
+])
+
+
+def _uid(message: Any) -> int | None:
+    user = getattr(message, "from_user", None)
+    uid = getattr(user, "id", None) if user else None
+    try:
+        return int(uid) if uid is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _chat_id(message: Any) -> str:
+    chat = getattr(message, "chat", None)
+    return str(getattr(chat, "id", ""))
+
+
+def _is_group(message: Any) -> bool:
+    chat = getattr(message, "chat", None)
+    return getattr(chat, "type", "") in {"group", "supergroup"}
+
+
+def _args(message: Any) -> str:
+    return str(getattr(message, "command_args", "") or "").strip()
+
+
+def _is_private(message: Any) -> bool:
+    chat = getattr(message, "chat", None)
+    chat_type = getattr(chat, "type", "")
+    chat_type = getattr(chat_type, "value", chat_type)
+    return str(chat_type).lower() in {"private", "user"}
+
+
+def _is_owner(user_id: int | None) -> bool:
+    return user_id is not None and (user_id == get_owner_id() or user_id in OWNER_IDS)
+
+
+def _is_moderator(user_id: int | None) -> bool:
+    return _is_owner(user_id) or (user_id is not None and is_moderator(user_id))
+
+
+def _message_ids(source_message: Any, sent_message: Any) -> tuple[str, int | None]:
+    """Return the chat/message identifiers for the bot's temporary status message."""
+    chat_id = getattr(sent_message, "chat_id", None)
+    if chat_id is None:
+        sent_chat = getattr(sent_message, "chat", None)
+        chat_id = getattr(sent_chat, "id", None) if sent_chat else None
+    if chat_id is None:
+        chat_id = getattr(source_message, "chat_id", None)
+    if chat_id is None:
+        source_chat = getattr(source_message, "chat", None)
+        chat_id = getattr(source_chat, "id", None) if source_chat else None
+
+    message_id = getattr(sent_message, "id", None)
+    if message_id is None:
+        message_id = getattr(sent_message, "message_id", None)
+    if message_id is None and isinstance(sent_message, dict):
+        message_id = sent_message.get("message_id", sent_message.get("id"))
+    if message_id is None:
+        to_dict = getattr(sent_message, "to_dict", None)
+        if callable(to_dict):
+            try:
+                raw = to_dict()
+                if isinstance(raw, dict):
+                    message_id = raw.get("message_id", raw.get("id"))
+            except Exception as exc:
+                logger.warning("Could not read temporary message identifiers: %r", exc)
+
+    try:
+        message_id = int(message_id) if message_id is not None else None
+    except (TypeError, ValueError):
+        message_id = None
+    return str(chat_id or ""), message_id
+
+
+async def _finish_thinking_message(source_message: Any, sent_message: Any, final_text: str) -> str:
+    """Remove the temporary status. If deletion is rejected, edit it into the final answer.
+
+    This is deliberately limited to the message returned by our own reply() call.
+    The user's original message is never modified or deleted.
+    """
+    if sent_message is None:
+        logger.warning("Thinking message was not returned by message.reply()")
+        return "failed"
+
+    chat_id, message_id = _message_ids(source_message, sent_message)
+    logger.info(
+        "Finishing temporary status message (chat_id_available=%s, message_id=%s)",
+        bool(chat_id), message_id,
+    )
+
+    # First try the documented Bot API deleteMessage endpoint.
+    if chat_id and message_id is not None:
+        try:
+            result = await bot.delete_message(chat_id, message_id)
+            if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
+                logger.info("Temporary thinking message deleted through deleteMessage")
+                return "deleted"
+            logger.warning("deleteMessage returned an unsuccessful result: %r", result)
+        except Exception as exc:
+            logger.warning("deleteMessage failed for temporary message %s: %r", message_id, exc)
+    else:
+        logger.warning(
+            "Cannot call deleteMessage: chat_id_available=%s, message_id=%r",
+            bool(chat_id), message_id,
+        )
+
+    # Try the Message object's documented delete() method as a compatibility fallback.
+    delete_method = getattr(sent_message, "delete", None)
+    if callable(delete_method):
+        try:
+            result = await delete_method()
+            if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
+                logger.info("Temporary thinking message deleted through Message.delete()")
+                return "deleted"
+            logger.warning("Message.delete() returned an unsuccessful result: %r", result)
+        except Exception as exc:
+            logger.warning("Message.delete() failed for temporary message %s: %r", message_id, exc)
+
+    # Some Soroush Plus deployments may reject deletion of a bot message in a chat.
+    # Editing it removes the visible 'thinking' text without leaving an extra bubble.
+    edit_method = getattr(sent_message, "edit_text", None)
+    if callable(edit_method):
+        try:
+            result = await edit_method(final_text)
+            if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
+                logger.info("Temporary thinking message replaced with final answer via Message.edit_text()")
+                return "edited"
+            logger.warning("Message.edit_text() returned an unsuccessful result: %r", result)
+        except Exception as exc:
+            logger.warning("Message.edit_text() fallback failed: %r", exc)
+
+    if chat_id and message_id is not None:
+        try:
+            result = await bot.edit_message_text(final_text, chat_id=chat_id, message_id=message_id)
+            if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
+                logger.info("Temporary thinking message replaced through editMessageText")
+                return "edited"
+            logger.warning("editMessageText returned an unsuccessful result: %r", result)
+        except Exception as exc:
+            logger.warning("editMessageText fallback failed for message %s: %r", message_id, exc)
+
+    logger.error(
+        "Could not delete or replace temporary thinking message (chat_id_available=%s, message_id=%r). "
+        "The caller will send the final answer separately.",
+        bool(chat_id), message_id,
+    )
+    return "failed"
+
+
+async def _need_owner(message: Any) -> bool:
+    if not _is_owner(_uid(message)):
+        await message.reply("این دستور فقط برای مالک اصلی FOXY AI فعال است.")
+        return False
+    return True
+
+
+async def _need_mod(message: Any) -> bool:
+    if not _is_group(message):
+        await message.reply("این دستور فقط داخل گروه قابل استفاده است.")
+        return False
+    if not _is_moderator(_uid(message)):
+        await message.reply("این دستور فقط برای مدیران مجاز گروه فعال است.")
+        return False
+    return True
+
+
+def _target_id(message: Any) -> int | None:
+    target = getattr(message, "reply_to_message", None)
+    user = getattr(target, "from_user", None) if target else None
+    target_id = getattr(user, "id", None) if user else None
+    try:
+        return int(target_id) if target_id is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _target_name(message: Any) -> str:
+    target = getattr(message, "reply_to_message", None)
+    user = getattr(target, "from_user", None) if target else None
+    return getattr(user, "full_name", "کاربر") if user else "کاربر"
+
+
+@bot.on_message(commands=["start"])
+async def start(message):
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربر دریافت نشد؛ لطفاً دوباره تلاش کن.")
+        return
+    if not _is_private(message):
+        await message.reply("برای راه‌اندازی اولیه، ربات را در گفتگوی خصوصی باز کن و /start بفرست.")
+        return
+
+    # First private-chat /start claims the owner slot atomically. Keep the bot
+    # private until the real owner has completed this first start.
+    claim_first_owner(user_id, OWNER_IDS)
+    owner_now = get_owner_id()
+    if owner_now == user_id or user_id in OWNER_IDS:
+        text = (
+            "سلام مدیر! 🦊\n\n"
+            "تو مالک اصلی FOXY AI هستی. برای آموزش اختصاصی از این دستورها استفاده کن:\n"
+            "/teachprompt متن — تنظیم دستورالعمل رفتاری اصلی\n"
+            "/teach متن — افزودن دانش تأییدشده\n"
+            "/suggestions — بررسی پیشنهادهای کاربران\n"
+            "/ownerpanel — پنل مالک\n\n"
+            "برای راهنما: /help"
+        )
+    else:
+        text = (
+            "سلام! من 🦊 FOXY AI هستم.\n\n"
+            "می‌تونم گفتگو کنم، شوخی بگم، در وب جست‌وجو کنم و در گروه‌ها به مدیران کمک کنم.\n"
+            "برای استفاده از امکانات ربات، ابتدا در کانال اصلی و فضای گفت‌وگوی FOXY AI عضو شو و سپس /verify را بفرست. "
+            "تا زمان بررسی دستی و تأیید مالک، همهٔ امکانات ربات قفل می‌مانند.\n"
+            "پیشنهاد آموزشی خودت را نیز با /suggest متن ثبت کن؛ مالک می‌تواند آن را بررسی کند.\n\n"
+            "برای دیدن لینک کانال‌ها: /channels"
+        )
+    await message.reply(
+        f"{text}\n\nنسخه تلگرام FOXY AI: https://t.me/foxyai_1bot\n\n{UPDATE_CHANNELS_TEXT}",
+        reply_markup=UPDATE_CHANNELS_KEYBOARD,
+    )
+
+
+@bot.on_message(commands=["channels", "updates"])
+async def channels_command(message):
+    await message.reply(UPDATE_CHANNELS_TEXT, reply_markup=UPDATE_CHANNELS_KEYBOARD)
+
+
+@bot.on_message(commands=["telegram"])
+async def telegram_link(message):
+    await message.reply("🦊 نسخه تلگرام FOXY AI: https://t.me/foxyai_1bot")
+
+
+@bot.on_message(commands=["verify"])
+async def verify_access(message):
+    """Submit a manual membership-verification request to the owner."""
+    if not _is_private(message):
+        await message.reply("برای ثبت درخواست عضویت، در گفتگوی خصوصی ربات دستور /verify را بفرست.")
+        return
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربری دریافت نشد؛ دوباره تلاش کن.")
+        return
+    if _is_owner(user_id) or get_access_status(user_id) == "approved":
+        await message.reply("✅ دسترسی شما از قبل فعال است.")
+        return
+
+    status = request_access(user_id)
+    if status == "approved":
+        await message.reply("✅ دسترسی شما از قبل فعال است.")
+        return
+
+    owner_id = get_owner_id()
+    if owner_id is None and OWNER_IDS:
+        owner_id = sorted(OWNER_IDS)[0]
+
+    user = getattr(message, "from_user", None)
+    username = getattr(user, "username", None) if user else None
+    display_name = getattr(user, "full_name", None) if user else None
+    requester_info = f"نام: {display_name or 'نامشخص'}\nشناسه: {user_id}"
+    if username:
+        requester_info += f"\nنام کاربری: @{username}"
+
+    notified = False
+    if owner_id is not None and owner_id != user_id:
+        try:
+            await bot.send_message(
+                owner_id,
+                "📥 درخواست بررسی عضویت اجباری FOXY AI\n\n"
+                + requester_info
+                + f"\n\nپس از بررسی عضویت کاربر در کانال اصلی و فضای گفت‌وگو، برای تأیید بفرست: /accessapprove {user_id}"
+                + f"\nبرای رد درخواست: /accessdeny {user_id}",
+            )
+            notified = True
+        except Exception as exc:
+            logger.warning("Could not notify owner about access request %s: %r", user_id, exc)
+
+    if notified:
+        await message.reply("📨 درخواستت ثبت شد و برای مالک ارسال شد. پس از بررسی عضویتت در کانال اصلی و فضای گفت‌وگو، دسترسی فعال می‌شود.\n\nتا آن زمان امکانات ربات قفل می‌ماند.")
+    else:
+        await message.reply("📨 درخواستت ثبت شد، اما پیام به مالک ارسال نشد. مالک باید دستور /accesspending را بررسی کند.")
+
+
+@bot.on_message(commands=["accesspending"])
+async def access_pending(message):
+    if not await _need_owner(message):
+        return
+    items = get_pending_access_users(50)
+    if not items:
+        await message.reply("درخواست عضویت در انتظار بررسی وجود ندارد.")
+        return
+    lines = ["📥 درخواست‌های عضویت اجباری در انتظار بررسی:"]
+    for item in items:
+        lines.append(
+            f"\nشناسه: {item['user_id']} | زمان: {item['requested_at']}\n"
+            f"/accessapprove {item['user_id']} — تأیید پس از بررسی کانال اصلی و فضای گفت‌وگو\n"
+            f"/accessdeny {item['user_id']} — رد درخواست"
+        )
+    await message.reply("\n".join(lines)[:3800])
+
+
+@bot.on_message(commands=["accessapprove"])
+async def access_approve(message):
+    if not await _need_owner(message):
+        return
+    raw = _args(message)
+    if not raw.isdigit():
+        await message.reply("استفاده: /accessapprove شناسه_کاربر")
+        return
+    target_id = int(raw)
+    approve_access_user(target_id, _uid(message))
+    try:
+        await bot.send_message(target_id, "✅ دسترسی FOXY AI برای شما فعال شد. خوش آمدی! 🦊")
+    except Exception as exc:
+        logger.info("Could not send access approval notice to %s: %r", target_id, exc)
+    await message.reply(f"✅ دسترسی کاربر {target_id} فعال شد.")
+
+
+@bot.on_message(commands=["accessdeny"])
+async def access_deny(message):
+    if not await _need_owner(message):
+        return
+    raw = _args(message)
+    if not raw.isdigit():
+        await message.reply("استفاده: /accessdeny شناسه_کاربر")
+        return
+    ok = reject_access_user(int(raw))
+    await message.reply("درخواست رد شد." if ok else "درخواست در انتظار بررسی برای این شناسه پیدا نشد.")
+
+
+@bot.on_message(commands=["accessrevoke"])
+async def access_revoke(message):
+    if not await _need_owner(message):
+        return
+    raw = _args(message)
+    if not raw.isdigit():
+        await message.reply("استفاده: /accessrevoke شناسه_کاربر")
+        return
+    ok = revoke_access_user(int(raw))
+    await message.reply("دسترسی کاربر لغو شد." if ok else "دسترسی فعال برای این شناسه پیدا نشد.")
+
+
+@bot.on_message(commands=["myid"])
+async def myid(message):
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربری دریافت نشد.")
+    else:
+        owner_note = "شما مالک اصلی ربات هستی." if _is_owner(user_id) else "مالک اصلی ربات قبلاً انتخاب شده است."
+        await message.reply(f"شناسه عددی شما: `{user_id}`\n{owner_note}\nاین شناسه را عمومی منتشر نکن.")
+
+
+@bot.on_message(commands=["help", "commands"])
+async def help_command(message):
+    await message.reply(
+        "🦊 راهنمای FOXY AI\n\n"
+        "عمومی:\n"
+        "/ask سؤال — گفتگو با AI\n"
+        "/search موضوع — جست‌وجوی وب\n"
+        "/research موضوع — جست‌وجو و خلاصه‌سازی با AI\n"
+        "/joke — یک شوخی\n"
+        "/myid — نمایش شناسه عددی شما\n"
+        "/dbstatus — بررسی وضعیت پایگاه داده (فقط مالک)\n"
+        "/channels — لینک کانال‌های اطلاع‌رسانی و آپدیت‌ها\n"
+        "/verify — درخواست بررسی عضویت اجباری در دو فضای رسمی\n"
+        "/remember متن — ذخیره یادداشت اختیاری\n"
+        "/memory — نمایش یادداشت‌ها\n"
+        "/forget — پاک‌کردن یادداشت‌ها\n"
+        "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
+        "/suggest متن — پیشنهاد دانش برای بررسی مالک\n\n"
+        "آموزش مالک: /teachprompt، /teach، /knowledge، /unlearn، /suggestions، /approve، /reject\n\n"
+        "مدیریت گروه (فقط مدیران مجاز):\n"
+        "/admin — راهنمای مدیریت\n"
+        "/antilink on|off — ضدلینک\n"
+        "/antispam on|off — ضداسپم\n"
+        "/setrules متن — تنظیم قوانین\n"
+        "/rules — نمایش قوانین\n"
+        "/warn (با ریپلای) — اخطار\n"
+        "/warnings (با ریپلای) — تعداد اخطار\n"
+        "/clearwarns (با ریپلای) — پاک‌کردن اخطارها\n"
+        "/del (با ریپلای) — حذف پیام\n"
+        "/pin و /unpin (با ریپلای) — سنجاق/برداشتن سنجاق\n"
+        "/modlog — گزارش مدیریت\n"
+        "/groupstats — آمار پیام گروه"
+    )
+
+
+@bot.on_message(commands=["about"])
+async def about(message):
+    await message.reply(
+        "🦊 FOXY AI | دستیار هوشمند سروش‌پلاس\n"
+        "گفتگو، جست‌وجوی وب، شوخی، حافظه اختیاری و ابزارهای مدیریت گروه.\n\n"
+        "حافظه شخصی با /remember و دانش مشترک با تأیید مالک ذخیره می‌شود. "
+        "این ربات وزن‌های مدل را دوباره آموزش نمی‌دهد؛ از دستورالعمل و دانش تأییدشده برای بهتر پاسخ‌دادن استفاده می‌کند."
+    )
+
+
+@bot.on_message(commands=["dbstatus"])
+async def db_status(message):
+    if not await _need_owner(message):
+        return
+    try:
+        check_storage_connection()
+        backend = get_storage_backend()
+        if backend == "postgresql":
+            await message.reply("✅ پایگاه داده PostgreSQL متصل است. حافظه، آموزش‌ها، تاریخچه و تنظیمات در دیتابیس خارجی ذخیره می‌شوند و با Deploy مجدد Render پاک نمی‌شوند.")
+        else:
+            await message.reply("⚠️ پایگاه داده فعلی SQLite محلی است. روی Render Free فایل‌های محلی با Deploy یا restart پاک می‌شوند. برای ماندگاری، DATABASE_URL را به یک PostgreSQL خارجی وصل کن.")
+    except Exception as exc:
+        logger.warning("Database health check failed: %r", exc)
+        await message.reply("❌ اتصال پایگاه داده برقرار نشد. مقدار DATABASE_URL و دسترسی دیتابیس را در Environment بررسی کن.")
+
+
+@bot.on_message(commands=["joke"])
+async def joke(message):
+    await message.reply(get_joke())
+
+
+@bot.on_message(commands=["ask", "ai"])
+async def ask(message):
+    prompt = _args(message)
+    if not prompt:
+        await message.reply("مثال: /ask چرا آسمان آبی است؟")
+        return
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربر دریافت نشد.")
+        return
+    thinking_message = await message.reply("🤔 در حال فکر کردن...")
+    final_text = None
+    try:
+        result = await ai_answer(_chat_id(message), user_id, prompt)
+        final_text = result[:3800]
+    except RuntimeError as exc:
+        if str(exc) == "AI_NOT_CONFIGURED":
+            final_text = "قابلیت AI هنوز فعال نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
+        else:
+            logger.warning("AI error: %s", exc)
+            final_text = "ارتباط با سرویس هوش مصنوعی برقرار نشد. کمی بعد دوباره امتحان کن."
+    except Exception as exc:
+        logger.exception("Unexpected AI error: %r", exc)
+        final_text = "⚠️ پردازش این پیام کامل نشد. لطفاً پرسشت رو کوتاه‌تر و دوباره ارسال کن."
+    finally:
+        finish_mode = await _finish_thinking_message(message, thinking_message, final_text or "")
+
+    # If the status was deleted, send the answer as a new message. If editing
+    # succeeded, the answer is already visible in the former status bubble.
+    if final_text and finish_mode != "edited":
+        await message.reply(final_text)
+
+
+@bot.on_message(commands=["search"])
+async def search_command(message):
+    query = _args(message)
+    if not query:
+        await message.reply("مثال: /search جدیدترین اخبار فناوری")
+        return
+    await message.reply("🔎 دارم در وب جست‌وجو می‌کنم...")
+    try:
+        results = await web_search(query)
+        if not results:
+            await message.reply("نتیجه‌ای پیدا نکردم. عبارت دیگری امتحان کن.")
+            return
+        lines = [f"نتایج جست‌وجو برای: {query}"]
+        for i, item in enumerate(results, 1):
+            lines.append(f"\n{i}. {item['title']}\n{item['body']}\n{item['url']}")
+        await message.reply("\n".join(lines)[:3900])
+    except Exception as exc:
+        logger.warning("Search error: %r", exc)
+        await message.reply("جست‌وجوی وب فعلاً در دسترس نیست. کمی بعد دوباره تلاش کن.")
+
+
+@bot.on_message(commands=["research"])
+async def research_command(message):
+    query = _args(message)
+    user_id = _uid(message)
+    if not query or user_id is None:
+        await message.reply("مثال: /research تازه‌ترین قابلیت‌های پایتون")
+        return
+    await message.reply("🔎 در وب می‌گردم و نتایج را خلاصه می‌کنم...")
+    try:
+        results = await web_search(query)
+        if not results:
+            await message.reply("نتیجه‌ای پیدا نکردم؛ عبارت دیگری امتحان کن.")
+            return
+        source_text = "\n".join(
+            f"عنوان: {item['title']}\nخلاصه: {item['body']}\nپیوند: {item['url']}"
+            for item in results
+        )
+        response = await ai_answer(
+            _chat_id(message), user_id,
+            "با توجه به نتایج جست‌وجوی زیر، یک خلاصهٔ فارسی دقیق تهیه کن. تاریخ/قطعیت را حدس نزن و در پایان منابع را با لینک بیاور. پرسش: " + query,
+            search_context=source_text,
+        )
+        await message.reply(response[:3800])
+    except RuntimeError as exc:
+        if str(exc) == "AI_NOT_CONFIGURED":
+            await message.reply("برای خلاصه‌سازی هوشمند، AI_API_KEY و AI_MODEL را تنظیم کن؛ فعلاً از /search استفاده کن.")
+        else:
+            logger.warning("Research AI error: %s", exc)
+            await message.reply("نتونستم خلاصه تحقیق رو آماده کنم؛ می‌تونی نتایج خام رو با /search ببینی.")
+    except Exception as exc:
+        logger.warning("Research search error: %r", exc)
+        await message.reply("جست‌وجو ناموفق بود؛ بعداً دوباره امتحان کن.")
+
+
+@bot.on_message(commands=["remember"])
+async def remember(message):
+    user_id = _uid(message)
+    note = _args(message)
+    if user_id is None or not note:
+        await message.reply("مثال: /remember من به بازی‌سازی علاقه دارم")
+        return
+    if len(note) > 500:
+        await message.reply("یادداشت خیلی طولانی است؛ حداکثر ۵۰۰ نویسه.")
+        return
+    add_memory(user_id, note)
+    await message.reply("یادداشت فقط برای همین حساب ذخیره شد. برای دیدنش /memory و برای پاک‌کردنش /forget را بزن. اطلاعات حساس ذخیره نکن.")
+
+
+@bot.on_message(commands=["memory"])
+async def memory(message):
+    user_id = _uid(message)
+    if user_id is None:
+        return
+    items = get_memories(user_id)
+    if not items:
+        await message.reply("هنوز یادداشتی ذخیره نکرده‌ای.")
+        return
+    await message.reply("🧠 یادداشت‌های ذخیره‌شده:\n" + "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1)))
+
+
+@bot.on_message(commands=["forget"])
+async def forget(message):
+    user_id = _uid(message)
+    if user_id is not None:
+        clear_memories(user_id)
+        await message.reply("یادداشت‌های ذخیره‌شده پاک شدند. ✅")
+
+
+@bot.on_message(commands=["clearhistory"])
+async def clearhistory(message):
+    user_id = _uid(message)
+    if user_id is not None:
+        clear_history(_chat_id(message), user_id)
+        await message.reply("تاریخچه کوتاه گفتگو پاک شد. ✅")
+
+
+@bot.on_message(commands=["ownerpanel"])
+async def owner_panel(message):
+    if not await _need_owner(message):
+        return
+    suggestions = get_knowledge_suggestions(50)
+    knowledge = get_shared_knowledge(50)
+    await message.reply(
+        "🦊 پنل مالک FOXY AI\n\n"
+        f"مالک اصلی: {get_owner_id()}\n"
+        f"دانش تأییدشده: {len(knowledge)} مورد\n"
+        f"پیشنهادهای در انتظار: {len(suggestions)} مورد\n\n"
+        "/teachprompt متن — تعیین شیوه پاسخ‌گویی و دستورالعمل آموزشی\n"
+        "/showprompt — نمایش دستورالعمل فعلی\n"
+        "/teach متن — افزودن دانش مشترک\n"
+        "/knowledge — فهرست دانش مشترک\n"
+        "/unlearn شناسه — حذف یک مورد دانش\n"
+        "/suggestions — بررسی پیشنهاد کاربران\n"
+        "/approve شناسه — تأیید پیشنهاد\n"
+        "/reject شناسه — رد پیشنهاد\n\n"
+        "پیشنهاد کاربران خودکار وارد حافظه نمی‌شود؛ فقط مواردی که بررسی و تأیید کنی به دانش مشترک می‌روند.\n"
+        "وضعیت ذخیره‌سازی: /dbstatus\n"
+        "مدیریت دسترسی کانال‌ها: /accesspending، /accessapprove شناسه، /accessdeny شناسه، /accessrevoke شناسه"
+    )
+
+
+@bot.on_message(commands=["teachprompt"])
+async def teach_prompt(message):
+    if not await _need_owner(message):
+        return
+    prompt = _args(message)
+    if not prompt:
+        await message.reply("مثال: /teachprompt همیشه فارسی روان و کوتاه جواب بده؛ هنگام نامطمئن بودن، عدم قطعیت را بگو.")
+        return
+    if len(prompt) > 2500:
+        await message.reply("متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه.")
+        return
+    set_training_prompt(prompt)
+    await message.reply("✅ دستورالعمل آموزشی مالک ذخیره شد و از گفتگوی بعدی در پاسخ‌های AI اعمال می‌شود. این دستورالعمل نمی‌تواند قوانین ایمنی یا محرمانگی را لغو کند.")
+
+
+@bot.on_message(commands=["showprompt"])
+async def show_training_prompt(message):
+    if not await _need_owner(message):
+        return
+    prompt = get_training_prompt()
+    await message.reply("📘 دستورالعمل آموزشی فعلی:\n" + (prompt or "هنوز تنظیم نشده است."))
+
+
+@bot.on_message(commands=["teach"])
+async def teach(message):
+    if not await _need_owner(message):
+        return
+    content = _args(message)
+    if not content:
+        await message.reply("مثال: /teach نام رسمی سازنده ربات FOXY AI است.")
+        return
+    if len(content) > 1200:
+        await message.reply("هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد.")
+        return
+    item_id = add_shared_knowledge(content, _uid(message))
+    await message.reply(f"✅ این مورد به دانش مشترک اضافه شد. شناسه: {item_id}")
+
+
+@bot.on_message(commands=["knowledge"])
+async def knowledge(message):
+    if not await _need_owner(message):
+        return
+    items = get_shared_knowledge(30)
+    if not items:
+        await message.reply("هنوز دانش مشترکی ثبت نشده است. با /teach متن آن را اضافه کن.")
+        return
+    lines = ["🧠 دانش مشترک تأییدشده:"]
+    lines.extend(f"{item['id']}. {item['content']}" for item in items)
+    await message.reply("\n\n".join(lines)[:3800])
+
+
+@bot.on_message(commands=["unlearn"])
+async def unlearn(message):
+    if not await _need_owner(message):
+        return
+    raw = _args(message)
+    if not raw.isdigit():
+        await message.reply("استفاده: /unlearn شناسه")
+        return
+    ok = delete_shared_knowledge(int(raw))
+    await message.reply("مورد دانش حذف شد. ✅" if ok else "چنین شناسه‌ای پیدا نشد.")
+
+
+@bot.on_message(commands=["suggest"])
+async def suggest(message):
+    user_id = _uid(message)
+    content = _args(message)
+    if user_id is None or not content:
+        await message.reply("مثال: /suggest واژه X در این گروه به معنی Y استفاده می‌شود.")
+        return
+    if len(content) > 1200:
+        await message.reply("پیشنهاد حداکثر ۱۲۰۰ نویسه باشد.")
+        return
+    item_id = suggest_knowledge(content, user_id)
+    await message.reply(f"پیشنهادت برای بررسی مالک ثبت شد. شناسه: {item_id}\nتا زمان تأیید، وارد دانش مشترک ربات نمی‌شود.")
+
+
+@bot.on_message(commands=["suggestions"])
+async def suggestions(message):
+    if not await _need_owner(message):
+        return
+    items = get_knowledge_suggestions(30)
+    if not items:
+        await message.reply("پیشنهاد در انتظاری وجود ندارد.")
+        return
+    lines = ["📥 پیشنهادهای کاربران:"]
+    for item in items:
+        lines.append(f"\nشناسه: {item['id']} | فرستنده: {item['suggested_by']}\n{item['content']}\n/approve {item['id']} یا /reject {item['id']}")
+    await message.reply("\n".join(lines)[:3800])
+
+
+@bot.on_message(commands=["approve"])
+async def approve_suggestion(message):
+    if not await _need_owner(message):
+        return
+    raw = _args(message)
+    if not raw.isdigit():
+        await message.reply("استفاده: /approve شناسه")
+        return
+    ok = approve_knowledge_suggestion(int(raw), _uid(message))
+    await message.reply("✅ پیشنهاد تأیید و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
+
+
+@bot.on_message(commands=["reject"])
+async def reject_suggestion(message):
+    if not await _need_owner(message):
+        return
+    raw = _args(message)
+    if not raw.isdigit():
+        await message.reply("استفاده: /reject شناسه")
+        return
+    ok = reject_knowledge_suggestion(int(raw))
+    await message.reply("پیشنهاد رد و حذف شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
+
+
+@bot.on_message(commands=["admin"])
+async def admin_panel(message):
+    if not await _need_mod(message):
+        return
+    await message.reply(
+        "🛡 پنل مدیریت گروه FOXY AI\n\n"
+        "/antilink on|off — حذف پیام‌های لینک‌دار\n"
+        "/antispam on|off — کنترل پیام‌های پشت‌سرهم\n"
+        "/setrules متن — تنظیم قوانین گروه\n"
+        "/rules — مشاهده قوانین\n"
+        "/warn (با ریپلای) — ثبت اخطار\n"
+        "/warnings و /clearwarns (با ریپلای)\n"
+        "/del (با ریپلای) — حذف پیام\n"
+        "/pin یا /unpin (با ریپلای)\n"
+        "/modlog — گزارش اقدامات\n"
+        "/groupstats — شمارنده پیام‌ها\n\n"
+        "برای حذف پیام، ربات باید در گروه دسترسی مدیریت پیام داشته باشد."
+    )
+
+
+@bot.on_message(commands=["antilink"])
+async def antilink(message):
+    if not await _need_mod(message):
+        return
+    value = _args(message).lower()
+    if value not in {"on", "off"}:
+        await message.reply("استفاده: /antilink on یا /antilink off")
+        return
+    chat_id = _chat_id(message)
+    set_group_setting(chat_id, "antilink", 1 if value == "on" else 0)
+    log_action(chat_id, _uid(message), None, "antilink", value)
+    await message.reply("ضدلینک روشن شد ✅" if value == "on" else "ضدلینک خاموش شد.")
+
+
+@bot.on_message(commands=["antispam"])
+async def antispam(message):
+    if not await _need_mod(message):
+        return
+    value = _args(message).lower()
+    if value not in {"on", "off"}:
+        await message.reply("استفاده: /antispam on یا /antispam off")
+        return
+    chat_id = _chat_id(message)
+    set_group_setting(chat_id, "antispam", 1 if value == "on" else 0)
+    log_action(chat_id, _uid(message), None, "antispam", value)
+    await message.reply("ضداسپم روشن شد ✅" if value == "on" else "ضداسپم خاموش شد.")
+
+
+@bot.on_message(commands=["setrules"])
+async def setrules(message):
+    if not await _need_mod(message):
+        return
+    rules = _args(message)
+    if not rules:
+        await message.reply("مثال: /setrules احترام به اعضا الزامی است.")
+        return
+    set_group_setting(_chat_id(message), "rules", rules[:1500])
+    log_action(_chat_id(message), _uid(message), None, "setrules", "قوانین تغییر کرد")
+    await message.reply("قوانین گروه ذخیره شد. ✅")
+
+
+@bot.on_message(commands=["rules"])
+async def rules(message):
+    rules_text = get_group_settings(_chat_id(message)).get("rules", "")
+    await message.reply("📜 قوانین گروه:\n" + (rules_text or "هنوز قانونی ثبت نشده است."))
+
+
+@bot.on_message(commands=["warn"])
+async def warn(message):
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای اخطار، روی پیام کاربر ریپلای کن و /warn بزن.")
+        return
+    if _is_owner(target_id):
+        await message.reply("برای حساب مالک ربات اخطار ثبت نمی‌شود.")
+        return
+    chat_id = _chat_id(message)
+    count = add_warning(chat_id, target_id)
+    log_action(chat_id, _uid(message), target_id, "warn", f"count={count}")
+    suffix = "\nتعداد اخطار به حد تعیین‌شده رسید؛ مدیران گروه باید بررسی کنند." if count >= WARNING_LIMIT else ""
+    await message.reply(f"⚠️ برای {_target_name(message)} اخطار ثبت شد. تعداد: {count}/{WARNING_LIMIT}{suffix}")
+
+
+@bot.on_message(commands=["warnings"])
+async def warnings(message):
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای مشاهده اخطارها روی پیام کاربر ریپلای کن.")
+        return
+    await message.reply(f"تعداد اخطارهای {_target_name(message)}: {get_warnings(_chat_id(message), target_id)}")
+
+
+@bot.on_message(commands=["clearwarns"])
+async def clearwarns(message):
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای پاک‌کردن اخطارها روی پیام کاربر ریپلای کن.")
+        return
+    clear_warnings(_chat_id(message), target_id)
+    log_action(_chat_id(message), _uid(message), target_id, "clearwarns", "اخطارها پاک شد")
+    await message.reply("اخطارهای این کاربر پاک شد. ✅")
+
+
+@bot.on_message(commands=["del"])
+async def delete_replied(message):
+    if not await _need_mod(message):
+        return
+    target = getattr(message, "reply_to_message", None)
+    if not target:
+        await message.reply("برای حذف، روی پیام موردنظر ریپلای کن و /del بزن.")
+        return
+    try:
+        await target.delete()
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        log_action(_chat_id(message), _uid(message), _target_id(message), "delete", "پیام حذف شد")
+    except Exception as exc:
+        logger.warning("Delete failed: %r", exc)
+        await message.reply("حذف پیام انجام نشد. دسترسی مدیریت پیام را برای ربات فعال کن.")
+
+
+@bot.on_message(commands=["pin"])
+async def pin_replied(message):
+    if not await _need_mod(message):
+        return
+    target = getattr(message, "reply_to_message", None)
+    if not target:
+        await message.reply("برای سنجاق‌کردن، روی پیام موردنظر ریپلای کن و /pin بزن.")
+        return
+    try:
+        await target.pin()
+        log_action(_chat_id(message), _uid(message), _target_id(message), "pin", "پیام سنجاق شد")
+        await message.reply("پیام سنجاق شد. 📌")
+    except Exception as exc:
+        logger.warning("Pin failed: %r", exc)
+        await message.reply("سنجاق‌کردن ممکن نشد؛ دسترسی ربات را بررسی کن.")
+
+
+@bot.on_message(commands=["unpin"])
+async def unpin_replied(message):
+    if not await _need_mod(message):
+        return
+    target = getattr(message, "reply_to_message", None)
+    if not target:
+        await message.reply("برای برداشتن سنجاق، روی پیام ریپلای کن و /unpin بزن.")
+        return
+    try:
+        await target.unpin()
+        log_action(_chat_id(message), _uid(message), _target_id(message), "unpin", "سنجاق برداشته شد")
+        await message.reply("سنجاق پیام برداشته شد.")
+    except Exception as exc:
+        logger.warning("Unpin failed: %r", exc)
+        await message.reply("برداشتن سنجاق ممکن نشد؛ دسترسی ربات را بررسی کن.")
+
+
+@bot.on_message(commands=["modlog"])
+async def modlog(message):
+    if not await _need_mod(message):
+        return
+    entries = get_modlog(_chat_id(message))
+    if not entries:
+        await message.reply("هنوز اقدامی ثبت نشده است.")
+        return
+    lines = ["🧾 آخرین اقدامات مدیریتی:"]
+    for item in entries:
+        lines.append(f"• {item['action']} | مدیر: {item['actor_id']} | هدف: {item['target_id']} | {item['created_at']}")
+    await message.reply("\n".join(lines)[:3800])
+
+
+@bot.on_message(commands=["groupstats"])
+async def groupstats(message):
+    if not await _need_mod(message):
+        return
+    count = increment_group_messages(_chat_id(message))
+    settings = get_group_settings(_chat_id(message))
+    await message.reply(
+        f"📊 وضعیت گروه\nتعداد پیام‌های دیده‌شده: {count}\n"
+        f"ضدلینک: {'روشن' if settings['antilink'] else 'خاموش'}\n"
+        f"ضداسپم: {'روشن' if settings['antispam'] else 'خاموش'}"
+    )
+
+
+@bot.on_message(commands=["status"])
+async def status(message):
+    try:
+        me = await bot.get_me()
+        name = me.get("first_name", "FOXY AI") if isinstance(me, dict) else "FOXY AI"
+        await message.reply(f"🟢 FOXY AI فعال است.\nBot: {name}\nAI: {'فعال' if __import__('settings').AI_API_KEY and __import__('settings').AI_MODEL else 'نیازمند تنظیم کلید'}")
+    except Exception:
+        await message.reply("ربات در حال اجراست، اما بررسی API با خطا روبه‌رو شد.")
+
+
+@bot.on_message()  # این هندلر باید آخر ثبت شود.
+async def catch_all(message):
+    text = (getattr(message, "text", None) or "").strip()
+    if not text:
+        return
+    user_id = _uid(message)
+    chat_id = _chat_id(message)
+    if _is_group(message):
+        increment_group_messages(chat_id)
+        settings = get_group_settings(chat_id)
+        if user_id is not None and not _is_moderator(user_id):
+            if settings["antilink"] and _LINK_RE.search(text):
+                try:
+                    await message.delete()
+                    log_action(chat_id, None, user_id, "antilink-delete", "پیام حاوی لینک حذف شد")
+                except Exception as exc:
+                    logger.warning("Antilink delete failed: %r", exc)
+                return
+            if settings["antispam"]:
+                key = (chat_id, user_id)
+                now = time.monotonic()
+                window = _recent[key]
+                while window and now - window[0] > ANTISPAM_WINDOW_SECONDS:
+                    window.popleft()
+                window.append(now)
+                if len(window) > ANTISPAM_MAX_MESSAGES:
+                    try:
+                        await message.delete()
+                        log_action(chat_id, None, user_id, "antispam-delete", "پیام پرتکرار حذف شد")
+                        await bot.send_message(chat_id, "⏳ لطفاً از ارسال پیام‌های پشت‌سرهم خودداری کن.")
+                    except Exception as exc:
+                        logger.warning("Antispam action failed: %r", exc)
+                    window.clear()
+                    return
+        # In groups, AI only answers explicit /ask commands to avoid unsolicited replies.
+        return
+    # In private chats, ordinary text is treated as an AI question.
+    if user_id is None or text.startswith("/"):
+        return
+    # Show a temporary thinking message, then remove it before sending the
+    # final response. The user's original message is never deleted.
+    thinking_message = await message.reply("🤔 در حال فکر کردن...")
+    final_text = None
+    try:
+        reply = await ai_answer(chat_id, user_id, text)
+        final_text = reply[:3800]
+    except RuntimeError as exc:
+        if str(exc) == "AI_NOT_CONFIGURED":
+            final_text = "برای فعال‌شدن چت هوشمند، مدیر باید AI_API_KEY و AI_MODEL را در Environment تنظیم کند. فعلاً /joke و /search هم قابل استفاده‌اند."
+        else:
+            logger.warning("AI chat failed: %s", exc)
+            final_text = "⚠️ پاسخ این درخواست آماده نشد. برای جست‌وجوی اینترنتی می‌تونی از دستور /search استفاده کنی."
+    except Exception as exc:
+        logger.exception("Unexpected AI chat error: %r", exc)
+        final_text = "⚠️ پردازش این پیام کامل نشد. لطفاً پرسشت رو کوتاه‌تر و دوباره ارسال کن."
+    finally:
+        finish_mode = await _finish_thinking_message(message, thinking_message, final_text or "")
+
+    # If the status was deleted, send the answer as a new message. If editing
+    # succeeded, the answer is already visible in the former status bubble.
+    if final_text and finish_mode != "edited":
+        await message.reply(final_text)
+
+
+if __name__ == "__main__":
+    logger.info("FOXY AI polling bot starting")
+    bot.run()
