@@ -81,6 +81,11 @@ async def _block_unapproved_update(update: dict) -> bool:
     chat_type = str(chat.get("type", "")).lower()
     command = _command_name(str(incoming.get("text") or ""))
 
+    # Group membership is not gated: always pass group updates to the handlers.
+    # The required-channel approval applies only to private bot conversations.
+    if chat_type in {"group", "supergroup"}:
+        return False
+
     # Owner IDs configured in Render are always exempt.
     if user_id in OWNER_IDS:
         return False
@@ -116,12 +121,6 @@ async def _block_unapproved_update(update: dict) -> bool:
         except Exception as exc:
             logger.warning("Could not send required-channel notice to %s: %r", user_id, exc)
         return True
-
-    # The required-channel gate applies to private bot conversations only.
-    # Group messages must reach the group handler so the always-on group assistant
-    # can answer members without silently dropping their updates.
-    if chat_type in {"group", "supergroup"}:
-        return False
 
     return False
 
