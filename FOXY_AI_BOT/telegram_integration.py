@@ -232,7 +232,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not message or not user:
         return
-    if TELEGRAM_REQUIRED_CHANNELS and not await is_member_of_required_channels(context.bot, user.id):
+    if (
+        TELEGRAM_REQUIRED_CHANNELS
+        and update.effective_chat
+        and update.effective_chat.type == ChatType.PRIVATE
+        and not await is_member_of_required_channels(context.bot, user.id)
+    ):
         await message.reply_text(_required_channel_text(), disable_web_page_preview=True)
         return
     owner_text = "\n\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
