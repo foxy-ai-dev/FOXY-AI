@@ -42,7 +42,7 @@ jobs:
           import telegram
           from telegram import ChatPermissions
           from telegram.constants import ChatType
-          from telegram.ext import Application
+          from telegram.ext import Application, CommandHandler
           import telegram_integration as ti
           from storage import init_db, get_group_settings, set_group_setting
 
@@ -91,6 +91,94 @@ jobs:
               assert any(m["role"] == "system" and "منتظر منشن" in m["content"] for m in messages)
 
           asyncio.run(verify_group_always_on())
+          async def verify_group_download():
+              download_handlers = [
+                  handler
+                  for handlers in ti.telegram_application.handlers.values()
+                  for handler in handlers
+                  if isinstance(handler, CommandHandler) and "download" in handler.commands
+              ]
+              assert download_handlers, "/download must be registered"
+
+              # The command gives usage guidance if the user did not reply to media.
+              usage_message = SimpleNamespace(
+                  reply_to_message=None,
+                  reply_text=AsyncMock(),
+              )
+              usage_update = SimpleNamespace(
+                  effective_message=usage_message,
+                  effective_chat=SimpleNamespace(type=ChatType.GROUP),
+              )
+              await ti.download_command(usage_update, SimpleNamespace(bot=SimpleNamespace()))
+              usage_message.reply_text.assert_awaited_once()
+              assert "/download" in usage_message.reply_text.await_args.args[0]
+
+              # A replied-to file is fetched, stored temporarily, and reposted to the same group.
+              status_message = SimpleNamespace(
+                  edit_text=AsyncMock(),
+                  delete=AsyncMock(),
+              )
+              async def fake_download(custom_path, **kwargs):
+                  Path(custom_path).write_bytes(b"foxy-test-file")
+
+              fake_file = SimpleNamespace(
+                  file_path="sample.txt",
+                  file_size=14,
+                  download_to_drive=AsyncMock(side_effect=fake_download),
+              )
+              async def capture_reply_document(**kwargs):
+                  uploaded = Path(kwargs["document"])
+                  assert uploaded.exists()
+                  assert uploaded.read_bytes() == b"foxy-test-file"
+                  assert kwargs["filename"] == "sample.txt"
+
+              media_message = SimpleNamespace(
+                  effective_attachment=SimpleNamespace(
+                      file_id="test-file-id", file_size=14, file_name="sample.txt"
+                  ),
+                  message_id=123,
+                  photo=None,
+              )
+              command_message = SimpleNamespace(
+                  reply_to_message=media_message,
+                  reply_text=AsyncMock(return_value=status_message),
+                  reply_document=AsyncMock(side_effect=capture_reply_document),
+              )
+              group_update = SimpleNamespace(
+                  effective_message=command_message,
+                  effective_chat=SimpleNamespace(type=ChatType.SUPERGROUP),
+              )
+              fake_bot = SimpleNamespace(get_file=AsyncMock(return_value=fake_file))
+              await ti.download_command(group_update, SimpleNamespace(bot=fake_bot))
+              fake_bot.get_file.assert_awaited_once_with("test-file-id")
+              fake_file.download_to_drive.assert_awaited_once()
+              command_message.reply_document.assert_awaited_once()
+              status_message.delete.assert_awaited_once()
+
+              # Reject oversized items before calling getFile.
+              large_message = SimpleNamespace(
+                  effective_attachment=SimpleNamespace(
+                      file_id="large-file-id",
+                      file_size=ti.MAX_TELEGRAM_DOWNLOAD_BYTES + 1,
+                      file_name="large.zip",
+                  ),
+                  message_id=124,
+                  photo=None,
+              )
+              large_command = SimpleNamespace(
+                  reply_to_message=large_message,
+                  reply_text=AsyncMock(),
+              )
+              large_update = SimpleNamespace(
+                  effective_message=large_command,
+                  effective_chat=SimpleNamespace(type=ChatType.GROUP),
+              )
+              blocked_bot = SimpleNamespace(get_file=AsyncMock())
+              await ti.download_command(large_update, SimpleNamespace(bot=blocked_bot))
+              blocked_bot.get_file.assert_not_awaited()
+              large_command.reply_text.assert_awaited_once()
+
+          asyncio.run(verify_group_download())
           asyncio.run(verify_group_prompt_override())
           soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
           web_source = Path("web_app.py").read_text(encoding="utf-8")
