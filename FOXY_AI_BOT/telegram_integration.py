@@ -59,7 +59,7 @@ def _has_foxy_mention(text: str, bot_username: str = "") -> bool:
     if _FOXY_NAME_RE.search(normalized):
         return True
     username = str(bot_username or "").lstrip("@")
-    return bool(username and re.search(r"@" + re.escape(username) + r"\\b", normalized, re.IGNORECASE))
+    return bool(username and ("@" + username).casefold() in normalized.casefold())
 
 
 def _strip_foxy_mention(text: str, bot_username: str = "") -> str:
@@ -67,7 +67,7 @@ def _strip_foxy_mention(text: str, bot_username: str = "") -> str:
     cleaned = _FOXY_NAME_RE.sub(" ", normalized)
     username = str(bot_username or "").lstrip("@")
     if username:
-        cleaned = re.sub(r"@" + re.escape(username) + r"\\b", " ", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(re.escape("@" + username), " ", cleaned, flags=re.IGNORECASE)
     return re.sub(r"^[\s,:،!؟?؛.\-]+|[\s,:،!؟?؛.\-]+$", "", cleaned).strip()
 
 
