@@ -32,6 +32,10 @@ logger.info("FOXY AI storage backend: %s", get_storage_backend())
 bot = Robot(BOT_TOKEN, timeout=45)
 
 _recent: dict[tuple[str, int], deque[float]] = defaultdict(deque)
+_GROUP_WAKE_SECONDS = 55.0
+_GROUP_WAKE_GENERATIONS: dict[str, int] = {}
+_GROUP_WAKE_TASKS: dict[str, asyncio.Task] = {}
+_FOXY_NAME_RE = re.compile(r"(?:فاکسی\s*(?:AI|ای\s*آی)|FOXY\s*AI|@foxyai(?:_bot|_1bot)?)", re.IGNORECASE)
 _LINK_RE = re.compile(r"(?:https?://|www\.|splus\.ir/|rubika\.ir/|t\.me/)", re.IGNORECASE)
 _ALLOWED_LINKS = {"splus.ir", "www.splus.ir"}
 
@@ -72,6 +76,58 @@ def _chat_id(message: Any) -> str:
 def _is_group(message: Any) -> bool:
     chat = getattr(message, "chat", None)
     return getattr(chat, "type", "") in {"group", "supergroup"}
+
+
+def _normalize_foxy_text(text: str) -> str:
+    return str(text or "").replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ").replace("\u200f", "")
+
+
+def _has_foxy_mention(text: str) -> bool:
+    return bool(_FOXY_NAME_RE.search(_normalize_foxy_text(text)))
+
+
+def _strip_foxy_mention(text: str) -> str:
+    cleaned = _FOXY_NAME_RE.sub(" ", _normalize_foxy_text(text))
+    return re.sub(r"^[\\s,:،!؟?؛.\\-]+|[\\s,:،!؟?؛.\\-]+$", "", cleaned).strip()
+
+
+async def _expire_group_session(chat_id: str, generation: int) -> None:
+    try:
+        await asyncio.sleep(_GROUP_WAKE_SECONDS)
+    except asyncio.CancelledError:
+        return
+    if _GROUP_WAKE_GENERATIONS.get(chat_id) == generation:
+        _GROUP_WAKE_GENERATIONS.pop(chat_id, None)
+        _GROUP_WAKE_TASKS.pop(chat_id, None)
+        logger.info("FOXY AI returned to sleep in group (chat_id=%s)", chat_id)
+
+
+def _refresh_group_session(chat_id: str) -> bool:
+    was_active = chat_id in _GROUP_WAKE_GENERATIONS
+    generation = _GROUP_WAKE_GENERATIONS.get(chat_id, 0) + 1
+    _GROUP_WAKE_GENERATIONS[chat_id] = generation
+    previous = _GROUP_WAKE_TASKS.get(chat_id)
+    if previous and not previous.done():
+        previous.cancel()
+    _GROUP_WAKE_TASKS[chat_id] = asyncio.create_task(_expire_group_session(chat_id, generation))
+    return not was_active
+
+
+async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
+    if not prompt:
+        return
+    try:
+        answer_text = await ai_answer(chat_id, user_id, prompt)
+    except RuntimeError as exc:
+        if str(exc) == "AI_NOT_CONFIGURED":
+            answer_text = "قابلیت هوش مصنوعی هنوز تنظیم نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
+        else:
+            logger.warning("Group AI error: %s", exc)
+            answer_text = "ارتباط با سرویس هوش مصنوعی برقرار نشد. کمی بعد دوباره امتحان کن."
+    except Exception as exc:
+        logger.exception("Unexpected group AI error: %r", exc)
+        answer_text = "⚠️ پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
+    await message.reply((answer_text or "پاسخی برای نمایش وجود ندارد.")[:3800])
 
 
 def _args(message: Any) -> str:
@@ -472,6 +528,15 @@ async def joke(message):
 @bot.on_message(commands=["ask", "ai"])
 async def ask(message):
     prompt = _args(message)
+    if _is_group(message):
+        chat_id = _chat_id(message)
+        if _has_foxy_mention(prompt):
+            is_new_session = _refresh_group_session(chat_id)
+            prompt = _strip_foxy_mention(prompt)
+            if is_new_session:
+                await message.reply("بله، چی کارم داری؟ 🦊")
+        elif chat_id not in _GROUP_WAKE_GENERATIONS:
+            return
     if not prompt:
         await message.reply("مثال: /ask چرا آسمان آبی است؟")
         return
@@ -973,7 +1038,24 @@ async def catch_all(message):
                         logger.warning("Antispam action failed: %r", exc)
                     window.clear()
                     return
-        # In groups, AI only answers explicit /ask commands to avoid unsolicited replies.
+        # In groups, the bot sleeps until someone calls its name. Each group
+        # has an independent 55-second active window, renewed only by a new call.
+        sender = getattr(message, "from_user", None)
+        if user_id is None or bool(getattr(sender, "is_bot", False)) or text.startswith("/"):
+            return
+        mentioned = _has_foxy_mention(text)
+        was_active = chat_id in _GROUP_WAKE_GENERATIONS
+        if mentioned:
+            is_new_session = _refresh_group_session(chat_id)
+            prompt = _strip_foxy_mention(text)
+            if is_new_session:
+                await message.reply("بله، چی کارم داری؟ 🦊")
+            if prompt:
+                await _reply_group_ai(message, prompt, chat_id, user_id)
+            return
+        if not was_active:
+            return
+        await _reply_group_ai(message, text, chat_id, user_id)
         return
     # In private chats, ordinary text is treated as an AI question.
     if user_id is None or text.startswith("/"):
