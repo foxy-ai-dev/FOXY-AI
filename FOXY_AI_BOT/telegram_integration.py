@@ -263,15 +263,6 @@ async def about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     prompt = _args(context)
-    chat = update.effective_chat
-    if chat and chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        if _has_foxy_mention(prompt, getattr(context.bot, "username", "")):
-            is_new_session = _refresh_group_session(chat.id)
-            prompt = _strip_foxy_mention(prompt, getattr(context.bot, "username", ""))
-            if is_new_session:
-                await update.effective_message.reply_text("بله، چی کارم داری؟ 🦊")
-        elif chat.id not in _GROUP_WAKE_GENERATIONS:
-            return
     await _run_ai(update, prompt)
 
 
