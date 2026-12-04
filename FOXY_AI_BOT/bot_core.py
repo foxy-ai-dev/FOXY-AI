@@ -85,7 +85,7 @@ async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int)
     except Exception as exc:
         logger.warning("Could not send group thinking status: %r", exc)
     try:
-        answer_text = await ai_answer(chat_id, user_id, prompt)
+        answer_text = await ai_answer(chat_id, user_id, prompt, group_mode=True)
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
             answer_text = "قابلیت هوش مصنوعی هنوز تنظیم نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
