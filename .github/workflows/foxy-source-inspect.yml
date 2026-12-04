@@ -37,8 +37,10 @@ jobs:
           python - <<'PY'
           import asyncio
           import telegram
+          from telegram import ChatPermissions
           from telegram.ext import Application
           import telegram_integration as ti
+          from storage import init_db, get_group_settings, set_group_setting
 
           assert telegram.__version__.startswith("22.")
           assert isinstance(ti.telegram_application, Application)
@@ -48,6 +50,16 @@ jobs:
           assert ti._strip_foxy_mention("فاکسی AI سلام") == "سلام"
           assert ti._has_foxy_mention("@foxyai_1bot", "foxyai_1bot")
           assert ti._strip_foxy_mention("@foxyai_1bot سلام", "foxyai_1bot") == "سلام"
+
+          init_db()
+          group_id = "telegram:ci_group"
+          defaults = get_group_settings(group_id)
+          for key in ("antirepeat", "welcome_enabled", "welcome_text", "bad_words", "previous_permissions"):
+              assert key in defaults, f"missing group setting: {key}"
+          set_group_setting(group_id, "welcome_enabled", 1)
+          assert get_group_settings(group_id)["welcome_enabled"] == 1
+          assert ChatPermissions.no_permissions().can_send_messages is False
+          assert ChatPermissions.all_permissions().can_send_messages is True
 
           async def verify_group_sleep():
               ti._GROUP_WAKE_SECONDS = 0.02
@@ -60,7 +72,8 @@ jobs:
           asyncio.run(verify_group_sleep())
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
-          print("FOXY AI group wake/sleep checks: passed")
+          print("Group database migrations and wake/sleep checks: passed")
+          print("Telegram moderation permission objects: passed")
           PY
 
       - name: Upload source bundle
