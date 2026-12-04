@@ -99,6 +99,30 @@ jobs:
                   if isinstance(handler, CommandHandler) and "download" in handler.commands
               ]
               assert download_handlers, "/download must be registered"
+              install_handlers = [
+                  handler
+                  for handlers in ti.telegram_application.handlers.values()
+                  for handler in handlers
+                  if isinstance(handler, CommandHandler) and "installgroup" in handler.commands
+              ]
+              assert install_handlers, "/installgroup must be registered"
+
+              install_message = SimpleNamespace(reply_text=AsyncMock())
+              install_update = SimpleNamespace(
+                  effective_message=install_message,
+                  effective_chat=SimpleNamespace(type=ChatType.PRIVATE),
+              )
+              await ti.installgroup_command(install_update, SimpleNamespace())
+              keyboard = install_message.reply_text.await_args.kwargs["reply_markup"]
+              assert keyboard.inline_keyboard[0][0].url == "https://t.me/foxyai_1bot?startgroup=download"
+
+              group_install_message = SimpleNamespace(reply_text=AsyncMock())
+              group_install_update = SimpleNamespace(
+                  effective_message=group_install_message,
+                  effective_chat=SimpleNamespace(type=ChatType.GROUP),
+              )
+              await ti.installgroup_command(group_install_update, SimpleNamespace())
+              assert "همین حالا عضو این گروه هستم" in group_install_message.reply_text.await_args.args[0]
 
               # The command gives usage guidance if the user did not reply to media.
               usage_message = SimpleNamespace(
@@ -188,6 +212,7 @@ jobs:
           assert "asyncio.create_task(" in web_source and "_dispatch_soroush_update" in web_source
           assert "telegram_application.update_queue.put_nowait(update)" in web_source
           assert "can_read_all_group_messages" in web_source
+          assert "can_join_groups" in web_source
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
           print("Always-on group text/caption and AI prompt override checks: passed")
