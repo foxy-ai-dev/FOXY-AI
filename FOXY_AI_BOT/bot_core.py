@@ -1074,17 +1074,21 @@ async def catch_all(message):
     user_id = _uid(message)
     chat_id = _chat_id(message)
     if _is_group(message):
-        increment_group_messages(chat_id)
-        settings = get_group_settings(chat_id)
+        try:
+            increment_group_messages(chat_id)
+            settings = get_group_settings(chat_id)
+        except Exception:
+            logger.exception("Group settings unavailable; continuing with AI reply")
+            settings = {}
         if user_id is not None and not _is_moderator(user_id):
-            if settings["antilink"] and _LINK_RE.search(text):
+            if settings.get("antilink") and _LINK_RE.search(text):
                 try:
                     await message.delete()
                     log_action(chat_id, None, user_id, "antilink-delete", "پیام حاوی لینک حذف شد")
                 except Exception as exc:
                     logger.warning("Antilink delete failed: %r", exc)
                 return
-            if settings["antispam"]:
+            if settings.get("antispam"):
                 key = (chat_id, user_id)
                 now = time.monotonic()
                 window = _recent[key]
@@ -1113,7 +1117,10 @@ async def catch_all(message):
                         await message.delete()
                     except Exception as exc:
                         logger.warning("Repeated-message deletion failed: %r", exc)
-                    log_action(chat_id, None, user_id, "antirepeat-delete", "پیام تکراری حذف شد")
+                    try:
+                        log_action(chat_id, None, user_id, "antirepeat-delete", "پیام تکراری حذف شد")
+                    except Exception:
+                        logger.exception("Could not log repeated-message deletion")
                     return
                 repeated.append((now, normalized))
                 while len(repeated) > 6:
@@ -1127,7 +1134,10 @@ async def catch_all(message):
                     await message.delete()
                 except Exception as exc:
                     logger.warning("Filtered-word deletion failed: %r", exc)
-                log_action(chat_id, None, user_id, "badword-delete", "عبارت فیلترشده شناسایی شد")
+                try:
+                    log_action(chat_id, None, user_id, "badword-delete", "عبارت فیلترشده شناسایی شد")
+                except Exception:
+                    logger.exception("Could not log filtered-word deletion")
                 return
         # Group chat is always-on: every ordinary member message is handled.
         sender = getattr(message, "from_user", None)
