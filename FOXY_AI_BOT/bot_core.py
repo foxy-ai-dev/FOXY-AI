@@ -79,6 +79,7 @@ def _is_group(message: Any) -> bool:
 async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
     if not prompt:
         return
+    started_at = time.monotonic()
     status_message = None
     try:
         status_message = await message.reply("🤔 پیام رسید؛ دارم پاسخ را آماده می‌کنم...")
@@ -101,11 +102,19 @@ async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int)
         try:
             finish_mode = await _finish_thinking_message(message, status_message, answer_text)
             if finish_mode == "edited":
+                logger.info(
+                    "Soroush group AI response delivered: mode=edited elapsed_seconds=%.2f",
+                    time.monotonic() - started_at,
+                )
                 return
         except Exception as exc:
             logger.warning("Could not update group thinking status: %r", exc)
     try:
         await message.reply(answer_text)
+        logger.info(
+            "Soroush group AI response delivered: mode=new_message elapsed_seconds=%.2f",
+            time.monotonic() - started_at,
+        )
     except Exception as exc:
         logger.exception("Could not send final group AI reply: %r", exc)
 
@@ -1075,6 +1084,13 @@ async def catch_all(message):
     user_id = _uid(message)
     chat_id = _chat_id(message)
     if _is_group(message):
+        raw_chat = getattr(message, "chat", None)
+        raw_chat_type = getattr(raw_chat, "type", "unknown")
+        raw_chat_type = getattr(raw_chat_type, "value", raw_chat_type)
+        logger.info(
+            "Soroush group message handler matched: chat_type=%s has_text=%s user_present=%s",
+            str(raw_chat_type), bool(text), user_id is not None,
+        )
         try:
             increment_group_messages(chat_id)
             settings = get_group_settings(chat_id)
