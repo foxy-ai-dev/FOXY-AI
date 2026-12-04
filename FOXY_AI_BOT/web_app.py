@@ -326,7 +326,16 @@ async def lifespan(app: FastAPI):
             pass
 
 
-app = FastAPI(title="FOXY AI Multi-Platform Bot", version="1.3.0", lifespan=lifespan)
+app = FastAPI(
+    title="FOXY AI Multi-Platform Bot",
+    version="1.3.0",
+    lifespan=lifespan,
+    # The hosted platform currently injects an OpenTelemetry logger provider
+    # whose get_logger signature is incompatible with FastAPI's native ASGI
+    # telemetry middleware. The bot does not export telemetry, so disable the
+    # unused instrumentation instead of allowing every webhook request to 500.
+    telemetry={"tracing": False, "metrics": False, "logs": False},
+)
 
 
 @app.get("/")
