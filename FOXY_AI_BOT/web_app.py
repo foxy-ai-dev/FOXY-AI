@@ -218,6 +218,7 @@ async def lifespan(app: FastAPI):
                         BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
                         BotCommand("joke", "یک شوخی"),
                         BotCommand("download", "دانلود فایل با ریپلای در گروه"),
+                        BotCommand("installgroup", "دریافت لینک افزودن ربات به گروه"),
                         BotCommand("remember", "ذخیره یادداشت شخصی"),
                         BotCommand("memory", "نمایش یادداشت‌ها"),
                         BotCommand("forget", "پاک‌کردن یادداشت‌ها"),
