@@ -76,15 +76,30 @@ jobs:
               assert ti._run_ai.await_count == 2, "plain group text and media captions should both reach AI"
               assert ti._run_ai.await_args_list[0].args == (sent_updates[0], "سلام گروه")
               assert ti._run_ai.await_args_list[1].args == (sent_updates[1], "این هم کپشن عکس")
+              assert all(call.kwargs == {"group_mode": True} for call in ti._run_ai.await_args_list)
+
+          async def verify_group_prompt_override():
+              import ai_service as ai
+              ai.get_memories = lambda _user_id: []
+              ai.get_history = lambda _chat_id, _user_id: []
+              ai._get_shared_context_cached = lambda: ("پرامپت قدیمی: فقط با منشن جواب بده", [])
+              ai._save_exchange = lambda *_args: None
+              ai._chat_completion = AsyncMock(return_value="پاسخ آزمایشی")
+              result = await ai.answer("telegram:ci_group", -42, "سلام", group_mode=True)
+              messages = ai._chat_completion.await_args.args[0]
+              assert result == "پاسخ آزمایشی"
+              assert any(m["role"] == "system" and "منتظر منشن" in m["content"] for m in messages)
 
           asyncio.run(verify_group_always_on())
+          asyncio.run(verify_group_prompt_override())
           soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
           web_source = Path("web_app.py").read_text(encoding="utf-8")
           assert "_GROUP_WAKE_GENERATIONS" not in soroush_source
+          assert "_GROUP_WAKE_GENERATIONS" not in Path("telegram_integration.py").read_text(encoding="utf-8")
           assert "if chat_type in {\"group\", \"supergroup\"}:\n        return False" in web_source
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
-          print("Always-on group text and caption delivery checks: passed")
+          print("Always-on group text/caption and AI prompt override checks: passed")
           print("Group database migrations and moderation permission checks: passed")
           PY
 
