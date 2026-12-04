@@ -330,10 +330,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
-    if not message or not message.text or not chat or not user or user.is_bot:
+    if not message or not chat or not user or user.is_bot:
+        return
+    raw_text = message.text or message.caption or ""
+    if not raw_text:
         return
 
-    text = message.text.strip()
+    text = raw_text.strip()
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         if await _moderate_group_message(update, context):
             return
@@ -1127,7 +1130,7 @@ def build_telegram_application() -> Application | None:
     for name, handler in commands:
         application.add_handler(CommandHandler(name, handler))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, group_welcome))
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_chat))
+    application.add_handler(MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, text_chat))
     return application
 
 
