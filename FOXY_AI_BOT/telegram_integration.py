@@ -6,6 +6,7 @@ while keeping Telegram-specific user/chat identifiers separate.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -782,28 +783,41 @@ async def group_unpin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def group_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
+    chat_id = _chat_key(update.effective_chat.id)
     try:
+        settings = get_group_settings(chat_id)
+        if not settings.get("previous_permissions"):
+            chat = await context.bot.get_chat(update.effective_chat.id)
+            original = chat.permissions or ChatPermissions.all_permissions()
+            set_group_setting(chat_id, "previous_permissions", json.dumps(original.to_dict()))
         await context.bot.set_chat_permissions(
             update.effective_chat.id,
-            ChatPermissions(can_send_messages=False),
+            ChatPermissions.no_permissions(),
         )
-        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "lock")
-        await update.effective_message.reply_text("🔒 ارسال پیام برای اعضای عادی قفل شد.")
-    except TelegramError:
+        log_action(chat_id, update.effective_user.id, None, "lock")
+        await update.effective_message.reply_text("🔒 ارسال پیام و رسانه برای اعضای عادی قفل شد.")
+    except (TelegramError, TypeError, ValueError):
         await update.effective_message.reply_text("قفل گروه انجام نشد؛ مجوز مدیریت مجوزهای گروه را بررسی کن.")
 
 
 async def group_unlock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
+    chat_id = _chat_key(update.effective_chat.id)
+    settings = get_group_settings(chat_id)
+    saved = str(settings.get("previous_permissions") or "")
+    if not saved:
+        await update.effective_message.reply_text("تنظیمات پیش از قفل ذخیره نشده است؛ برای جلوگیری از تغییر ناخواستهٔ مجوزها، آن‌ها را از تنظیمات گروه بازیابی کن.")
+        return
     try:
-        chat = await context.bot.get_chat(update.effective_chat.id)
-        permissions = chat.permissions or ChatPermissions(can_send_messages=True)
+        permissions_data = json.loads(saved)
+        permissions = ChatPermissions(**permissions_data)
         await context.bot.set_chat_permissions(update.effective_chat.id, permissions)
-        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "unlock")
-        await update.effective_message.reply_text("🔓 تنظیمات پیش‌فرض مجوزهای گروه بازیابی شد.")
-    except TelegramError:
-        await update.effective_message.reply_text("بازکردن گروه انجام نشد؛ مجوز مدیریت مجوزهای گروه را بررسی کن.")
+        set_group_setting(chat_id, "previous_permissions", "")
+        log_action(chat_id, update.effective_user.id, None, "unlock")
+        await update.effective_message.reply_text("🔓 مجوزهای قبلی گروه بازیابی شد.")
+    except (TelegramError, TypeError, ValueError, json.JSONDecodeError):
+        await update.effective_message.reply_text("بازکردن گروه انجام نشد؛ مجوزهای ربات یا دادهٔ ذخیره‌شده را بررسی کن.")
 
 
 async def _toggle_group_setting(update: Update, context: ContextTypes.DEFAULT_TYPE, key: str, label: str) -> None:
