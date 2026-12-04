@@ -29,13 +29,8 @@ jobs:
       - name: Extract Telegram overlay
         run: |
           python - <<'PY'
-          import io
           import zipfile
-          from pathlib import Path
-          encoded = Path("FOXY_AI_OVERLAY/telegram_overlay.zip.b64").read_bytes()
-          # The overlay is stored as a Git binary blob; this step is replaced by
-          # reading the archived file directly after checkout.
-          with zipfile.ZipFile(io.BytesIO(encoded)) as archive:
+          with zipfile.ZipFile("FOXY_AI_OVERLAY/telegram_overlay.zip") as archive:
               archive.extractall("FOXY_AI_OVERLAY")
           PY
       - name: Apply Telegram integration
