@@ -424,6 +424,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
         "/joke — یک شوخی\n"
         "/download — دانلود فایل با ریپلای به پیام رسانه‌ای در گروه (حداکثر ۲۰ مگابایت)\n"
+        "/install — افزودن FOXY AI به یک گروه\n"
         "/installgroup — دریافت لینک افزودن ربات به گروه\n"
         "/remember متن — ذخیره یادداشت شخصی\n"
         "/memory — نمایش یادداشت‌ها\n"
@@ -1215,6 +1216,7 @@ def build_telegram_application() -> Application | None:
         ("ai", ask),
         ("joke", joke),
         ("download", download_command),
+        ("install", installgroup_command),
         ("installgroup", installgroup_command),
         ("search", search_command),
         ("research", research_command),
