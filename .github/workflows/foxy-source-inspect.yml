@@ -128,7 +128,11 @@ jobs:
               group_start_update = SimpleNamespace(
                   effective_message=group_start_message,
                   effective_user=SimpleNamespace(id=42),
-                  effective_chat=SimpleNamespace(type=ChatType.SUPERGROUP),
+                  effective_chat=SimpleNamespace(
+                      id=-100123456789,
+                      type=ChatType.SUPERGROUP,
+                      title="FOXY group start test",
+                  ),
               )
               group_start_bot = SimpleNamespace(
                   set_my_commands=AsyncMock(),
