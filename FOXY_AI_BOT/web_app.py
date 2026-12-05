@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import logging
 import os
 import re
@@ -439,7 +440,7 @@ async def webhook(secret: str, request: Request):
 async def rubika_webhook(secret: str, request: Request):
     if _rubika_client is None or not RUBIKA_BOT_TOKEN:
         raise HTTPException(status_code=404, detail="Rubika webhook is not enabled")
-    if not __import__("hmac").compare_digest(secret, RUBIKA_WEBHOOK_SECRET):
+    if not hmac.compare_digest(secret, RUBIKA_WEBHOOK_SECRET):
         raise HTTPException(status_code=404, detail="Not found")
     try:
         payload = await request.json()
