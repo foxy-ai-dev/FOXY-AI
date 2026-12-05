@@ -589,6 +589,25 @@ def approve_access_user(user_id: int, approved_by: int) -> None:
             )
 
 
+def auto_approve_access_user(user_id: int) -> None:
+    """Approve a user after the bot has verified both required Soroush spaces."""
+    now = _now()
+    with _connect() as db:
+        row = _execute(db, "SELECT user_id FROM access_control WHERE user_id=?", (int(user_id),)).fetchone()
+        if row:
+            _execute(
+                db,
+                "UPDATE access_control SET status='approved', updated_at=?, approved_by=NULL WHERE user_id=?",
+                (now, int(user_id)),
+            )
+        else:
+            _execute(
+                db,
+                "INSERT INTO access_control(user_id,status,requested_at,updated_at,approved_by) VALUES(?,'approved',?,?,NULL)",
+                (int(user_id), now, now),
+            )
+
+
 def reject_access_user(user_id: int) -> bool:
     now = _now()
     with _connect() as db:
