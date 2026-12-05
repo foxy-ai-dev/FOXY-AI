@@ -1,4 +1,5 @@
 import logging
+import random
 import re
 import time
 
@@ -11,6 +12,7 @@ from ai_service import answer as ai_answer
 from jokes import get_joke
 from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
+from mini_game import new_game as new_foxy_game
 from storage import (
     init_db, add_memory, get_memories, clear_memories, clear_history,
     get_group_settings, set_group_setting, add_warning, get_warnings,
@@ -46,14 +48,24 @@ UPDATE_CHANNELS_TEXT = (
     "برای استفاده از امکانات ربات، باید در هر دو فضای رسمی زیر عضو باشی:\n"
     "۱) کانال اصلی FOXY AI\n"
     "۲) فضای گفت‌وگوی FOXY AI\n\n"
-    "بعد از عضویت در هر دو، دستور /verify را بفرست تا ربات عضویتت را به‌صورت خودکار بررسی کند.\n"
-    "اگر عضویت در هر دو فضا تأیید شود، دسترسی بلافاصله فعال خواهد شد؛ در غیر این صورت امکانات قفل می‌مانند.\n\n"
+    "بعد از عضویت در هر دو فضا، دکمهٔ «بررسی عضویت من» را بزن. FOXY عضویتت را به‌صورت خودکار بررسی می‌کند.\n"
+    "فقط پس از تأیید واقعی هر دو عضویت، دسترسی فعال می‌شود.\n\n"
     "از همراهی‌ات ممنونیم! 🦊"
 )
 UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
     [Button.inline(UPDATE_CHANNELS[0][0], url=UPDATE_CHANNELS[0][1])],
     [Button.inline(UPDATE_CHANNELS[1][0], url=UPDATE_CHANNELS[1][1])],
+    [Button.inline("✅ بررسی عضویت من", callback_data="access:verify")],
 ])
+MAIN_MENU_KEYBOARD = Button.keyboard_markup([
+    [Button.keyboard("راهنما"), Button.keyboard("کانال‌ها")],
+    [Button.keyboard("بررسی عضویت"), Button.keyboard("🎮 بازی فاکسی")],
+    [Button.keyboard("پرسش از فاکسی"), Button.keyboard("جستجو")],
+    [Button.keyboard("پژوهش"), Button.keyboard("شوخی")],
+    [Button.keyboard("شناسه من"), Button.keyboard("یادداشت‌ها")],
+], resize_keyboard=True, one_time_keyboard=False, input_field_placeholder="یک گزینه را انتخاب کن")
+
+_FOXY_GAME_SESSIONS: dict[tuple[str, int], dict] = {}
 
 
 
@@ -370,11 +382,13 @@ async def start(message):
         f"{text}\n\nنسخه تلگرام FOXY AI: https://t.me/foxyai_1bot\n\n{UPDATE_CHANNELS_TEXT}",
         reply_markup=UPDATE_CHANNELS_KEYBOARD,
     )
+    await message.reply("🎛 منوی فارسی FOXY؛ بدون نیاز به دستورهای اسلش:", reply_markup=MAIN_MENU_KEYBOARD)
 
 
 @bot.on_message(commands=["channels", "updates"])
 async def channels_command(message):
     await message.reply(UPDATE_CHANNELS_TEXT, reply_markup=UPDATE_CHANNELS_KEYBOARD)
+    await message.reply("از منوی فارسی هم می‌توانی بقیه قابلیت‌ها را اجرا کنی:", reply_markup=MAIN_MENU_KEYBOARD)
 
 
 @bot.on_message(commands=["telegram"])
@@ -384,53 +398,82 @@ async def telegram_link(message):
 
 @bot.on_message(commands=["verify"])
 async def verify_access(message):
-    """Automatically verify membership in both required Soroush Plus spaces."""
+    """Check membership in both required spaces using the same flow as the inline button."""
     if not _is_private(message):
-        await message.reply("برای بررسی عضویت، در گفتگوی خصوصی ربات دستور /verify را بفرست.")
+        await message.reply("بررسی عضویت را در گفتگوی خصوصی FOXY انجام بده.")
         return
     user_id = _uid(message)
     if user_id is None:
         await message.reply("شناسه کاربری دریافت نشد؛ دوباره تلاش کن.")
         return
+    result, approved = await _verify_membership_user(user_id)
+    await message.reply(
+        result,
+        reply_markup=MAIN_MENU_KEYBOARD if approved else UPDATE_CHANNELS_KEYBOARD,
+    )
+
+
+
+
+
+async def _verify_membership_user(user_id: int) -> tuple[str, bool]:
+    """Check both required Soroush spaces; never approve on API uncertainty."""
     if _is_owner(user_id):
-        await message.reply("✅ دسترسی مالک همیشه فعال است.")
-        return
+        return "✅ دسترسی مالک همیشه فعال است.", True
 
     try:
         missing = await _get_missing_required_channels(user_id)
     except Exception as exc:
-        # Fail closed: API errors must never grant access.
         logger.warning(
             "Automatic Soroush membership verification unavailable: error_type=%s",
             type(exc).__name__,
         )
-        await message.reply(
-            "⚠️ نتوانستم عضویتت را از سروش‌پلاس بررسی کنم؛ هیچ دسترسی‌ای فعال نشد.\n"
-            "مطمئن شو FOXY AI در هر دو فضای موردنیاز حضور دارد و دوباره /verify را بفرست. "
-            "اگر خطا ادامه داشت، مالک باید دسترسی ربات به اطلاعات اعضا را بررسی کند."
+        return (
+            "⚠️ سرویس بررسی عضویت فعلاً پاسخ قابل‌اعتماد نداد؛ دسترسی تغییر نکرد. "
+            "چند لحظه بعد دوباره امتحان کن.",
+            False,
         )
-        return
 
     current_status = get_access_status(user_id)
     if not missing:
         if current_status != "approved":
             auto_approve_access_user(user_id)
-            await message.reply(
-                "✅ عضویتت در هر دو فضای رسمی تأیید شد و دسترسی FOXY AI به‌صورت خودکار فعال شد. خوش آمدی! 🦊"
-            )
-        else:
-            await message.reply("✅ عضویتت در هر دو فضا تأیید شد؛ دسترسی FOXY AI فعال است. 🦊")
-        return
+            return "✅ عضویتت در هر دو فضای رسمی تأیید شد و دسترسی FOXY AI فعال شد. خوش آمدی! 🦊", True
+        return "✅ عضویتت در هر دو فضا تأیید شد؛ دسترسی FOXY AI فعال است. 🦊", True
 
     if current_status == "approved":
         revoke_access_user(user_id)
     request_access(user_id)
     missing_text = "\n".join(f"• {name}" for name in missing)
-    await message.reply(
+    return (
         "❌ هنوز عضویتت در همهٔ فضاهای موردنیاز تأیید نشده است.\n\n"
         f"فضاهای باقی‌مانده:\n{missing_text}\n\n"
-        "از دکمه‌های /channels برای عضویت استفاده کن؛ بعد از عضویت در هر دو فضا، دوباره /verify را بفرست."
+        "از دکمه‌های بالای پیام وارد فضاها شو و پس از عضویت در هر دو، دوباره «بررسی عضویت من» را بزن.",
+        False,
     )
+
+
+@bot.on_callback_query(data="access:verify")
+async def verify_access_callback(callback):
+    user = getattr(callback, "from_user", None)
+    user_id = getattr(user, "id", None) if user else None
+    if user_id is None:
+        await callback.answer("شناسه کاربری دریافت نشد.", show_alert=True)
+        return
+    await callback.answer("در حال بررسی عضویت در هر دو فضای رسمی…")
+    result, approved = await _verify_membership_user(int(user_id))
+    try:
+        await bot.send_message(
+            int(user_id),
+            result,
+            reply_markup=MAIN_MENU_KEYBOARD if approved else UPDATE_CHANNELS_KEYBOARD,
+        )
+    except Exception as exc:
+        logger.warning("Could not send Soroush verification result to user: %s", type(exc).__name__)
+        try:
+            await callback.answer("نتیجه آماده شد، اما ارسال پیام خصوصی ممکن نشد. ربات را در گفتگوی خصوصی باز کن.", show_alert=True)
+        except Exception:
+            pass
 
 
 @bot.on_message(commands=["accesspending"])
@@ -507,33 +550,21 @@ async def help_command(message):
     await message.reply(
         "🦊 راهنمای FOXY AI\n\n"
         "عمومی:\n"
-        "/ask سؤال — گفتگو با AI\n"
-        "/search موضوع — جست‌وجوی وب\n"
-        "/research موضوع — جست‌وجو و خلاصه‌سازی با AI\n"
-        "/joke — یک شوخی\n"
-        "/myid — نمایش شناسه عددی شما\n"
-        "/dbstatus — بررسی وضعیت پایگاه داده (فقط مالک)\n"
-        "/channels — لینک کانال‌های اطلاع‌رسانی و آپدیت‌ها\n"
-        "/verify — بررسی خودکار عضویت در دو فضای رسمی و فعال‌سازی دسترسی\n"
-        "/remember متن — ذخیره یادداشت اختیاری\n"
-        "/memory — نمایش یادداشت‌ها\n"
-        "/forget — پاک‌کردن یادداشت‌ها\n"
-        "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
-        "/suggest متن — پیشنهاد دانش برای بررسی مالک\n\n"
-        "آموزش مالک: /teachprompt، /teach، /knowledge، /unlearn، /suggestions، /approve، /reject\n\n"
-        "مدیریت گروه (فقط مدیران مجاز):\n"
-        "/admin — راهنمای مدیریت\n"
-        "/antilink on|off — ضدلینک\n"
-        "/antispam on|off — ضداسپم\n"
-        "/setrules متن — تنظیم قوانین\n"
-        "/rules — نمایش قوانین\n"
-        "/warn (با ریپلای) — اخطار\n"
-        "/warnings (با ریپلای) — تعداد اخطار\n"
-        "/clearwarns (با ریپلای) — پاک‌کردن اخطارها\n"
-        "/del (با ریپلای) — حذف پیام\n"
-        "/pin و /unpin (با ریپلای) — سنجاق/برداشتن سنجاق\n"
-        "/modlog — گزارش مدیریت\n"
-        "/groupstats — آمار پیام گروه"
+        "🎛 منوی فارسی FOXY\n\n"
+        "🎮 بازی فاکسی — چالش سه‌مرحله‌ای معما\n"
+        "پرسش از فاکسی — گفتگوی هوشمند\n"
+        "جستجو — جست‌وجوی وب\n"
+        "پژوهش — جست‌وجو و خلاصه‌سازی\n"
+        "شوخی — دریافت یک شوخی\n"
+        "کانال‌ها — لینک‌های رسمی\n"
+        "بررسی عضویت — بررسی خودکار هر دو فضای رسمی\n"
+        "شناسه من — نمایش شناسه کاربری\n"
+        "یادداشت‌ها — نمایش یادداشت‌های شخصی\n"
+        "ذخیره یادداشت متن — ذخیره یادداشت\n"
+        "فراموشی — پاک‌کردن یادداشت‌ها\n"
+        "پاک کردن تاریخچه — پاک‌کردن تاریخچه گفتگو\n\n"
+        "در گروه، گزینه‌های مدیریتی را از «پنل مدیریت» باز کن. همهٔ عملیات مدیریتی همچنان مجوز مدیر را بررسی می‌کنند.\n"
+        "دستورهای قدیمی نیز برای سازگاری فعال مانده‌اند."
     )
 
 
@@ -1130,6 +1161,205 @@ async def status(message):
         await message.reply("ربات در حال اجراست، اما بررسی API با خطا روبه‌رو شد.")
 
 
+
+
+def _foxy_game_key(chat_id: str, user_id: int) -> tuple[str, int]:
+    return (str(chat_id), int(user_id))
+
+
+def _foxy_game_markup(user_id: int, round_index: int, question: dict):
+    options = question["options"]
+    return Button.inline_markup([
+        [
+            Button.inline(options[index], f"foxyquiz:answer:{user_id}:{round_index}:{index}")
+            for index in range(2)
+        ],
+        [
+            Button.inline(options[index], f"foxyquiz:answer:{user_id}:{round_index}:{index}")
+            for index in range(2, 4)
+        ],
+    ])
+
+
+async def _start_foxy_game(message, user_id: int | None = None):
+    user_id = int(user_id if user_id is not None else (_uid(message) or 0))
+    if user_id <= 0:
+        await message.reply("شناسه کاربری دریافت نشد.")
+        return
+    game = new_foxy_game()
+    key = _foxy_game_key(_chat_id(message), user_id)
+    _FOXY_GAME_SESSIONS[key] = game
+    question = game["questions"][0]
+    await message.reply(
+        "🎮 **چالش سه‌مرحله‌ای فاکسی**\n"
+        "سه معما، هرکدام چهار گزینه. برای هر پاسخ درست یک امتیاز می‌گیری.\n\n"
+        f"مرحلهٔ ۱ از ۳\n{question['question']}",
+        reply_markup=_foxy_game_markup(user_id, 0, question),
+    )
+
+
+@bot.on_message(commands=["game", "minigame"])
+async def foxy_game_command(message):
+    await _start_foxy_game(message)
+
+
+@bot.on_callback_query(data="foxyquiz:*")
+async def foxy_game_callback(callback):
+    user = getattr(callback, "from_user", None)
+    user_id = int(getattr(user, "id", 0) or 0)
+    message = getattr(callback, "message", None)
+    if user_id <= 0 or message is None:
+        await callback.answer("اطلاعات بازی کامل نیست.", show_alert=True)
+        return
+
+    parts = str(getattr(callback, "data", "") or "").split(":")
+    if len(parts) < 3 or parts[0] != "foxyquiz":
+        await callback.answer("این دکمه معتبر نیست.", show_alert=True)
+        return
+
+    if parts[1] == "restart":
+        if int(parts[2]) != user_id:
+            await callback.answer("این بازی برای شخص دیگری ساخته شده است.", show_alert=True)
+            return
+        await callback.answer("بازی تازه شروع شد!")
+        await _start_foxy_game(message, user_id)
+        return
+
+    if len(parts) != 5 or parts[1] != "answer":
+        await callback.answer("این مرحله معتبر نیست.", show_alert=True)
+        return
+
+    try:
+        owner_id, round_index, choice = map(int, parts[2:])
+    except ValueError:
+        await callback.answer("اطلاعات این مرحله معتبر نیست.", show_alert=True)
+        return
+    if owner_id != user_id:
+        await callback.answer("این بازی برای شخص دیگری است؛ از منوی فارسی بازی خودت را شروع کن.", show_alert=True)
+        return
+
+    key = _foxy_game_key(str(getattr(getattr(message, "chat", None), "id", "")), user_id)
+    game = _FOXY_GAME_SESSIONS.get(key)
+    if not game or int(game.get("round", -1)) != round_index:
+        await callback.answer("این مرحله تمام شده یا منقضی شده است. یک بازی تازه شروع کن.", show_alert=True)
+        return
+
+    question = game["questions"][round_index]
+    if choice not in range(len(question["options"])):
+        await callback.answer("گزینه معتبر نیست.", show_alert=True)
+        return
+
+    correct = choice == int(question["answer"])
+    if correct:
+        game["score"] += 1
+    explanation = question["explanation"]
+    game["round"] += 1
+    await callback.answer("✅ درست بود!" if correct else "پاسخ درست را ببین!")
+
+    if game["round"] >= 3:
+        score = int(game["score"])
+        _FOXY_GAME_SESSIONS.pop(key, None)
+        if score == 3:
+            grade = "🏆 نابغهٔ فاکسی!"
+        elif score == 2:
+            grade = "🌟 عالی بود!"
+        elif score == 1:
+            grade = "🦊 خوب شروع کردی!"
+        else:
+            grade = "💡 دفعهٔ بعد بهتر می‌زنی!"
+        restart = Button.inline_markup([[
+            Button.inline("🔁 بازی دوباره", f"foxyquiz:restart:{user_id}")
+        ]])
+        await message.edit_text(
+            f"{'✅ آفرین!' if correct else '❌ این یکی درست نبود.'} {explanation}\n\n"
+            f"🏁 پایان چالش! امتیاز تو: **{score} از ۳**\n{grade}",
+            reply_markup=restart,
+        )
+        return
+
+    next_index = int(game["round"])
+    next_question = game["questions"][next_index]
+    await message.edit_text(
+        f"{'✅ درست بود!' if correct else '❌ درستش این بود.'} {explanation}\n\n"
+        f"مرحلهٔ {next_index + 1} از ۳\n{next_question['question']}",
+        reply_markup=_foxy_game_markup(user_id, next_index, next_question),
+    )
+
+
+
+
+class _LocalizedMessageProxy:
+    """Expose the original message while supplying command arguments for Persian menu aliases."""
+    def __init__(self, message, command_args: str = ""):
+        self._message = message
+        self.command_args = command_args
+
+    def __getattr__(self, name):
+        return getattr(self._message, name)
+
+
+def _normalize_menu_text(value: str) -> str:
+    value = str(value or "").replace("ي", "ی").replace("ك", "ک").replace("‌", " ")
+    value = re.sub(r"\s+", " ", value).strip().casefold()
+    return value
+
+
+async def _dispatch_persian_menu(message, raw_text: str) -> bool:
+    """Route visible Persian menu labels to the existing, permission-checked handlers."""
+    text = _normalize_menu_text(raw_text)
+    aliases = [
+        ("بررسی عضویت", verify_access, "none"),
+        ("بازی فاکسی", foxy_game_command, "none"),
+        ("بازی", foxy_game_command, "none"),
+        ("کانال ها", channels_command, "none"),
+        ("کانال", channels_command, "none"),
+        ("راهنما", help_command, "none"),
+        ("شروع", start, "none"),
+        ("نسخه تلگرام", telegram_link, "none"),
+        ("پرسش از فاکسی", ask, "args"),
+        ("پرسش", ask, "args"),
+        ("جستجو", search_command, "args"),
+        ("پژوهش", research_command, "args"),
+        ("شوخی", joke, "none"),
+        ("شناسه من", myid, "none"),
+        ("وضعیت پایگاه داده", db_status, "none"),
+        ("پنل مالک", owner_panel, "none"),
+        ("یادداشت ها", memory, "none"),
+        ("ذخیره یادداشت", remember, "args"),
+        ("فراموشی", forget, "none"),
+        ("پاک کردن تاریخچه", clearhistory, "none"),
+        ("پنل مدیریت", group_admin_panel, "none"),
+        ("قوانین", rules, "none"),
+        ("تنظیم قوانین", setrules, "args"),
+        ("ضدلینک", group_antilink, "toggle"),
+        ("ضد لینک", group_antilink, "toggle"),
+        ("ضداسپم", group_antispam, "toggle"),
+        ("ضد اسپم", group_antispam, "toggle"),
+        ("ضدتکرار", group_antirepeat, "toggle"),
+        ("ضد تکرار", group_antirepeat, "toggle"),
+        ("فیلتر واژه", group_badwords, "args"),
+    ]
+    for alias, handler, mode in sorted(aliases, key=lambda item: len(item[0]), reverse=True):
+        if text != alias and not text.startswith(alias + " "):
+            continue
+        rest = text[len(alias):].strip()
+        if mode == "none" and rest:
+            continue
+        if mode == "toggle":
+            if rest in {"روشن", "فعال", "فعال کن"}:
+                args = "on"
+            elif rest in {"خاموش", "غیرفعال", "غیر فعال", "خاموش کن"}:
+                args = "off"
+            else:
+                await message.reply("برای این گزینه بنویس «روشن» یا «خاموش».")
+                return True
+        else:
+            args = rest if mode == "args" else ""
+        await handler(_LocalizedMessageProxy(message, args))
+        return True
+    return False
+
+
 @bot.on_message()  # این هندلر باید آخر ثبت شود.
 async def catch_all(message):
     text = (getattr(message, "text", None) or "").strip()
@@ -1210,14 +1440,22 @@ async def catch_all(message):
                 except Exception:
                     logger.exception("Could not log filtered-word deletion")
                 return
-        # Group chat is always-on: every ordinary member message is handled.
+        # Persian menu labels run without slash commands; protected handlers still
+        # enforce ownership and group-admin permissions.
         sender = getattr(message, "from_user", None)
-        if user_id is None or bool(getattr(sender, "is_bot", False)) or text.startswith("/"):
+        if user_id is None or bool(getattr(sender, "is_bot", False)):
+            return
+        if not text.startswith("/") and await _dispatch_persian_menu(message, text):
+            return
+        if text.startswith("/"):
             return
         await _reply_group_ai(message, text, chat_id, user_id)
         return
-    # In private chats, ordinary text is treated as an AI question.
+    # Persian menu labels are available in private chat too; all slash commands
+    # remain as compatibility aliases but are no longer needed by users.
     if user_id is None or text.startswith("/"):
+        return
+    if await _dispatch_persian_menu(message, text):
         return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.
