@@ -55,6 +55,7 @@ _ALIAS_ITEMS: Final[tuple[tuple[str, str, str], ...]] = (
     ("سؤال از فاکسی", "/ask", ""),
     ("پژوهش", "/research", ""),
     ("جستجو", "/search", ""),
+    ("جست و جو", "/search", ""),
     ("جست‌وجو", "/search", ""),
     ("شوخی", "/joke", ""),
     ("راهنما", "/help", ""),
