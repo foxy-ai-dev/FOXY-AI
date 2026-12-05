@@ -26,7 +26,7 @@ from storage import (
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
     get_access_status, request_access, get_pending_access_users,
     approve_access_user, auto_approve_access_user, reject_access_user, revoke_access_user,
-    record_group_user_message, get_group_user_stats, get_top_group_users, transfer_owner,
+    record_group_user_message, get_group_user_stats, get_top_group_users, get_group_message_count, transfer_owner,
 )
 
 if not BOT_TOKEN:
@@ -1669,7 +1669,7 @@ async def group_stats_top(message) -> None:
         return
     chat_id = _chat_id(message)
     settings = get_group_settings(chat_id)
-    total = increment_group_messages(chat_id)
+    total = get_group_message_count(chat_id)
     top = get_top_group_users(chat_id, 5)
     lines = ["📊 آمار گروه FOXY", f"تعداد کل پیام‌های ثبت‌شده: {total}", "کاربران فعال:"]
     lines.extend(
@@ -2052,11 +2052,11 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
 
 @bot.on_message()  # این هندلر باید آخر ثبت شود.
 async def catch_all(message):
-    text = (getattr(message, "text", None) or "").strip()
-    if not text:
-        return
+    text = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
     user_id = _uid(message)
     chat_id = _chat_id(message)
+    if not text and not _is_group(message):
+        return
     if _is_group(message):
         raw_chat = getattr(message, "chat", None)
         raw_chat_type = getattr(raw_chat, "type", "unknown")
@@ -2068,76 +2068,24 @@ async def catch_all(message):
         try:
             increment_group_messages(chat_id)
             settings = get_group_settings(chat_id)
+            if user_id is not None:
+                record_group_user_message(chat_id, user_id)
         except Exception:
-            logger.exception("Group settings unavailable; continuing with AI reply")
+            logger.exception("Group settings or user statistics unavailable")
             settings = {}
-        if user_id is not None and not _is_moderator(user_id):
-            if settings.get("antilink") and _LINK_RE.search(text):
-                try:
-                    await message.delete()
-                    log_action(chat_id, None, user_id, "antilink-delete", "پیام حاوی لینک حذف شد")
-                except Exception as exc:
-                    logger.warning("Antilink delete failed: %r", exc)
-                return
-            if settings.get("antispam"):
-                key = (chat_id, user_id)
-                now = time.monotonic()
-                window = _recent[key]
-                while window and now - window[0] > ANTISPAM_WINDOW_SECONDS:
-                    window.popleft()
-                window.append(now)
-                if len(window) > ANTISPAM_MAX_MESSAGES:
-                    try:
-                        await message.delete()
-                        log_action(chat_id, None, user_id, "antispam-delete", "ارسال پرتعداد حذف شد")
-                        await bot.send_message(chat_id, "⏳ لطفاً پیام‌ها را با فاصله ارسال کن.")
-                    except Exception as exc:
-                        logger.warning("Antispam action failed: %r", exc)
-                    window.clear()
-                    return
-
-            if settings.get("antirepeat"):
-                key = (chat_id, user_id)
-                now = time.monotonic()
-                repeated = _recent_texts[key]
-                while repeated and now - repeated[0][0] > 45:
-                    repeated.popleft()
-                normalized = " ".join(text.casefold().split())
-                if any(old_text == normalized for _, old_text in repeated):
-                    try:
-                        await message.delete()
-                    except Exception as exc:
-                        logger.warning("Repeated-message deletion failed: %r", exc)
-                    try:
-                        log_action(chat_id, None, user_id, "antirepeat-delete", "پیام تکراری حذف شد")
-                    except Exception:
-                        logger.exception("Could not log repeated-message deletion")
-                    return
-                repeated.append((now, normalized))
-                while len(repeated) > 6:
-                    repeated.popleft()
-
-            bad_words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
-            normalized_text = text.casefold()
-            matched_word = next((word for word in bad_words if word in normalized_text), None)
-            if matched_word:
-                try:
-                    await message.delete()
-                except Exception as exc:
-                    logger.warning("Filtered-word deletion failed: %r", exc)
-                try:
-                    log_action(chat_id, None, user_id, "badword-delete", "عبارت فیلترشده شناسایی شد")
-                except Exception:
-                    logger.exception("Could not log filtered-word deletion")
-                return
+        if user_id is not None and await _enforce_soroush_group_filters(message, settings, text):
+            return
         # Persian menu labels run without slash commands; protected handlers still
         # enforce ownership and group-admin permissions.
         sender = getattr(message, "from_user", None)
         if user_id is None or bool(getattr(sender, "is_bot", False)):
             return
-        if not text.startswith("/") and await _dispatch_persian_menu(message, text):
+        if not text.startswith("/"):
+            if text and await _dispatch_persian_menu(message, text):
+                return
+        if text.startswith("/") or not text:
             return
-        if text.startswith("/"):
+        if not bool(settings.get("speaker_enabled", 1)):
             return
         await _reply_group_ai(message, text, chat_id, user_id)
         return
