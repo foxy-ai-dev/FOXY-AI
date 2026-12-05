@@ -35,6 +35,7 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
+from response_router import route_message
 from search_service import search as web_search
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
@@ -964,6 +965,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await message.reply_text("⚠️ اجرای درخواست مدیریتی با خطا روبه‌رو شد؛ دسترسی ربات و پیام ریپلای‌شده را بررسی کن.")
             return
 
+        route, prepared = route_message(prompt)
+        if route == "ignore":
+            return
+        if route == "ready" and prepared:
+            await message.reply_text(prepared)
+            logger.info("Telegram fast reply selected: mode=prepared group=true")
+            return
         await _run_ai(update, prompt, group_mode=True)
         return
 
@@ -976,6 +984,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 user.full_name or user.username or str(user.id), text
             ))
         else:
+            route, prepared = route_message(text)
+            if route == "ignore":
+                return
+            if route == "ready" and prepared:
+                await message.reply_text(prepared)
+                logger.info("Telegram fast reply selected: mode=prepared group=false")
+                return
             await _run_ai(update, text)
 
 
