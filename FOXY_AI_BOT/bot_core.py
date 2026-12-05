@@ -17,6 +17,10 @@ from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import new_game as new_foxy_game
 from challenge_game import handle_challenge
+from community_features import (
+    create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
+    submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
+)
 from storage import (
     init_db, add_memory, get_memories, clear_memories, clear_history,
     get_group_settings, set_group_setting, add_warning, get_warnings,
@@ -795,6 +799,9 @@ async def help_command(message):
         "🎛 منوی فارسی FOXY\n\n"
         "🎮 بازی فاکسی — بازی سه‌مرحله‌ای معما\n"
         "🧩 چالش روز — معمای گروهی، پاسخ و جدول امتیازها\n"
+        "📊 نظرسنجی: /poll سؤال | گزینه اول | گزینه دوم\n"
+        "👤 پروفایل: /profile یا با ریپلای /profile\n"
+        "💡 پیشنهاد قابلیت: /idea متن پیشنهاد\n"
         "پرسش از فاکسی — گفتگوی هوشمند\n"
         "جستجو — جست‌وجوی وب\n"
         "پژوهش — جست‌وجو و خلاصه‌سازی\n"
@@ -842,6 +849,76 @@ async def db_status(message):
 @bot.on_message(commands=["joke"])
 async def joke(message):
     await message.reply(get_joke())
+
+
+@bot.on_message(commands=["poll"])
+async def poll_command(message):
+    if not await _need_mod(message):
+        return
+    sender = getattr(message, "from_user", None)
+    name = getattr(sender, "full_name", None) or getattr(sender, "username", None) or str(_uid(message))
+    await message.reply(create_group_poll(_chat_id(message), str(_uid(message)), name, _args(message)))
+
+
+@bot.on_message(commands=["vote"])
+async def vote_command(message):
+    if not _is_group(message):
+        await message.reply("رأی‌گیری فقط داخل گروه فعال است.")
+        return
+    await message.reply(vote_group_poll(_chat_id(message), str(_uid(message)), _args(message)))
+
+
+@bot.on_message(commands=["pollresults"])
+async def poll_results_command(message):
+    await message.reply(show_group_poll(_chat_id(message)))
+
+
+@bot.on_message(commands=["pollclose"])
+async def poll_close_command(message):
+    if not await _need_mod(message):
+        return
+    await message.reply(close_group_poll(_chat_id(message)))
+
+
+@bot.on_message(commands=["profile"])
+async def profile_command(message):
+    if not _is_group(message):
+        await message.reply("پروفایل فعالیت در گروه قابل نمایش است.")
+        return
+    target_id = _target_id(message) or _uid(message)
+    if target_id is None:
+        await message.reply("شناسه کاربر دریافت نشد.")
+        return
+    reply_target = _target_id(message)
+    name = _target_name(message) if reply_target else (
+        getattr(getattr(message, "from_user", None), "full_name", None) or str(target_id)
+    )
+    await message.reply(member_profile(_chat_id(message), target_id, name, platform_user_id=target_id))
+
+
+@bot.on_message(commands=["idea"])
+async def idea_command(message):
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربر دریافت نشد.")
+        return
+    sender = getattr(message, "from_user", None)
+    name = getattr(sender, "full_name", None) or getattr(sender, "username", None) or str(user_id)
+    await message.reply(submit_group_idea(_chat_id(message), str(user_id), name, _args(message)))
+
+
+@bot.on_message(commands=["ideas"])
+async def ideas_command(message):
+    if not await _need_owner(message):
+        return
+    await message.reply(owner_ideas_text())
+
+
+@bot.on_message(commands=["ideadone"])
+async def idea_done_command(message):
+    if not await _need_owner(message):
+        return
+    await message.reply(mark_idea_done(_args(message)))
 
 
 @bot.on_message(commands=["challenge"])
@@ -2128,6 +2205,12 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("سعدی", saady_feature, "none"),
         ("حدیث", hadith_feature, "none"),
         ("چالش", challenge_command, "args"),
+        ("نظرسنجی", poll_command, "args"),
+        ("رأی", vote_command, "args"),
+        ("نتیجه نظرسنجی", poll_results_command, "none"),
+        ("بستن نظرسنجی", poll_close_command, "none"),
+        ("پروفایل", profile_command, "none"),
+        ("ایده", idea_command, "args"),
         ("گزارش", report_message, "args"),
         ("اطلاعیه", announce, "args"),
         ("فیلتر واژه", badwords, "badwords"),
