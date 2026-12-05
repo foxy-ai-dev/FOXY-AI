@@ -49,6 +49,13 @@ jobs:
           assert telegram.__version__.startswith("22.")
           assert isinstance(ti.telegram_application, Application)
           assert ti.telegram_application.handlers
+          status_handlers = [
+              handler
+              for handlers in ti.telegram_application.handlers.values()
+              for handler in handlers
+              if isinstance(handler, CommandHandler) and "status" in handler.commands
+          ]
+          assert status_handlers, "/status must be registered"
           assert not hasattr(ti, "_GROUP_WAKE_GENERATIONS")
 
           init_db()
@@ -91,6 +98,19 @@ jobs:
               wake_only.reply_text.assert_awaited_once()
               assert ti._run_ai.await_count == 2
 
+          async def verify_status_command():
+              message = SimpleNamespace(reply_text=AsyncMock())
+              update = SimpleNamespace(
+                  effective_message=message,
+                  effective_chat=SimpleNamespace(type=ChatType.PRIVATE),
+              )
+              await ti.status_command(update, SimpleNamespace())
+              message.reply_text.assert_awaited_once()
+              report = message.reply_text.await_args.args[0]
+              assert "وضعیت FOXY AI" in report
+              assert "ربات: ✅ فعال و آنلاین" in report
+              assert "پایگاه داده: ✅ متصل" in report
+
           async def verify_natural_group_admin_commands():
               chat = SimpleNamespace(id=-100987650001, type=ChatType.SUPERGROUP, title="FOXY admin intent test")
               user = SimpleNamespace(id=4301, is_bot=False, full_name="Group Admin")
@@ -127,6 +147,7 @@ jobs:
               assert "فقط برای مدیران" in member_message.reply_text.await_args.args[0]
 
           asyncio.run(verify_group_wake_word())
+          asyncio.run(verify_status_command())
           asyncio.run(verify_natural_group_admin_commands())
 
           async def verify_group_prompt_override():
