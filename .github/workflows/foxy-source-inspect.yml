@@ -677,7 +677,7 @@ jobs:
           import time
           from unittest.mock import AsyncMock
           import rubika_integration as ri
-          from storage import init_db, get_memories, get_group_settings, get_group_message_count
+          from storage import init_db, get_memories, get_group_settings, get_group_message_count, get_bot_setting, set_bot_setting
 
           async def main():
               init_db()
@@ -776,6 +776,61 @@ jobs:
               await client.unban_user("rubika-group-1", "target-user")
               assert client.call.await_args_list[0].args[0] == "banChatMember"
               assert client.call.await_args_list[1].args[0] == "unbanChatMember"
+
+              # Owner-managed global force-join setup validates the bot's channel-admin status.
+              client.get_chat = AsyncMock(return_value={"chat_type": "Channel", "title": "FOXY test channel"})
+              client.call = AsyncMock(return_value={"member": {"status": "Administrator"}})
+              client.send_message = AsyncMock(return_value="forcejoin-setup-message")
+              await client.manage_forcejoin(
+                  "owner-private",
+                  "owner-id",
+                  "forcejoin-add",
+                  "add c0forcejointest https://rubika.ir/foxy_test_channel FOXY Test Channel",
+              )
+              configured_channels = json.loads(get_bot_setting("rubika_forcejoin_channels", "[]"))
+              assert len(configured_channels) == 1
+              assert configured_channels[0]["chat_id"] == "c0forcejointest"
+              assert get_bot_setting("rubika_forcejoin_enabled") == "1"
+              client.call.assert_awaited_once()
+              assert client.call.await_args.args[0] == "getChatMember"
+
+              # A joined user can use FOXY; a non-member is stopped before /ask.
+              client.chat_type = AsyncMock(return_value="User")
+              client.send_message = AsyncMock(return_value="forcejoin-gate-message")
+              client._run_ai = AsyncMock()
+              client._membership_cache.clear()
+              client.call = AsyncMock(return_value={"member": {"status": "Member"}})
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-private-joined",
+                      "new_message": {
+                          "message_id": "forcejoin-joined-ask", "sender_id": "joined-user",
+                          "sender_type": "User", "text": "/ask سلام",
+                      },
+                  },
+              })
+              client._run_ai.assert_awaited_once()
+
+              client._membership_cache.clear()
+              client.call = AsyncMock(return_value={"member": {"status": "Left"}})
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-private-unjoined",
+                      "new_message": {
+                          "message_id": "forcejoin-unjoined-ask", "sender_id": "unjoined-user",
+                          "sender_type": "User", "text": "/ask سلام",
+                      },
+                  },
+              })
+              assert client._run_ai.await_count == 1, "Non-members must not reach AI handlers"
+              assert client.send_message.await_args.kwargs["inline_keypad"]["rows"][0]["buttons"][0]["type"] == "Link"
+              assert client.send_message.await_args.kwargs["chat_keypad"]["rows"][0]["buttons"][0]["button_text"] == "✅ بررسی عضویت"
+
+              # Membership API failure is fail-closed and cannot accidentally unlock access.
+              client._membership_cache.clear()
+              client.call = AsyncMock(side_effect=RuntimeError("RUBIKA_GETCHATMEMBER_DENIED"))
+              joined, missing, unavailable = await client.check_required_membership("unverified-user")
+              assert joined is False and missing and unavailable is True
 
               await client.close()
 
