@@ -524,6 +524,24 @@ def transfer_owner(current_owner_id: int, new_owner_id: int) -> bool:
     return bool(getattr(result, "rowcount", 0))
 
 
+def get_bot_setting(key: str, default: str = "") -> str:
+    """Read a small persistent setting from bot_config."""
+    with _connect() as db:
+        row = _execute(db, "SELECT value FROM bot_config WHERE key=?", (str(key),)).fetchone()
+    return str(row["value"]) if row else str(default)
+
+
+def set_bot_setting(key: str, value: str) -> None:
+    """Persist a small setting without replacing any unrelated bot config."""
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO bot_config(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(key), str(value)),
+        )
+
+
 def set_training_prompt(prompt: str) -> None:
     with _connect() as db:
         _execute(
