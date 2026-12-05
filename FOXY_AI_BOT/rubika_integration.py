@@ -64,6 +64,10 @@ from storage import (
     get_group_user_stats,
     get_top_group_users,
     get_bot_setting,
+    suggest_knowledge,
+    get_knowledge_suggestions,
+    approve_knowledge_suggestion,
+    reject_knowledge_suggestion,
     set_bot_setting,
 )
 
@@ -957,7 +961,7 @@ class RubikaClient:
 
     async def _owner_command(self, command: str, chat_id: str, sender_id: str, message_id: str, args: str) -> bool:
         user_key = _stable_user_id(sender_id)
-        if command in {"/ownerpanel", "/teachprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus"}:
+        if command in {"/ownerpanel", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus", "/suggestions", "/approve", "/reject"}:
             if not _is_owner(sender_id):
                 await self.send_message(chat_id, "این دستور فقط برای مالک روبیکا FOXY AI فعال است.", message_id)
                 return True
@@ -972,6 +976,41 @@ class RubikaClient:
                 "/dbstatus — بررسی دیتابیس",
                 message_id,
             )
+            return True
+        if command == "/showprompt":
+            prompt = get_training_prompt()
+            reply = prompt or "هنوز دستورالعمل اختصاصی مالک ثبت نشده است."
+            await self._reply_long(chat_id, reply, message_id)
+            return True
+        if command == "/suggestions":
+            items = get_knowledge_suggestions(30)
+            if not items:
+                reply = "پیشنهاد دانشی در انتظار بررسی وجود ندارد."
+            else:
+                lines = ["📥 پیشنهادهای دانشی کاربران:"]
+                for item in items:
+                    lines.append(
+                        f"\n#{item['id']} | فرستنده: {item['suggested_by']}\n{item['content']}\n"
+                        f"تأیید پیشنهاد {item['id']} | رد پیشنهاد {item['id']}"
+                    )
+                reply = "\n".join(lines)
+            await self._reply_long(chat_id, reply, message_id)
+            return True
+        if command == "/approve":
+            if not args.isdigit():
+                reply = "شناسه پیشنهاد را بنویس؛ مثال: تأیید پیشنهاد ۱۲"
+            else:
+                ok = approve_knowledge_suggestion(int(args), _stable_user_id(sender_id))
+                reply = "✅ پیشنهاد تأیید شد و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/reject":
+            if not args.isdigit():
+                reply = "شناسه پیشنهاد را بنویس؛ مثال: رد پیشنهاد ۱۲"
+            else:
+                ok = reject_knowledge_suggestion(int(args))
+                reply = "پیشنهاد رد شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است."
+            await self.send_message(chat_id, reply, message_id)
             return True
         if command == "/teachprompt":
             if not args:
@@ -1033,6 +1072,16 @@ class RubikaClient:
         user_key = _stable_user_id(sender_id)
         if command == "/challenge":
             reply = handle_challenge(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_id, args)
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/suggest":
+            if not args:
+                reply = "مثال: پیشنهاد دانش اطلاعات مفید برای FOXY"
+            elif len(args) > 1200:
+                reply = "پیشنهاد حداکثر ۱۲۰۰ نویسه باشد."
+            else:
+                item_id = suggest_knowledge(args, user_key)
+                reply = f"✅ پیشنهادت برای بررسی مالک ثبت شد. شناسه: {item_id}"
             await self.send_message(chat_id, reply, message_id)
             return True
         if command == "/idea":
@@ -1236,6 +1285,16 @@ class RubikaClient:
                 message_id,
             )
             return True
+        if command == "/suggest":
+            if not args:
+                reply = "مثال: پیشنهاد دانش اطلاعات مفید برای FOXY"
+            elif len(args) > 1200:
+                reply = "پیشنهاد حداکثر ۱۲۰۰ نویسه باشد."
+            else:
+                item_id = suggest_knowledge(args, _stable_user_id(sender_id))
+                reply = f"✅ پیشنهادت برای بررسی مالک ثبت شد. شناسه: {item_id}"
+            await self.send_message(chat_id, reply, message_id)
+            return True
         if command == "/idea":
             await self.send_message(
                 chat_id, submit_group_idea(chat_key, stable_user_id, display_name, args), message_id
@@ -1317,6 +1376,7 @@ class RubikaClient:
             "/welcome", "/setwelcome", "/announce", "/modlog", "/groupstats",
             "/pin", "/unpin", "/invite", "/admin", "/grouphelp",
             "/poll", "/vote", "/pollresults", "/pollclose", "/profile",
+            "/suggest", "/suggestions", "/approve", "/reject", "/showprompt",
             "/idea", "/ideas", "/ideadone",
         }:
             if not await self._require_group_admin(chat_id, sender_id, message_id):
@@ -1912,7 +1972,7 @@ class RubikaClient:
         if command == "/forcejoin":
             await self.manage_forcejoin(chat_id, sender_id, message_id, args)
             return True
-        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge", "/idea", "/ideas", "/ideadone"}:
+        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone"}:
             if command == "/ai":
                 command = "/ask"
             return await self._private_command(command, chat_id, sender_id, message_id, args)
@@ -1989,7 +2049,7 @@ class RubikaClient:
         if command in {"/remember", "/memory", "/forget", "/clearhistory"}:
             await self._private_command(command, chat_id, sender_id, str(message.get("message_id") or ""), args)
             return
-        if command in {"/ownerpanel", "/teachprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus"}:
+        if command in {"/ownerpanel", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus", "/suggestions", "/approve", "/reject"}:
             await self._owner_command(command, chat_id, sender_id, str(message.get("message_id") or ""), args)
             return
         if command == "/myid":
