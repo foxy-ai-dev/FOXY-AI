@@ -767,10 +767,15 @@ jobs:
           import time
           from unittest.mock import AsyncMock
           import rubika_integration as ri
-          from storage import init_db, get_memories, get_group_settings, get_group_message_count, get_bot_setting, set_bot_setting
+          from storage import (
+              init_db, get_memories, get_group_settings, get_group_message_count,
+              get_bot_setting, set_bot_setting, set_group_setting,
+          )
 
           async def main():
               init_db()
+              # The moderation test models a group that explicitly completed «نصب».
+              set_group_setting("rubika:rubika-group-1", "group_installed", 1)
               client = ri.RubikaClient("fake-rubika-token", "R" * 32)
               client._bot_id = "foxy-bot-id"
               client._bot_username = "foxy_test_bot"
