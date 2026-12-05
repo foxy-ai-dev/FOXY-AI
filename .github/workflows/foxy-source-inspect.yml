@@ -664,6 +664,125 @@ jobs:
           print("Soroush per-user stats, group roles, soft locks, exemptions, and accepted owner transfer: passed")
           PY
 
+      - name: Rubika adapter smoke tests
+        env:
+          DATABASE_PATH: "/tmp/foxy-rubika-ci.sqlite3"
+          RUBIKA_OWNER_IDS: "owner-id"
+          RUBIKA_MODERATOR_IDS: "moderator-id"
+        working-directory: FOXY_AI_BOT
+        run: |
+          python - <<'PY'
+          import asyncio
+          import json
+          import time
+          from unittest.mock import AsyncMock
+          import rubika_integration as ri
+          from storage import init_db, get_memories, get_group_settings, get_group_message_count
+
+          async def main():
+              init_db()
+              client = ri.RubikaClient("fake-rubika-token", "R" * 32)
+              client._bot_id = "foxy-bot-id"
+              client._bot_username = "foxy_test_bot"
+
+              # Webhook registration uses the separate secret URL and expected Bot API methods.
+              client.call = AsyncMock(side_effect=[
+                  {"bot": {"bot_id": "foxy-bot-id", "username": "foxy_test_bot"}},
+                  {},
+                  {},
+              ])
+              identity = await client.activate_webhook("https://foxy.example")
+              assert identity == "foxy_test_bot"
+              assert client.call.await_args_list[0].args[0] == "getMe"
+              assert client.call.await_args_list[1].args[0] == "updateBotEndpoints"
+              assert client.call.await_args_list[2].args[0] == "setCommands"
+
+              # Private text, /ask, /search and personal memory reach their matching handlers.
+              client.chat_type = AsyncMock(return_value="User")
+              client.send_message = AsyncMock(return_value="foxy-progress")
+              client._run_ai = AsyncMock()
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-private-1",
+                      "new_message": {
+                          "message_id": "private-1", "sender_id": "user-1",
+                          "sender_type": "User", "text": "سلام فاکسی",
+                      },
+                  },
+              })
+              client._run_ai.assert_awaited_once()
+              assert client._run_ai.await_args.args[3] == "سلام فاکسی"
+
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-private-1",
+                      "new_message": {
+                          "message_id": "private-2", "sender_id": "user-1",
+                          "sender_type": "User", "text": "/remember تست حافظه روبیکا",
+                      },
+                  },
+              })
+              user_key = ri._stable_user_id("user-1")
+              assert "تست حافظه روبیکا" in get_memories(user_key)
+
+              client._search = AsyncMock()
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-private-1",
+                      "new_message": {
+                          "message_id": "private-3", "sender_id": "user-1",
+                          "sender_type": "User", "text": "/search پایتون",
+                      },
+                  },
+              })
+              client._search.assert_awaited_once()
+
+              # Owner allowlist protects group moderation; timed mute is persisted and enforced.
+              client.chat_type = AsyncMock(return_value="Group")
+              ri._remember_message(
+                  "rubika-group-1",
+                  {"message_id": "target-message", "sender_id": "target-user", "text": "سلام"},
+              )
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-group-1",
+                      "new_message": {
+                          "message_id": "mute-command", "sender_id": "owner-id",
+                          "sender_type": "User", "text": "/mute 5",
+                          "reply_to_message_id": "target-message",
+                      },
+                  },
+              })
+              group_settings = get_group_settings("rubika:rubika-group-1")
+              soft_mutes = json.loads(group_settings["soft_mutes"])
+              assert soft_mutes["target-user"] > time.time()
+
+              client.delete_message = AsyncMock()
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-group-1",
+                      "new_message": {
+                          "message_id": "muted-user-message", "sender_id": "target-user",
+                          "sender_type": "User", "text": "این پیام باید حذف شود",
+                      },
+                  },
+              })
+              client.delete_message.assert_awaited_once_with("rubika-group-1", "muted-user-message")
+              assert get_group_message_count("rubika:rubika-group-1") >= 2
+
+              # Native moderation methods use the documented Rubika Bot API method names.
+              client.call = AsyncMock(return_value={})
+              await client.ban_user("rubika-group-1", "target-user")
+              await client.unban_user("rubika-group-1", "target-user")
+              assert client.call.await_args_list[0].args[0] == "banChatMember"
+              assert client.call.await_args_list[1].args[0] == "unbanChatMember"
+
+              await client.close()
+
+          asyncio.run(main())
+          print("Rubika webhook registration, private AI/memory/search, group timed soft-mute, statistics and native ban APIs: passed")
+          PY
+
       - name: Upload source bundle
         uses: actions/upload-artifact@v4
         with:
