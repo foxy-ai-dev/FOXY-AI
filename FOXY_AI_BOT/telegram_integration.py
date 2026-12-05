@@ -11,6 +11,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -568,6 +569,161 @@ async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _run_ai(update, prompt, group_mode=group_mode)
 
 
+def _normalize_fa_text(value: str) -> str:
+    """Normalize common Persian/Arabic spelling differences for command matching."""
+    return (
+        (value or "")
+        .strip()
+        .casefold()
+        .replace("ي", "ی")
+        .replace("ك", "ک")
+        .replace("\u200c", " ")
+        .replace("ۀ", "ه")
+    )
+
+
+def _extract_foxy_wake_prompt(text: str, message, context) -> str | None:
+    """Return the user's request only when they address FOXY in a group."""
+    normalized = _normalize_fa_text(text)
+    prefixes = (
+        r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])\s*[,،:؛.!؟-]*",
+        r"^\s*foxy(?:\s+ai)?(?=$|[\s,.:;!?-])\s*[,،,:؛.!؟-]*",
+        r"^\s*@foxyai_1bot(?=$|[\s،,:؛.!؟-])\s*[,،,:؛.!؟-]*",
+    )
+    for pattern in prefixes:
+        match = re.match(pattern, normalized, flags=re.IGNORECASE)
+        if match:
+            return normalized[match.end():].strip()
+
+    replied = getattr(message, "reply_to_message", None)
+    replied_user = getattr(replied, "from_user", None) if replied else None
+    bot_id = getattr(context.bot, "id", None)
+    if replied_user and bot_id and getattr(replied_user, "id", None) == bot_id:
+        return normalized
+    return None
+
+
+async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_TYPE, request: str) -> bool:
+    """Map Persian natural-language admin requests onto the existing guarded group handlers."""
+    text = _normalize_fa_text(request)
+    if not text:
+        return False
+
+    handler = None
+    args: list[str] = []
+
+    toggle_rules = (
+        (("ضدلینک", "ضد لینک", "لینک ممنوع"), group_antilink, "ضدلینک"),
+        (("ضداسپم", "ضد اسپم", "اسپم"), group_antispam, "ضداسپم"),
+        (("ضدتکرار", "ضد تکرار", "پیام تکراری"), group_antirepeat, "ضدتکرار"),
+        (("خوشامدگویی", "خوش آمدگویی", "پیام خوشامد"), group_welcome_toggle, "خوشامدگویی"),
+    )
+    for terms, candidate, label in toggle_rules:
+        if any(term in text for term in terms):
+            if re.search(r"(خاموش|غیرفعال|غیر فعال|ببند|قطع کن)", text):
+                args = ["off"]
+            elif re.search(r"(روشن|فعال|راه بنداز|فعال کن)", text):
+                args = ["on"]
+            else:
+                await update.effective_message.reply_text(
+                    f"برای {label} بگو روشنش کنم یا خاموشش کنم."
+                )
+                return True
+            handler = candidate
+            break
+
+    if handler is None:
+        if re.search(r"(اخطار|هشدار)", text) and re.search(r"(پاک|حذف|صفر)", text):
+            handler = group_clearwarns
+        elif re.search(r"(اخطارها|تعداد اخطار|اخطار)", text) and re.search(r"(چند|نمایش|نشون|بگو|وضعیت)", text):
+            handler = group_warnings
+        elif re.search(r"(اخطار|هشدار)", text) and re.search(r"(بده|ثبت|بزن|ارسال کن)", text):
+            handler = group_warn
+        elif re.search(r"(رفع سکوت|آنمیوت|از سکوت خارج|ساکتش رو بردار)", text):
+            handler = group_unmute
+        elif re.search(r"(ساکت|میوت|بی صدا|محدود)", text) and re.search(r"(کن|بکن|برای)", text):
+            handler = group_mute
+            duration = re.search(r"(\d{1,5})\s*(دقیقه|ساعت)", text)
+            minutes = 60
+            if duration:
+                minutes = int(duration.group(1)) * (60 if duration.group(2) == "ساعت" else 1)
+            args = [str(max(1, min(10080, minutes)))]
+        elif re.search(r"(اخراج|بنداز بیرون|بیرونش کن)", text):
+            handler = group_kick
+        elif re.search(r"(بن کن|مسدود کن|از گروه محروم کن)", text):
+            handler = group_ban
+        elif re.search(r"(رفع بن|رفع مسدودی|از مسدودی دربیار)", text):
+            handler = group_unban
+            user_id = re.search(r"\b(\d{5,})\b", text)
+            args = [user_id.group(1)] if user_id else []
+        elif re.search(r"(برداشتن|لغو|حذف).*(سنجاق|پین)|(سنجاق|پین).*(بردار|لغو)", text):
+            handler = group_unpin
+        elif re.search(r"(سنجاق|پین).*(کن|بکن|بذار)", text):
+            handler = group_pin
+        elif re.search(r"(باز کن|بازگشایی|قفل.*باز)", text) and re.search(r"(گروه|چت|قفل)", text):
+            handler = group_unlock
+        elif re.search(r"(قفل|ببند).*(گروه|چت)", text):
+            handler = group_lock
+        elif "قوانین" in text and re.search(r"(نمایش|نشون|بگو|چیه|چی هست)", text):
+            handler = group_rules
+        elif "قوانین" in text and re.search(r"(ثبت|تنظیم|بذار|قرار بده)", text):
+            match = re.search(r"(?:قوانین|قانون)(?: گروه)?\s*(?:رو|را|:)?\s*(.+?)\s*(?:ثبت|تنظیم|بذار|قرار بده)(?:\s*کن)?$", text)
+            if match:
+                handler, args = group_setrules, match.group(1).strip().split()
+            else:
+                await update.effective_message.reply_text("متن قوانین را هم بنویس؛ مثلاً: فاکسی قوانین گروه را احترام به همدیگر ثبت کن.")
+                return True
+        elif "فیلتر" in text and re.search(r"(نمایش|نشون|لیست)", text):
+            handler, args = group_badwords, ["list"]
+        elif "فیلتر" in text and re.search(r"(پاک|خالی|حذف همه)", text):
+            handler, args = group_badwords, ["clear"]
+        elif "فیلتر" in text and re.search(r"(اضافه|افزودن|ثبت)", text):
+            match = re.search(r"(?:کلمه|عبارت)\s+(.+?)\s+(?:رو|را)\s+(?:به فیلتر|به لیست ممنوعه)\s+(?:اضافه|ثبت)", text)
+            if match:
+                handler, args = group_badwords, ["add", *match.group(1).strip().split()]
+            else:
+                await update.effective_message.reply_text("عبارت را مشخص کن؛ مثلاً: فاکسی عبارت تبلیغ را به فیلتر اضافه کن.")
+                return True
+        elif "فیلتر" in text and re.search(r"(حذف|بردار|پاک)", text):
+            match = re.search(r"(?:کلمه|عبارت)\s+(.+?)\s+(?:رو|را)\s+(?:از فیلتر|از لیست ممنوعه)\s+(?:حذف|بردار)", text)
+            if match:
+                handler, args = group_badwords, ["remove", *match.group(1).strip().split()]
+            else:
+                await update.effective_message.reply_text("عبارت موردنظر برای حذف از فیلتر را مشخص کن.")
+                return True
+        elif re.search(r"(اطلاعیه|اعلام کن)", text):
+            match = re.search(r"(?:اطلاعیه|اعلام کن)\s*[:：]?\s*(.+)$", text)
+            if match:
+                handler, args = group_announce, match.group(1).strip().split()
+            else:
+                await update.effective_message.reply_text("متن اطلاعیه را هم بنویس.")
+                return True
+        elif re.search(r"(متن خوشامد|خوشامدگویی).*(متن|بنویس|تنظیم)", text):
+            match = re.search(r"(?:متن خوشامد(?:گویی)?|خوشامدگویی)\s*(?:رو|را)?\s*(?:بذار|تنظیم کن|این باشه|:)?\s*(.+)$", text)
+            if match:
+                handler, args = group_setwelcome, match.group(1).strip().split()
+            else:
+                await update.effective_message.reply_text("متن خوشامدگویی را بعد از دستور بنویس.")
+                return True
+        elif re.search(r"(گزارش کن|گزارش بده|این پیام رو گزارش)", text):
+            handler = group_report
+        elif re.search(r"(گزارش مدیریت|سابقه مدیریت|مدیرها چه کار)", text):
+            handler = group_modlog
+        elif re.search(r"(آمار گروه|آمار این گروه)", text):
+            handler = group_stats
+        elif re.search(r"(اطلاعات گروه|چند نفر توی گروه|اعضای گروه چند)", text):
+            handler = group_info
+        elif re.search(r"(لینک دعوت|لینک گروه)", text):
+            handler = group_invite
+
+    if handler is None:
+        return False
+
+    proxy_context = SimpleNamespace(bot=context.bot, args=args)
+    await handler(update, proxy_context)
+    return True
+
+
 async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     user = update.effective_user
@@ -584,17 +740,34 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "Telegram group text handler matched: has_text=%s has_caption=%s",
             bool(message.text), bool(message.caption),
         )
-        # Keep moderation filters when storage/API are healthy, but a filter
-        # failure must never silently block the always-on AI reply.
+        # Automatic filters run for every member message, regardless of whether
+        # the user wakes FOXY. AI replies only after the Persian wake word,
+        # a direct bot mention, or a reply to the bot.
         try:
             if await _moderate_group_message(update, context):
                 logger.info("Telegram group message removed by an enabled moderation filter")
                 return
         except Exception:
-            logger.exception("Telegram group moderation check failed; continuing with AI reply")
+            logger.exception("Telegram group moderation check failed; continuing")
+
         if text.startswith("/"):
             return
-        await _run_ai(update, text, group_mode=True)
+        prompt = _extract_foxy_wake_prompt(text, message, context)
+        if prompt is None:
+            return
+        if not prompt:
+            await message.reply_text("جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.")
+            return
+
+        try:
+            if await _run_group_admin_intent(update, context, prompt):
+                return
+        except Exception:
+            logger.exception("FOXY natural-language group admin action failed")
+            await message.reply_text("⚠️ اجرای درخواست مدیریتی با خطا روبه‌رو شد؛ دسترسی ربات و پیام ریپلای‌شده را بررسی کن.")
+            return
+
+        await _run_ai(update, prompt, group_mode=True)
         return
 
     if chat.type == ChatType.PRIVATE:
