@@ -1809,7 +1809,7 @@ class RubikaClient:
         args: str,
     ) -> bool:
         command = command.lower()
-        if command in {"/start", "/help", "/commands", "/about", "/verify", "/myid", "/status", "/joke"}:
+        if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             return await self._private_command(command, chat_id, sender_id, message_id, args)
         if command == "/forcejoin":
             await self.manage_forcejoin(chat_id, sender_id, message_id, args)
