@@ -23,7 +23,7 @@ import httpx
 
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
-from challenge_game import handle_challenge
+from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from search_service import search as web_search
 from settings import (
     AI_API_KEY,
@@ -1741,6 +1741,11 @@ class RubikaClient:
                 return
             if edited:
                 return
+            if text and has_pending_challenge(_group_key(chat_id)):
+                sender_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
+                reply = handle_challenge_answer(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, text)
+                await self.send_message(chat_id, reply, message_id)
+                return
             settings = _safe_json_settings(_group_key(chat_id))
             if not settings.get("speaker_enabled", 1):
                 return
@@ -1795,6 +1800,11 @@ class RubikaClient:
                 await self.send_message(chat_id, "برای جست‌وجو از این دستور استفاده کن: /search موضوع موردنظر", message_id)
             else:
                 await self._private_command(selected, chat_id, sender_id, message_id, "")
+            return
+
+        if not edited and text and has_pending_challenge(_group_key(chat_id)):
+            reply = handle_challenge_answer(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_id, text)
+            await self.send_message(chat_id, reply, message_id)
             return
 
         if command:
