@@ -1802,7 +1802,7 @@ class RubikaClient:
                 await self._private_command(selected, chat_id, sender_id, message_id, "")
             return
 
-        if not edited and text and has_pending_challenge(_group_key(chat_id)):
+        if not edited and not command and text and has_pending_challenge(_group_key(chat_id)):
             reply = handle_challenge_answer(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_id, text)
             await self.send_message(chat_id, reply, message_id)
             return
