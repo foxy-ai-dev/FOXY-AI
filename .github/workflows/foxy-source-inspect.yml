@@ -273,6 +273,15 @@ jobs:
               assert get_owner_id() == 88004
               callback_message.edit_text.assert_awaited_once()
 
+              # Persian "rank" reports FOXY's internal role, not a platform role.
+              rank_message = SimpleNamespace(
+                  chat=SimpleNamespace(id=group_id, type="group"),
+                  from_user=SimpleNamespace(id=88004),
+                  reply=AsyncMock(),
+              )
+              await bc.group_rank(rank_message)
+              assert "مالک اصلی FOXY" in rank_message.reply.await_args.args[0]
+
           asyncio.run(verify_soroush_group_feature_layer())
 
           async def verify_group_wake_word():
