@@ -567,7 +567,7 @@ class RubikaClient:
                 return
             channel_id = parts[1].strip()
             link = parts[2].strip()
-            title = (parts[3].strip() if len(parts) > 3 else channel_id)[:60]
+            requested_title = (parts[3].strip() if len(parts) > 3 else "")[:60]
             if not re.fullmatch(r"[A-Za-z0-9_@.\-]{4,128}", channel_id):
                 await self.send_message(chat_id, "شناسه کانال معتبر نیست؛ شناسه روبیکا را بدون فاصله وارد کن.", message_id)
                 return
@@ -606,7 +606,7 @@ class RubikaClient:
             item = {
                 "chat_id": channel_id,
                 "link": link,
-                "title": title or str(channel.get("title") or channel_id),
+                "title": requested_title or str(channel.get("title") or channel_id),
             }
             if existing:
                 channels = [item if entry["chat_id"] == channel_id else entry for entry in channels]
@@ -1075,10 +1075,10 @@ class RubikaClient:
                     "/forget — پاک‌کردن یادداشت‌ها\n"
                     "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
                     "/myid — نمایش شناسه روبیکا\n"
-                    "/verify — توضیح وضعیت عضویت اجباری\n"
+                    "/verify — بررسی عضویت کانال‌های اجباری\n"
                     "/about — درباره ربات\n"
                     "/install — راهنمای افزودن به گروه\n\n"
-                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel",
+                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel، /forcejoin",
                     message_id,
                 )
             elif command == "/about":
@@ -1783,7 +1783,7 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
             return
 
-        if is_private and not edited and text in {"بررسی عضویت", "✅ بررسی عضویت"}:
+        if is_private and not edited and text in {"بررسی عضویت", "✅ بررسی عضویت", "✅ بررسی عضویت من"}:
             await self.verify_required_membership(chat_id, sender_id, message_id)
             return
 
@@ -1877,7 +1877,8 @@ class RubikaClient:
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn",
+                "بررسی عضویت اجباری: /verify\n"
+                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn، /forcejoin",
                 str(message.get("message_id") or ""),
             )
             return
