@@ -1,7 +1,10 @@
+import json
 import logging
 import random
 import re
+import secrets
 import time
+from datetime import datetime, timezone
 
 import httpx
 from collections import defaultdict, deque
@@ -23,6 +26,7 @@ from storage import (
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
     get_access_status, request_access, get_pending_access_users,
     approve_access_user, auto_approve_access_user, reject_access_user, revoke_access_user,
+    record_group_user_message, get_group_user_stats, get_top_group_users, transfer_owner,
 )
 
 if not BOT_TOKEN:
@@ -203,6 +207,241 @@ def _is_moderator(user_id: int | None) -> bool:
     return _is_owner(user_id) or (user_id is not None and is_moderator(user_id))
 
 
+# Group-local permissions are stored separately from real Soroush roles.
+_PENDING_OWNER_TRANSFERS: dict[str, tuple[int, int, float]] = {}
+_LOCK_LABELS = {
+    "text": "متن", "id": "آیدی", "link": "لینک", "sticker": "استیکر",
+    "voice": "ویس", "video": "ویدیو", "audio": "آهنگ", "photo": "عکس",
+    "animation": "گیف", "document": "فایل", "english": "کلمات انگلیسی",
+    "reply": "ریپلای", "forward": "فوروارد", "emoji": "ایموجی", "code": "کد",
+    "bad_words": "فحش و واژه‌های فیلترشده", "poll": "نظرسنجی",
+    "number": "عدد", "phone": "شماره موبایل", "hashtag": "هشتگ", "all": "کل گروه",
+}
+_LOCK_ALIASES = {
+    "متن": "text", "ایدی": "id", "آیدی": "id", "شناسه": "id",
+    "لینک": "link", "استیکر": "sticker", "ویس": "voice",
+    "ویدیو": "video", "فیلم": "video", "آهنگ": "audio", "موزیک": "audio",
+    "عکس": "photo", "تصویر": "photo", "گیف": "animation", "فایل": "document",
+    "کلمات انگلیسی": "english", "انگلیسی": "english", "ریپلای": "reply",
+    "پاسخ": "reply", "فوروارد": "forward", "ایموجی": "emoji", "کد": "code",
+    "فحش": "bad_words", "فحاشی": "bad_words", "نظرسنجی": "poll",
+    "عدد": "number", "شماره موبایل": "phone", "شماره": "phone",
+    "هشتگ": "hashtag", "گروه": "all", "کل گروه": "all",
+}
+
+
+def _load_json_setting(settings: dict, key: str, expected_type):
+    raw = settings.get(key, "")
+    try:
+        value = json.loads(raw) if isinstance(raw, str) and raw else raw
+    except (TypeError, ValueError):
+        value = None
+    return value if isinstance(value, expected_type) else expected_type()
+
+
+def _save_json_setting(chat_id: str, key: str, value) -> None:
+    set_group_setting(chat_id, key, json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def _group_user_list(settings: dict, key: str) -> set[int]:
+    values = _load_json_setting(settings, key, list)
+    result: set[int] = set()
+    for value in values:
+        try:
+            result.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def _group_user_map(settings: dict, key: str) -> dict[str, str]:
+    values = _load_json_setting(settings, key, dict)
+    return {str(k): str(v) for k, v in values.items() if str(v).strip()}
+
+
+def _is_group_special(chat_id: str, user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    try:
+        return int(user_id) in _group_user_list(get_group_settings(chat_id), "special_users")
+    except Exception:
+        logger.exception("Could not read group special users")
+        return False
+
+
+def _is_group_privileged(chat_id: str, user_id: int | None) -> bool:
+    return _is_moderator(user_id) or _is_group_special(chat_id, user_id)
+
+
+def _is_group_exempt(chat_id: str, user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    try:
+        return int(user_id) in _group_user_list(get_group_settings(chat_id), "exempt_users")
+    except Exception:
+        logger.exception("Could not read group exempt users")
+        return False
+
+
+def _message_payload(message: Any) -> dict:
+    try:
+        raw = message.to_dict()
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def _present_message_field(message: Any, raw: dict, *names: str) -> bool:
+    for name in names:
+        value = getattr(message, name, None)
+        if value is None:
+            value = raw.get(name)
+        if value not in (None, False, "", [], {}):
+            return True
+    return False
+
+
+def _group_message_lock_reason(message: Any, settings: dict, text: str) -> str | None:
+    """Return one enabled soft-lock category matched by this Soroush message."""
+    locks = set(str(x) for x in _load_json_setting(settings, "locked_types", list))
+    if not locks:
+        return None
+    raw = _message_payload(message)
+    if "all" in locks:
+        return "all"
+
+    checks = [
+        ("photo", ("photo",)),
+        ("video", ("video",)),
+        ("audio", ("audio",)),
+        ("voice", ("voice",)),
+        ("sticker", ("sticker",)),
+        ("animation", ("animation", "gif")),
+        ("document", ("document", "file")),
+        ("poll", ("poll",)),
+    ]
+    for key, fields in checks:
+        if key in locks and _present_message_field(message, raw, *fields):
+            return key
+
+    if "reply" in locks and getattr(message, "reply_to_message", None):
+        return "reply"
+    if "forward" in locks and any(
+        _present_message_field(message, raw, field)
+        for field in ("forward_from", "forward_from_chat", "forward_origin", "forward_sender_name")
+    ):
+        return "forward"
+
+    content = text or str(getattr(message, "caption", "") or "")
+    if not content:
+        return None
+    if "text" in locks:
+        return "text"
+    if "link" in locks and _LINK_RE.search(content):
+        return "link"
+    if "id" in locks and re.search(r"(?<!\w)@[A-Za-z0-9_]{3,}|(?:آیدی|ایدی|شناسه)\s*[:：]?\s*\d{5,}", content, re.I):
+        return "id"
+    if "english" in locks and re.search(r"[A-Za-z]{2,}", content):
+        return "english"
+    if "code" in locks and (chr(96) * 3 in content or re.search(r"(?m)^\s{4,}\S", content)):
+        return "code"
+    if "emoji" in locks and re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", content):
+        return "emoji"
+    if "phone" in locks and re.search(r"(?<!\d)(?:\+98|0098|0)9\d{9}(?!\d)", content):
+        return "phone"
+    if "number" in locks and re.search(r"\d", content):
+        return "number"
+    if "hashtag" in locks and re.search(r"(?<!\w)#\w+", content):
+        return "hashtag"
+    if "bad_words" in locks:
+        words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+        if any(word in content.casefold() for word in words):
+            return "bad_words"
+    return None
+
+
+async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str) -> bool:
+    """Delete a message when a configured soft lock/filter matches; never claim native bans."""
+    user_id = _uid(message)
+    chat_id = _chat_id(message)
+    if user_id is None or _is_group_privileged(chat_id, user_id) or _is_group_exempt(chat_id, user_id):
+        return False
+
+    soft_muted = _group_user_list(settings, "soft_muted_users")
+    if user_id in soft_muted:
+        reason = "سکوت داخلی"
+    else:
+        reason = _group_message_lock_reason(message, settings, text)
+
+    if reason is None and settings.get("antilink") and _LINK_RE.search(text or ""):
+        reason = "link"
+
+    if reason is None and settings.get("antispam"):
+        key = (chat_id, user_id)
+        now = time.monotonic()
+        window = _recent[key]
+        while window and now - window[0] > ANTISPAM_WINDOW_SECONDS:
+            window.popleft()
+        window.append(now)
+        if len(window) > ANTISPAM_MAX_MESSAGES:
+            reason = "spam"
+            window.clear()
+
+    if reason is None and settings.get("antirepeat") and text:
+        key = (chat_id, user_id)
+        now = time.monotonic()
+        repeated = _recent_texts[key]
+        while repeated and now - repeated[0][0] > 45:
+            repeated.popleft()
+        normalized = " ".join(text.casefold().split())
+        if any(old_text == normalized for _, old_text in repeated):
+            reason = "repeat"
+        else:
+            repeated.append((now, normalized))
+            while len(repeated) > 6:
+                repeated.popleft()
+
+    if reason is None:
+        bad_words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+        if text and any(word in text.casefold() for word in bad_words):
+            reason = "bad_words"
+
+    if reason is None:
+        return False
+
+    try:
+        await message.delete()
+    except Exception as exc:
+        logger.warning(
+            "Soroush soft moderation could not delete message: category=%s error_type=%s",
+            reason, type(exc).__name__,
+        )
+        return True
+
+    if reason == "link" and bool(settings.get("link_warn")):
+        try:
+            count = add_warning(chat_id, user_id)
+            await bot.send_message(chat_id, f"⚠️ پیام حاوی لینک حذف شد؛ اخطار ثبت شد ({count}/{WARNING_LIMIT}).")
+        except Exception:
+            logger.exception("Could not record warning for locked link")
+    elif reason == "spam":
+        try:
+            await bot.send_message(chat_id, "⏳ لطفاً پیام‌ها را با فاصله ارسال کن.")
+        except Exception:
+            pass
+    elif reason == "all":
+        try:
+            await bot.send_message(chat_id, "🔒 ارسال پیام برای کاربران عادی موقتاً قفل شده است.")
+        except Exception:
+            pass
+
+    try:
+        log_action(chat_id, None, user_id, f"soft-lock:{reason}", "پیام بر اساس تنظیمات مدیریت حذف شد")
+    except Exception:
+        logger.exception("Could not log Soroush soft moderation action")
+    return True
+
+
 def _message_ids(source_message: Any, sent_message: Any) -> tuple[str, int | None]:
     """Return the chat/message identifiers for the bot's temporary status message."""
     chat_id = getattr(sent_message, "chat_id", None)
@@ -323,8 +562,8 @@ async def _need_mod(message: Any) -> bool:
     if not _is_group(message):
         await message.reply("این دستور فقط داخل گروه قابل استفاده است.")
         return False
-    if not _is_moderator(_uid(message)):
-        await message.reply("این دستور فقط برای مدیران مجاز گروه فعال است.")
+    if not _is_group_privileged(_chat_id(message), _uid(message)):
+        await message.reply("این دستور فقط برای مدیران مجاز یا کاربران ویژهٔ گروه فعال است.")
         return False
     return True
 
