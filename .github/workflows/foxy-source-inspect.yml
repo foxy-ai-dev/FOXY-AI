@@ -669,7 +669,8 @@ jobs:
           requirements_source = Path("requirements.txt").read_text(encoding="utf-8")
           assert "_GROUP_WAKE_GENERATIONS" not in soroush_source
           assert "_GROUP_WAKE_GENERATIONS" not in Path("telegram_integration.py").read_text(encoding="utf-8")
-          assert 'if chat_type not in {"private", "user"}:' in web_source
+          assert "_block_unapproved_update" not in web_source
+          assert "block_unjoined_telegram_update" not in web_source
           assert "asyncio.create_task(" in web_source and "_dispatch_soroush_update" in web_source
           assert "telegram_application.update_queue.put_nowait(update)" in web_source
           assert "can_read_all_group_messages" in web_source
@@ -684,7 +685,7 @@ jobs:
           print("Persian FOXY wake word and group text/caption activation checks: passed")
           print("Natural-language moderation intent and admin permission checks: passed")
           print("Group database migrations and moderation permission checks: passed")
-          print("Soroush getChatMember parsing, auto-approval, fail-closed, and re-check tests: passed")
+          print("Soroush and Telegram webhooks dispatch updates without membership gates: passed")
           print("Persian no-slash menu routing and three-round FOXY quiz authorization/scoring: passed")
           print("Soroush per-user stats, group roles, soft locks, exemptions, and accepted owner transfer: passed")
           PY
