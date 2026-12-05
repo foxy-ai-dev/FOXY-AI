@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections import defaultdict, deque
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 import httpx
@@ -56,6 +57,8 @@ from storage import (
     record_group_user_message,
     get_group_user_stats,
     get_top_group_users,
+    get_bot_setting,
+    set_bot_setting,
 )
 
 logger = logging.getLogger("foxy_ai.rubika")
@@ -70,6 +73,8 @@ _RECENT_MESSAGES: dict[tuple[str, str], dict[str, Any]] = {}
 _RECENT_ORDER: dict[str, deque[str]] = defaultdict(deque)
 _RECENT_LIMIT = 500
 _BOT_MESSAGE_IDS: dict[str, set[str]] = defaultdict(set)
+_FORCEJOIN_CACHE_TTL = 15.0
+_MAX_FORCEJOIN_CHANNELS = 10
 
 
 def _stable_user_id(platform_user_id: str) -> int:
@@ -157,6 +162,25 @@ def _target_user_id(chat_id: str, message: dict[str, Any]) -> str | None:
 def _reply_target_id(message: dict[str, Any]) -> str | None:
     value = message.get("reply_to_message_id")
     return str(value) if value else None
+
+
+def _forcejoin_channels() -> list[dict[str, str]]:
+    """Load the cross-restart Rubika required-channel list."""
+    channels = _json_value(get_bot_setting("rubika_forcejoin_channels", "[]"), list, [])
+    cleaned: list[dict[str, str]] = []
+    for item in channels[:_MAX_FORCEJOIN_CHANNELS]:
+        if not isinstance(item, dict):
+            continue
+        chat_id = str(item.get("chat_id") or "").strip()
+        link = str(item.get("link") or "").strip()
+        title = str(item.get("title") or chat_id).strip()[:60]
+        if chat_id and link:
+            cleaned.append({"chat_id": chat_id, "link": link, "title": title})
+    return cleaned
+
+
+def _forcejoin_enabled() -> bool:
+    return get_bot_setting("rubika_forcejoin_enabled", "0") == "1"
 
 
 def _safe_json_settings(chat_id: str) -> dict[str, Any]:
