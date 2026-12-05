@@ -245,6 +245,7 @@ async def lifespan(app: FastAPI):
                         BotCommand("search", "جست‌وجوی وب"),
                         BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
                         BotCommand("joke", "یک شوخی"),
+                        BotCommand("challenge", "چالش روز و جدول امتیازها"),
                         BotCommand("download", "دانلود فایل با ریپلای در گروه"),
                         BotCommand("install", "افزودن FOXY AI به گروه"),
                         BotCommand("installgroup", "دریافت لینک افزودن ربات به گروه"),
