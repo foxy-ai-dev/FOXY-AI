@@ -149,7 +149,7 @@ jobs:
                   bc._get_missing_required_channels = AsyncMock(return_value=[])
                   await bc.verify_access(joined_message)
                   assert get_access_status(71001) == "approved"
-                  assert "به‌صورت خودکار فعال شد" in joined_message.reply.await_args.args[0]
+                  assert "عضویتت در هر دو فضای رسمی تأیید شد" in joined_message.reply.await_args.args[0]
 
                   missing_message = private_message(71002)
                   bc._get_missing_required_channels = AsyncMock(return_value=["📢 کانال اصلی FOXY AI"])
