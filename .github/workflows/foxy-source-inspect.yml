@@ -402,6 +402,7 @@ jobs:
                   get_chat_member=AsyncMock(return_value=SimpleNamespace(status=ChatMemberStatus.ADMINISTRATOR)),
               )
               ti._moderate_group_message = AsyncMock(return_value=False)
+              set_group_setting(ti._chat_key(chat.id), "group_installed", 1)
               await ti.text_chat(update, SimpleNamespace(bot=bot))
               assert get_group_settings(ti._chat_key(chat.id))["antilink"] == 1
               assert "روشن شد" in message.reply_text.await_args.args[0]
@@ -419,6 +420,7 @@ jobs:
               member_bot = SimpleNamespace(
                   get_chat_member=AsyncMock(return_value=SimpleNamespace(status=ChatMemberStatus.MEMBER)),
               )
+              set_group_setting(ti._chat_key(member_chat.id), "group_installed", 1)
               await ti.text_chat(member_update, SimpleNamespace(bot=member_bot))
               assert get_group_settings(ti._chat_key(member_chat.id))["antilink"] == 0
               assert "فقط برای مدیران" in member_message.reply_text.await_args.args[0]
