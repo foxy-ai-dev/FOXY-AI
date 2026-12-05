@@ -46,8 +46,6 @@ from settings import (
     AI_MODEL,
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_OWNER_IDS,
-    TELEGRAM_REQUIRED_CHANNELS,
-    TELEGRAM_REQUIRED_CHANNEL_LINKS,
     WARNING_LIMIT,
     ANTISPAM_WINDOW_SECONDS,
     ANTISPAM_MAX_MESSAGES,
@@ -111,55 +109,6 @@ def _command(update: Update) -> str:
 
 def _args(context: ContextTypes.DEFAULT_TYPE) -> str:
     return " ".join(context.args or []).strip()
-
-
-def _required_channel_text() -> str:
-    lines = ["🔒 برای استفاده از FOXY AI ابتدا در کانال‌های رسمی تلگرام عضو شو:"]
-    links = TELEGRAM_REQUIRED_CHANNEL_LINKS
-    for index, channel in enumerate(TELEGRAM_REQUIRED_CHANNELS):
-        link = links[index] if index < len(links) else ""
-        label = link or channel
-        lines.append(f"{index + 1}. {label}")
-    lines.append("\nبعد از عضویت، دستور /verify را بفرست.")
-    return "\n".join(lines)
-
-
-async def is_member_of_required_channels(bot, user_id: int) -> bool:
-    """Return True when no Telegram gate is configured or user joined all channels."""
-    if not TELEGRAM_REQUIRED_CHANNELS or _is_owner(user_id):
-        return True
-    for channel in TELEGRAM_REQUIRED_CHANNELS:
-        try:
-            member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
-            raw_status = getattr(member, "status", "")
-            status = str(getattr(raw_status, "value", raw_status))
-            is_restricted_member = status == "restricted" and bool(getattr(member, "is_member", False))
-            if status not in {"member", "administrator", "creator"} and not is_restricted_member:
-                return False
-        except TelegramError as exc:
-            logger.warning("Could not check Telegram membership for %s in %s: %s", user_id, channel, exc)
-            return False
-    return True
-
-
-async def block_unjoined_telegram_update(update: Update, bot) -> bool:
-    """Optional Telegram channel gate. Soroush's manual gate remains independent."""
-    if not TELEGRAM_REQUIRED_CHANNELS:
-        return False
-    message = update.effective_message
-    user = update.effective_user
-    chat = update.effective_chat
-    if not message or not user or not chat or chat.type != ChatType.PRIVATE:
-        return False
-    if _is_owner(user.id):
-        return False
-    command = _command(update)
-    if command in {"/start", "/verify", "/myid"}:
-        return False
-    if await is_member_of_required_channels(bot, user.id):
-        return False
-    await message.reply_text(_required_channel_text(), disable_web_page_preview=True)
-    return True
 
 
 async def _reply_long(message, text: str) -> None:
@@ -247,14 +196,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not message or not user:
         return
-    if (
-        TELEGRAM_REQUIRED_CHANNELS
-        and update.effective_chat
-        and update.effective_chat.type == ChatType.PRIVATE
-        and not await is_member_of_required_channels(context.bot, user.id)
-    ):
-        await message.reply_text(_required_channel_text(), disable_web_page_preview=True)
-        return
     chat = update.effective_chat
     if chat and chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         # Merely adding the bot does not activate it or send a group message.
@@ -276,19 +217,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
-    user = update.effective_user
-    if not message or not user:
-        return
-    if not TELEGRAM_REQUIRED_CHANNELS:
+    if message:
         await message.reply_text(
-            "✅ بررسی عضویت اجباری تلگرام فعال نیست. می‌توانی مستقیماً از ربات استفاده کنی. "
-            "عضویت اجباری سروش‌پلاس طبق فرایند جداگانه خودش بررسی می‌شود."
+            "✅ عضویت اجباری از FOXY حذف شده است؛ بدون عضویت در هیچ کانالی می‌توانی از ربات استفاده کنی. 🦊"
         )
-        return
-    if await is_member_of_required_channels(context.bot, user.id):
-        await message.reply_text("✅ عضویت شما در کانال‌های موردنیاز تلگرام تأیید شد. خوش آمدی! 🦊")
-    else:
-        await message.reply_text(_required_channel_text(), disable_web_page_preview=True)
 
 
 async def download_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -591,7 +523,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/forget — پاک‌کردن یادداشت‌ها\n"
         "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
         "/myid — نمایش شناسه عددی تلگرام\n"
-        "/verify — بررسی عضویت کانال‌های تلگرام\n"
+        "عضویت در کانال برای استفاده از FOXY لازم نیست.\n"
         "/about — درباره ربات\n\n"
         "دستورات مالک تلگرام: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel"
     )
