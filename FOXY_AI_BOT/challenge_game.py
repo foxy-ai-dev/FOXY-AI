@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from storage import (
     add_challenge_score,
     get_challenge_leaderboard,
+    get_existing_challenge_round,
     get_or_create_challenge_round,
     mark_challenge_solved,
 )
@@ -109,6 +110,19 @@ def _leaderboard(chat_id: str) -> str:
     for index, row in enumerate(rows, 1):
         lines.append(f"{index}. {row['display_name']} — {row['points']} امتیاز")
     return "\n".join(lines)
+
+
+
+def has_pending_challenge(chat_id: str) -> bool:
+    """True only when this chat explicitly started today's challenge and it is unsolved."""
+    state = get_existing_challenge_round(str(chat_id), _today())
+    return bool(state and not state.get("solved_by"))
+
+
+def handle_challenge_answer(chat_id: str, user_id: str | int, display_name: str, answer: str) -> str:
+    """Submit a plain-text answer after a challenge has been started."""
+    return handle_challenge(chat_id, user_id, display_name, answer)
+
 
 
 def handle_challenge(chat_id: str, user_id: str | int, display_name: str, args: str = "") -> str:
