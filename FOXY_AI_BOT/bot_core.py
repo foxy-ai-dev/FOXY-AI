@@ -2285,7 +2285,7 @@ async def catch_all(message):
         sender = getattr(message, "from_user", None)
         if user_id is None or bool(getattr(sender, "is_bot", False)):
             return
-        if text and not text.startswith("/") and has_pending_challenge(chat_id):
+        if text and not text.startswith("/") and not text.startswith("چالش") and has_pending_challenge(chat_id):
             await message.reply(handle_challenge_answer(chat_id, str(user_id), str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id), text))
             return
         if not text.startswith("/"):
@@ -2301,7 +2301,7 @@ async def catch_all(message):
     # remain as compatibility aliases but are no longer needed by users.
     if user_id is None or text.startswith("/"):
         return
-    if text and has_pending_challenge(chat_id):
+    if text and not text.startswith("چالش") and has_pending_challenge(chat_id):
         sender = getattr(message, "from_user", None)
         display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
         await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
