@@ -1850,6 +1850,12 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
             return
 
+        if command == "/verify":
+            await self.verify_required_membership(
+                chat_id, sender_id, message_id, group_mode=is_group
+            )
+            return
+
         if is_private and command == "/forcejoin":
             await self.manage_forcejoin(chat_id, sender_id, message_id, args)
             return
