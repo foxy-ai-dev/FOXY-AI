@@ -29,7 +29,7 @@ from telegram.ext import (
     filters,
 )
 
-from ai_service import answer as ai_answer
+from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
 from search_service import search as web_search
 from settings import (
@@ -724,6 +724,68 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
             handler = group_invite
         elif re.search(r"(پنل مدیریت|مدیریت گروه|دستورات مدیریتی)", text):
             handler = group_admin_panel
+
+    if handler is None and re.search(
+        r"(اخطار|هشدار|بن|مسدود|اخراج|ساکت|میوت|حذف|پاک|سنجاق|پین|قفل|باز کن|"
+        r"ضدلینک|ضد لینک|ضداسپم|ضد اسپم|ضدتکرار|فیلتر|قانون|خوشامد|اطلاعیه|"
+        r"گزارش|مدیریت|آمار|اطلاعات گروه|دعوت|لینک)",
+        text,
+    ):
+        # Let the language model interpret less common Persian phrasings.
+        # It only returns an allow-listed action; existing handlers still enforce
+        # group-admin status, reply-to-target requirements, and Telegram rights.
+        classified = await classify_group_admin_request(request)
+        if classified:
+            action = classified.get("action", "none")
+            payload_text = str(classified.get("text", "")).strip()
+            action_handlers = {
+                "warn": group_warn,
+                "warnings": group_warnings,
+                "clear_warnings": group_clearwarns,
+                "ban": group_ban,
+                "kick": group_kick,
+                "unban": group_unban,
+                "mute": group_mute,
+                "unmute": group_unmute,
+                "delete_message": group_delete,
+                "pin_message": group_pin,
+                "unpin_message": group_unpin,
+                "lock_group": group_lock,
+                "unlock_group": group_unlock,
+                "toggle_antilink": group_antilink,
+                "toggle_antispam": group_antispam,
+                "toggle_antirepeat": group_antirepeat,
+                "toggle_welcome": group_welcome_toggle,
+                "add_badword": group_badwords,
+                "remove_badword": group_badwords,
+                "list_badwords": group_badwords,
+                "clear_badwords": group_badwords,
+                "set_rules": group_setrules,
+                "show_rules": group_rules,
+                "set_welcome_text": group_setwelcome,
+                "report_message": group_report,
+                "announce": group_announce,
+                "modlog": group_modlog,
+                "group_stats": group_stats,
+                "group_info": group_info,
+                "invite_link": group_invite,
+                "admin_panel": group_admin_panel,
+            }
+            handler = action_handlers.get(action)
+            if action in {"toggle_antilink", "toggle_antispam", "toggle_antirepeat", "toggle_welcome"}:
+                args = ["on" if classified.get("enabled", True) else "off"]
+            elif action == "mute":
+                args = [str(classified.get("duration_minutes", 60))]
+            elif action == "unban":
+                args = [payload_text] if payload_text.isdigit() else []
+            elif action in {"add_badword", "remove_badword"}:
+                args = (["add"] if action == "add_badword" else ["remove"]) + payload_text.split()
+            elif action == "list_badwords":
+                args = ["list"]
+            elif action == "clear_badwords":
+                args = ["clear"]
+            elif action in {"set_rules", "set_welcome_text", "announce"}:
+                args = payload_text.split()
 
     if handler is None:
         return False
