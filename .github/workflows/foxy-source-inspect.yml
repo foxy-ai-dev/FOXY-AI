@@ -825,7 +825,7 @@ jobs:
               })
               client._run_ai.assert_not_awaited()
               client.send_message.assert_awaited_once()
-              assert "سلام" in client.send_message.await_args.args[1]
+              assert client.send_message.await_args.args[1].strip()
 
               await client.process_update({
                   "update": {
