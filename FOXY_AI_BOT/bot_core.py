@@ -34,8 +34,6 @@ from storage import (
     add_shared_knowledge, get_shared_knowledge, delete_shared_knowledge,
     suggest_knowledge, get_knowledge_suggestions, approve_knowledge_suggestion,
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
-    get_access_status, request_access, get_pending_access_users,
-    approve_access_user, auto_approve_access_user, reject_access_user, revoke_access_user,
     record_group_user_message, get_group_user_stats, get_top_group_users, get_group_message_count, transfer_owner,
     claim_group_install, is_group_manager, set_group_admin,
 )
@@ -59,22 +57,18 @@ UPDATE_CHANNELS = (
     ("💬 فضای گفت‌وگوی FOXY AI", "https://splus.ir/FOXYAI_Chat"),
 )
 UPDATE_CHANNELS_TEXT = (
-    "🔒 عضویت اجباری FOXY AI\n\n"
-    "برای استفاده از امکانات ربات، باید در هر دو فضای رسمی زیر عضو باشی:\n"
-    "۱) کانال اصلی FOXY AI\n"
-    "۲) فضای گفت‌وگوی FOXY AI\n\n"
-    "بعد از عضویت در هر دو فضا، دکمهٔ «بررسی عضویت من» را بزن. FOXY عضویتت را به‌صورت خودکار بررسی می‌کند.\n"
-    "فقط پس از تأیید واقعی هر دو عضویت، دسترسی فعال می‌شود.\n\n"
-    "از همراهی‌ات ممنونیم! 🦊"
+    "📢 لینک‌های رسمی FOXY AI (عضویت کاملاً اختیاری است):\n"
+    "کانال اصلی: https://splus.ir/FOXY_AI\n"
+    "فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\n\n"
+    "برای استفاده از ربات، نیازی به عضویت در هیچ کانالی نیست. 🦊"
 )
 UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
     [Button.inline(UPDATE_CHANNELS[0][0], url=UPDATE_CHANNELS[0][1])],
     [Button.inline(UPDATE_CHANNELS[1][0], url=UPDATE_CHANNELS[1][1])],
-    [Button.inline("✅ بررسی عضویت من", callback_data="access:verify")],
 ])
 MAIN_MENU_KEYBOARD = Button.keyboard_markup([
     [Button.keyboard("راهنما"), Button.keyboard("کانال‌ها")],
-    [Button.keyboard("بررسی عضویت"), Button.keyboard("بازی فاکسی"), Button.keyboard("چالش")],
+    [Button.keyboard("بازی فاکسی"), Button.keyboard("چالش")],
     [Button.keyboard("پرسش از فاکسی"), Button.keyboard("جستجو")],
     [Button.keyboard("پژوهش"), Button.keyboard("شوخی")],
     [Button.keyboard("شناسه من"), Button.keyboard("یادداشت‌ها")],
@@ -83,56 +77,6 @@ MAIN_MENU_KEYBOARD = Button.keyboard_markup([
 _FOXY_GAME_SESSIONS: dict[tuple[str, int], dict] = {}
 
 
-
-
-async def _soroush_api_call(client: httpx.AsyncClient, method: str, **payload):
-    """Call one Soroush Plus Bot API method without logging token-bearing URLs."""
-    url = f"https://api.splus.ir/bot{BOT_TOKEN}/{method}"
-    response = await client.post(url, json=payload)
-    response.raise_for_status()
-    data = response.json()
-    if not isinstance(data, dict) or data.get("ok") is False or "result" not in data:
-        raise RuntimeError(f"SOROUSH_{method.upper()}_FAILED")
-    return data["result"]
-
-
-async def _get_missing_required_channels(user_id: int) -> list[str]:
-    """Return required spaces the user has not joined; raise on unverifiable API errors."""
-    missing: list[str] = []
-    timeout = httpx.Timeout(15.0, connect=7.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for label, public_url in UPDATE_CHANNELS:
-            handle = public_url.rstrip("/").rsplit("/", 1)[-1]
-            if not handle:
-                raise RuntimeError("SOROUSH_CHAT_HANDLE_MISSING")
-
-            chat = await _soroush_api_call(client, "getChat", chat_id=f"@{handle}")
-            if not isinstance(chat, dict):
-                raise RuntimeError("SOROUSH_GETCHAT_INVALID_RESPONSE")
-            chat_id = chat.get("id")
-            if chat_id is None:
-                raise RuntimeError("SOROUSH_GETCHAT_MISSING_ID")
-
-            member = await _soroush_api_call(
-                client,
-                "getChatMember",
-                chat_id=chat_id,
-                user_id=int(user_id),
-            )
-            if not isinstance(member, dict):
-                raise RuntimeError("SOROUSH_GETCHATMEMBER_INVALID_RESPONSE")
-
-            raw_status = member.get("status", "")
-            status = str(getattr(raw_status, "value", raw_status)).casefold().split(".")[-1]
-            member_flag = member.get("is_member")
-            if member_flag is False:
-                missing.append(label)
-                continue
-            if member_flag is True or status in {"member", "administrator", "creator"}:
-                continue
-            missing.append(label)
-
-    return missing
 
 
 def _uid(message: Any) -> int | None:
@@ -625,16 +569,15 @@ async def start(message):
         text = (
             "سلام مدیر! 🦊\n\n"
             "تو مالک اصلی FOXY AI هستی. از منوی فارسی می‌توانی پنل مالک را باز کنی.\n"
-            "در پنل مالک، تنظیم دستورالعمل، آموزش دانش، بررسی پیشنهادها و مدیریت دسترسی‌ها را انجام بده.\n"
+            "در پنل مالک، تنظیم دستورالعمل، آموزش دانش و بررسی پیشنهادها را انجام بده.\n"
             "برای راهنما، گزینهٔ «راهنما» را بزن."
         )
     else:
         text = (
             "سلام! من 🦊 FOXY AI هستم.\n\n"
             "می‌تونم گفتگو کنم، شوخی بگم، در وب جست‌وجو کنم و در گروه‌ها به مدیران کمک کنم.\n"
-            "برای استفاده از امکانات ربات، ابتدا در کانال اصلی و فضای گفت‌وگوی FOXY AI عضو شو. "
-            "بعد از عضویت، دکمهٔ «بررسی عضویت من» را در کارت لینک‌ها بزن تا FOXY هر دو فضا را بررسی کند.\n"
-            "برای گفتگو، «پرسش از فاکسی» را انتخاب کن؛ برای دیدن لینک‌ها، گزینهٔ «کانال‌ها» را بزن.\n\n"
+            "برای گفتگو، پرسش از فاکسی را انتخاب کن؛ برای دیدن لینک‌های اختیاری رسمی، گزینهٔ «کانال‌ها» را بزن.\\n"
+            "هیچ عضویت اجباری یا محدودیت اشتراکی برای استفاده از ربات وجود ندارد.\\n\\n"
             "پیشنهاد آموزشی را هم می‌توانی با گزینهٔ «پیشنهاد دانش» ثبت کنی."
         )
     await message.reply(
@@ -657,141 +600,12 @@ async def telegram_link(message):
 
 @bot.on_message(commands=["verify"])
 async def verify_access(message):
-    """Check membership in both required spaces using the same flow as the inline button."""
-    if not _is_private(message):
-        await message.reply("بررسی عضویت را در گفتگوی خصوصی FOXY انجام بده.")
-        return
-    user_id = _uid(message)
-    if user_id is None:
-        await message.reply("شناسه کاربری دریافت نشد؛ دوباره تلاش کن.")
-        return
-    result, approved = await _verify_membership_user(user_id)
-    await message.reply(
-        result,
-        reply_markup=MAIN_MENU_KEYBOARD if approved else UPDATE_CHANNELS_KEYBOARD,
-    )
-
-
-
-
-
-async def _verify_membership_user(user_id: int) -> tuple[str, bool]:
-    """Check both required Soroush spaces; never approve on API uncertainty."""
-    if _is_owner(user_id):
-        return "✅ دسترسی مالک همیشه فعال است.", True
-
-    try:
-        missing = await _get_missing_required_channels(user_id)
-    except Exception as exc:
-        logger.warning(
-            "Automatic Soroush membership verification unavailable: error_type=%s",
-            type(exc).__name__,
-        )
-        return (
-            "⚠️ سرویس بررسی عضویت فعلاً پاسخ قابل‌اعتماد نداد؛ دسترسی تغییر نکرد. "
-            "چند لحظه بعد دوباره امتحان کن.",
-            False,
-        )
-
-    current_status = get_access_status(user_id)
-    if not missing:
-        if current_status != "approved":
-            auto_approve_access_user(user_id)
-            return "✅ عضویتت در هر دو فضای رسمی تأیید شد و دسترسی FOXY AI فعال شد. خوش آمدی! 🦊", True
-        return "✅ عضویتت در هر دو فضا تأیید شد؛ دسترسی FOXY AI فعال است. 🦊", True
-
-    if current_status == "approved":
-        revoke_access_user(user_id)
-    request_access(user_id)
-    missing_text = "\n".join(f"• {name}" for name in missing)
-    return (
-        "❌ هنوز عضویتت در همهٔ فضاهای موردنیاز تأیید نشده است.\n\n"
-        f"فضاهای باقی‌مانده:\n{missing_text}\n\n"
-        "از دکمه‌های بالای پیام وارد فضاها شو و پس از عضویت در هر دو، دوباره «بررسی عضویت من» را بزن.",
-        False,
-    )
+    await message.reply("✅ عضویت اجباری از FOXY حذف شده است؛ بدون عضویت در هیچ کانالی می‌توانی از ربات استفاده کنی.")
 
 
 @bot.on_callback_query(data="access:verify")
 async def verify_access_callback(callback):
-    user = getattr(callback, "from_user", None)
-    user_id = getattr(user, "id", None) if user else None
-    if user_id is None:
-        await callback.answer("شناسه کاربری دریافت نشد.", show_alert=True)
-        return
-    await callback.answer("در حال بررسی عضویت در هر دو فضای رسمی…")
-    result, approved = await _verify_membership_user(int(user_id))
-    try:
-        await bot.send_message(
-            int(user_id),
-            result,
-            reply_markup=MAIN_MENU_KEYBOARD if approved else UPDATE_CHANNELS_KEYBOARD,
-        )
-    except Exception as exc:
-        logger.warning("Could not send Soroush verification result to user: %s", type(exc).__name__)
-        try:
-            await callback.answer("نتیجه آماده شد، اما ارسال پیام خصوصی ممکن نشد. ربات را در گفتگوی خصوصی باز کن.", show_alert=True)
-        except Exception:
-            pass
-
-
-@bot.on_message(commands=["accesspending"])
-async def access_pending(message):
-    if not await _need_owner(message):
-        return
-    items = get_pending_access_users(50)
-    if not items:
-        await message.reply("درخواست عضویت در انتظار بررسی وجود ندارد.")
-        return
-    lines = ["📥 درخواست‌های عضویت اجباری در انتظار بررسی:"]
-    for item in items:
-        lines.append(
-            f"\nشناسه: {item['user_id']} | زمان: {item['requested_at']}\n"
-            f"/accessapprove {item['user_id']} — تأیید پس از بررسی کانال اصلی و فضای گفت‌وگو\n"
-            f"/accessdeny {item['user_id']} — رد درخواست"
-        )
-    await message.reply("\n".join(lines)[:3800])
-
-
-@bot.on_message(commands=["accessapprove"])
-async def access_approve(message):
-    if not await _need_owner(message):
-        return
-    raw = _args(message)
-    if not raw.isdigit():
-        await message.reply("برای تأیید عضویت بنویس: تأیید عضویت شناسه کاربر")
-        return
-    target_id = int(raw)
-    approve_access_user(target_id, _uid(message))
-    try:
-        await bot.send_message(target_id, "✅ دسترسی FOXY AI برای شما فعال شد. خوش آمدی! 🦊")
-    except Exception as exc:
-        logger.info("Could not send access approval notice to %s: %r", target_id, exc)
-    await message.reply(f"✅ دسترسی کاربر {target_id} فعال شد.")
-
-
-@bot.on_message(commands=["accessdeny"])
-async def access_deny(message):
-    if not await _need_owner(message):
-        return
-    raw = _args(message)
-    if not raw.isdigit():
-        await message.reply("برای رد درخواست بنویس: رد عضویت شناسه کاربر")
-        return
-    ok = reject_access_user(int(raw))
-    await message.reply("درخواست رد شد." if ok else "درخواست در انتظار بررسی برای این شناسه پیدا نشد.")
-
-
-@bot.on_message(commands=["accessrevoke"])
-async def access_revoke(message):
-    if not await _need_owner(message):
-        return
-    raw = _args(message)
-    if not raw.isdigit():
-        await message.reply("برای لغو دسترسی بنویس: لغو دسترسی شناسه کاربر")
-        return
-    ok = revoke_access_user(int(raw))
-    await message.reply("دسترسی کاربر لغو شد." if ok else "دسترسی فعال برای این شناسه پیدا نشد.")
+    await callback.answer("عضویت اجباری حذف شده است؛ استفاده از FOXY برای همه آزاد است.", show_alert=True)
 
 
 @bot.on_message(commands=["myid"])
@@ -819,8 +633,7 @@ async def help_command(message):
         "جستجو — جست‌وجوی وب\n"
         "پژوهش — جست‌وجو و خلاصه‌سازی\n"
         "شوخی — دریافت یک شوخی\n"
-        "کانال‌ها — لینک‌های رسمی\n"
-        "بررسی عضویت — بررسی خودکار هر دو فضای رسمی\n"
+        "کانال‌ها — لینک‌های رسمی (اختیاری)\n"
         "شناسه من — نمایش شناسه کاربری\n"
         "یادداشت‌ها — نمایش یادداشت‌های شخصی\n"
         "ذخیره یادداشت متن — ذخیره یادداشت\n"
@@ -1103,8 +916,6 @@ async def owner_panel(message):
         "رد پیشنهاد شناسه — رد پیشنهاد\n\n"
         "پیشنهاد کاربران خودکار وارد دانش مشترک نمی‌شود؛ فقط موارد بررسی‌شده و تأییدشده ذخیره می‌شوند.\n"
         "وضعیت پایگاه داده — بررسی ذخیره‌سازی\n"
-        "درخواست‌های عضویت — مشاهده درخواست‌ها\n"
-        "تأیید عضویت شناسه، رد عضویت شناسه یا لغو دسترسی شناسه — مدیریت دسترسی کاربران\n"
         "انتقال مالکیت — داخل گروه، روی پیام حساب مقصد ریپلای کن و گزینهٔ انتقال مالکیت را بزن؛ مقصد باید آن را تأیید کند."
     )
 
@@ -2234,7 +2045,6 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("هوش مصنوعی خاموش", lambda m: set_group_speaker(m, False), "none"),
         ("خوشامدگویی روشن", lambda m: set_group_welcome(m, True), "none"),
         ("خوشامدگویی خاموش", lambda m: set_group_welcome(m, False), "none"),
-        ("بررسی عضویت", verify_access, "none"),
         ("نصب", install_group, "none"),
         ("ادمین کردن", lambda m: manage_group_admin(m, True), "none"),
         ("حذف ادمین", lambda m: manage_group_admin(m, False), "none"),
