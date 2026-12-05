@@ -430,21 +430,7 @@ class RubikaClient:
             })
         inline_keypad = {"rows": rows}
         chat_keypad = None
-        if not group_mode:
-            chat_keypad = {
-                "rows": [{
-                    "buttons": [{
-                        "id": "forcejoin_check",
-                        "type": "Simple",
-                        "button_text": "✅ بررسی عضویت",
-                    }]
-                }],
-                "resize_keyboard": True,
-                "one_time_keyboard": False,
-            }
-            lines.append("\nپس از عضویت در همه کانال‌ها، یک پیام جدید بفرست تا عضویت خودکار بررسی شود.")
-        else:
-            lines.append("\nپس از عضویت، یک پیام جدید در گروه بفرست تا عضویت خودکار بررسی شود.")
+        lines.append("\nپس از عضویت در همه کانال‌ها، یک پیام جدید بفرست تا عضویت خودکار بررسی شود.")
         await self.send_message(
             chat_id,
             "\n".join(lines),
