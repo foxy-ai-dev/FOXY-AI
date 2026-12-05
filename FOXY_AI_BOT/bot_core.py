@@ -497,7 +497,7 @@ async def access_approve(message):
         return
     raw = _args(message)
     if not raw.isdigit():
-        await message.reply("استفاده: /accessapprove شناسه_کاربر")
+        await message.reply("برای تأیید عضویت بنویس: تأیید عضویت شناسه کاربر")
         return
     target_id = int(raw)
     approve_access_user(target_id, _uid(message))
@@ -514,7 +514,7 @@ async def access_deny(message):
         return
     raw = _args(message)
     if not raw.isdigit():
-        await message.reply("استفاده: /accessdeny شناسه_کاربر")
+        await message.reply("برای رد درخواست بنویس: رد عضویت شناسه کاربر")
         return
     ok = reject_access_user(int(raw))
     await message.reply("درخواست رد شد." if ok else "درخواست در انتظار بررسی برای این شناسه پیدا نشد.")
@@ -526,7 +526,7 @@ async def access_revoke(message):
         return
     raw = _args(message)
     if not raw.isdigit():
-        await message.reply("استفاده: /accessrevoke شناسه_کاربر")
+        await message.reply("برای لغو دسترسی بنویس: لغو دسترسی شناسه کاربر")
         return
     ok = revoke_access_user(int(raw))
     await message.reply("دسترسی کاربر لغو شد." if ok else "دسترسی فعال برای این شناسه پیدا نشد.")
@@ -600,7 +600,7 @@ async def joke(message):
 async def ask(message):
     prompt = _args(message)
     if not prompt:
-        await message.reply("مثال: /ask چرا آسمان آبی است؟")
+        await message.reply("مثال: پرسش از فاکسی چرا آسمان آبی است؟")
         return
     user_id = _uid(message)
     if user_id is None:
@@ -633,7 +633,7 @@ async def ask(message):
 async def search_command(message):
     query = _args(message)
     if not query:
-        await message.reply("مثال: /search جدیدترین اخبار فناوری")
+        await message.reply("مثال: جستجو جدیدترین اخبار فناوری")
         return
     await message.reply("🔎 دارم در وب جست‌وجو می‌کنم...")
     try:
@@ -655,7 +655,7 @@ async def research_command(message):
     query = _args(message)
     user_id = _uid(message)
     if not query or user_id is None:
-        await message.reply("مثال: /research تازه‌ترین قابلیت‌های پایتون")
+        await message.reply("مثال: پژوهش تازه‌ترین قابلیت‌های پایتون")
         return
     await message.reply("🔎 در وب می‌گردم و نتایج را خلاصه می‌کنم...")
     try:
@@ -676,10 +676,10 @@ async def research_command(message):
         await message.reply(response[:3800])
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
-            await message.reply("برای خلاصه‌سازی هوشمند، AI_API_KEY و AI_MODEL را تنظیم کن؛ فعلاً از /search استفاده کن.")
+            await message.reply("برای خلاصه‌سازی هوشمند، AI_API_KEY و AI_MODEL را تنظیم کن؛ فعلاً گزینهٔ «جستجو» را انتخاب کن.")
         else:
             logger.warning("Research AI error: %s", exc)
-            await message.reply("نتونستم خلاصه تحقیق رو آماده کنم؛ می‌تونی نتایج خام رو با /search ببینی.")
+            await message.reply("نتونستم خلاصه تحقیق رو آماده کنم؛ می‌توانی نتایج خام را با گزینهٔ «جستجو» ببینی.")
     except Exception as exc:
         logger.warning("Research search error: %r", exc)
         await message.reply("جست‌وجو ناموفق بود؛ بعداً دوباره امتحان کن.")
@@ -690,13 +690,13 @@ async def remember(message):
     user_id = _uid(message)
     note = _args(message)
     if user_id is None or not note:
-        await message.reply("مثال: /remember من به بازی‌سازی علاقه دارم")
+        await message.reply("مثال: ذخیره یادداشت من به بازی‌سازی علاقه دارم")
         return
     if len(note) > 500:
         await message.reply("یادداشت خیلی طولانی است؛ حداکثر ۵۰۰ نویسه.")
         return
     add_memory(user_id, note)
-    await message.reply("یادداشت فقط برای همین حساب ذخیره شد. برای دیدنش /memory و برای پاک‌کردنش /forget را بزن. اطلاعات حساس ذخیره نکن.")
+    await message.reply("یادداشت فقط برای همین حساب ذخیره شد. برای دیدنش گزینهٔ «یادداشت‌ها» و برای پاک‌کردنش گزینهٔ «فراموشی» را بزن. اطلاعات حساس ذخیره نکن.")
 
 
 @bot.on_message(commands=["memory"])
@@ -759,7 +759,7 @@ async def teach_prompt(message):
         return
     prompt = _args(message)
     if not prompt:
-        await message.reply("مثال: /teachprompt همیشه فارسی روان و کوتاه جواب بده؛ هنگام نامطمئن بودن، عدم قطعیت را بگو.")
+        await message.reply("مثال: تنظیم دستورالعمل همیشه فارسی روان و کوتاه جواب بده؛ هنگام نامطمئن بودن، عدم قطعیت را بگو.")
         return
     if len(prompt) > 2500:
         await message.reply("متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه.")
@@ -782,7 +782,7 @@ async def teach(message):
         return
     content = _args(message)
     if not content:
-        await message.reply("مثال: /teach نام رسمی سازنده ربات FOXY AI است.")
+        await message.reply("مثال: آموزش نام رسمی سازنده ربات FOXY AI است.")
         return
     if len(content) > 1200:
         await message.reply("هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد.")
@@ -797,7 +797,7 @@ async def knowledge(message):
         return
     items = get_shared_knowledge(30)
     if not items:
-        await message.reply("هنوز دانش مشترکی ثبت نشده است. با /teach متن آن را اضافه کن.")
+        await message.reply("هنوز دانش مشترکی ثبت نشده است. با گزینهٔ «آموزش» متن آن را اضافه کن.")
         return
     lines = ["🧠 دانش مشترک تأییدشده:"]
     lines.extend(f"{item['id']}. {item['content']}" for item in items)
@@ -810,7 +810,7 @@ async def unlearn(message):
         return
     raw = _args(message)
     if not raw.isdigit():
-        await message.reply("استفاده: /unlearn شناسه")
+        await message.reply("برای حذف دانش بنویس: حذف دانش شناسه")
         return
     ok = delete_shared_knowledge(int(raw))
     await message.reply("مورد دانش حذف شد. ✅" if ok else "چنین شناسه‌ای پیدا نشد.")
@@ -821,7 +821,7 @@ async def suggest(message):
     user_id = _uid(message)
     content = _args(message)
     if user_id is None or not content:
-        await message.reply("مثال: /suggest واژه X در این گروه به معنی Y استفاده می‌شود.")
+        await message.reply("مثال: پیشنهاد دانش واژه X در این گروه به معنی Y استفاده می‌شود.")
         return
     if len(content) > 1200:
         await message.reply("پیشنهاد حداکثر ۱۲۰۰ نویسه باشد.")
@@ -850,7 +850,7 @@ async def approve_suggestion(message):
         return
     raw = _args(message)
     if not raw.isdigit():
-        await message.reply("استفاده: /approve شناسه")
+        await message.reply("برای تأیید پیشنهاد بنویس: تأیید پیشنهاد شناسه")
         return
     ok = approve_knowledge_suggestion(int(raw), _uid(message))
     await message.reply("✅ پیشنهاد تأیید و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
@@ -862,7 +862,7 @@ async def reject_suggestion(message):
         return
     raw = _args(message)
     if not raw.isdigit():
-        await message.reply("استفاده: /reject شناسه")
+        await message.reply("برای رد پیشنهاد بنویس: رد پیشنهاد شناسه")
         return
     ok = reject_knowledge_suggestion(int(raw))
     await message.reply("پیشنهاد رد و حذف شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
@@ -892,7 +892,7 @@ async def antilink(message):
         return
     value = _args(message).lower()
     if value not in {"on", "off"}:
-        await message.reply("استفاده: /antilink on یا /antilink off")
+        await message.reply("بنویس: ضدلینک روشن یا ضدلینک خاموش")
         return
     chat_id = _chat_id(message)
     set_group_setting(chat_id, "antilink", 1 if value == "on" else 0)
@@ -906,7 +906,7 @@ async def antispam(message):
         return
     value = _args(message).lower()
     if value not in {"on", "off"}:
-        await message.reply("استفاده: /antispam on یا /antispam off")
+        await message.reply("بنویس: ضداسپم روشن یا ضداسپم خاموش")
         return
     chat_id = _chat_id(message)
     set_group_setting(chat_id, "antispam", 1 if value == "on" else 0)
@@ -920,7 +920,7 @@ async def antirepeat(message):
         return
     value = _args(message).lower()
     if value not in {"on", "off"}:
-        await message.reply("استفاده: /antirepeat on یا /antirepeat off")
+        await message.reply("بنویس: ضدتکرار روشن یا ضدتکرار خاموش")
         return
     set_group_setting(_chat_id(message), "antirepeat", 1 if value == "on" else 0)
     log_action(_chat_id(message), _uid(message), None, "antirepeat", value)
@@ -951,7 +951,7 @@ async def badwords(message):
     elif action == "remove" and value:
         words = [x for x in words if x.casefold() != value.casefold()]
     else:
-        await message.reply("استفاده: /badwords add عبارت | /badwords remove عبارت | /badwords list | /badwords clear")
+        await message.reply("برای فیلتر واژه بنویس: فیلتر واژه اضافه عبارت، فیلتر واژه حذف عبارت، فیلتر واژه نمایش یا فیلتر واژه پاک")
         return
     set_group_setting(chat_id, "bad_words", "\n".join(words[:40]))
     log_action(chat_id, _uid(message), None, "badwords", action)
@@ -965,7 +965,7 @@ async def report_message(message):
         return
     target = getattr(message, "reply_to_message", None)
     if not target:
-        await message.reply("برای گزارش، روی پیام موردنظر ریپلای کن و /report دلیل را بفرست.")
+        await message.reply("برای گزارش، روی پیام موردنظر ریپلای کن و بعد «گزارش» را بفرست.")
         return
     reporter_id = _uid(message)
     target_id = _target_id(message)
@@ -995,7 +995,7 @@ async def announce(message):
         return
     text = _args(message)
     if not text:
-        await message.reply("استفاده: /announce متن اطلاعیه")
+        await message.reply("مثال: اطلاعیه جلسه امروز ساعت ۸ برگزار می‌شود.")
         return
     await bot.send_message(_chat_id(message), "📢 اطلاعیه مدیران\n\n" + text[:2500])
     log_action(_chat_id(message), _uid(message), None, "announce", text[:300])
@@ -1007,7 +1007,7 @@ async def setrules(message):
         return
     rules = _args(message)
     if not rules:
-        await message.reply("مثال: /setrules احترام به اعضا الزامی است.")
+        await message.reply("مثال: تنظیم قوانین احترام به اعضا الزامی است.")
         return
     set_group_setting(_chat_id(message), "rules", rules[:1500])
     log_action(_chat_id(message), _uid(message), None, "setrules", "قوانین تغییر کرد")
@@ -1026,7 +1026,7 @@ async def warn(message):
         return
     target_id = _target_id(message)
     if target_id is None:
-        await message.reply("برای اخطار، روی پیام کاربر ریپلای کن و /warn بزن.")
+        await message.reply("برای اخطار، روی پیام کاربر ریپلای کن و «اخطار» را بفرست.")
         return
     if _is_owner(target_id):
         await message.reply("برای حساب مالک ربات اخطار ثبت نمی‌شود.")
@@ -1068,7 +1068,7 @@ async def delete_replied(message):
         return
     target = getattr(message, "reply_to_message", None)
     if not target:
-        await message.reply("برای حذف، روی پیام موردنظر ریپلای کن و /del بزن.")
+        await message.reply("برای حذف، روی پیام موردنظر ریپلای کن و «حذف پیام» را بفرست.")
         return
     try:
         await target.delete()
@@ -1088,7 +1088,7 @@ async def pin_replied(message):
         return
     target = getattr(message, "reply_to_message", None)
     if not target:
-        await message.reply("برای سنجاق‌کردن، روی پیام موردنظر ریپلای کن و /pin بزن.")
+        await message.reply("برای سنجاق‌کردن، روی پیام موردنظر ریپلای کن و «سنجاق پیام» را بفرست.")
         return
     try:
         await target.pin()
@@ -1105,7 +1105,7 @@ async def unpin_replied(message):
         return
     target = getattr(message, "reply_to_message", None)
     if not target:
-        await message.reply("برای برداشتن سنجاق، روی پیام ریپلای کن و /unpin بزن.")
+        await message.reply("برای برداشتن سنجاق، روی پیام ریپلای کن و «برداشتن سنجاق» را بفرست.")
         return
     try:
         await target.unpin()
