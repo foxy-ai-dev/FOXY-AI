@@ -1917,6 +1917,38 @@ class RubikaClient:
                 await self.send_message(chat_id, reply, message_id)
                 return
             settings = _safe_json_settings(_group_key(chat_id))
+            new_members = (
+                message.get("new_chat_members")
+                or message.get("new_members")
+                or message.get("members_joined")
+                or []
+            )
+            if new_members and settings.get("welcome_enabled", 0):
+                group_settings = get_group_settings(_group_key(chat_id))
+                template = str(
+                    group_settings.get("welcome_text")
+                    or "سلام {name}، به گروه {title} خوش آمدی! 🦊"
+                )
+                try:
+                    group_title = str((await self.get_chat(chat_id)).get("title") or "گروه")
+                except Exception:
+                    group_title = "گروه"
+                for member in list(new_members)[:10]:
+                    if not isinstance(member, dict):
+                        continue
+                    if str(member.get("type") or "").casefold() == "bot" or member.get("is_bot"):
+                        continue
+                    member_name = str(
+                        member.get("first_name")
+                        or member.get("name")
+                        or member.get("username")
+                        or member.get("user_id")
+                        or "دوست جدید"
+                    )
+                    greeting = template.replace("{name}", member_name).replace("{title}", group_title)
+                    await self.send_message(chat_id, greeting[:1000], message_id)
+            if not text:
+                return
             if has_active_group_game(_group_key(chat_id)):
                 game_reply = answer_group_game(
                     _group_key(chat_id),
