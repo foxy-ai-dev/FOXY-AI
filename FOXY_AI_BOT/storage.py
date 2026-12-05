@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 import sqlite3
+import json
 
 from settings import DATABASE_PATH, DATABASE_URL, MAX_AI_HISTORY
 
@@ -102,7 +103,11 @@ def init_db() -> None:
                 soft_mutes TEXT NOT NULL DEFAULT '{}',
                 nicknames TEXT NOT NULL DEFAULT '{}',
                 originals TEXT NOT NULL DEFAULT '{}',
-                link_warn INTEGER NOT NULL DEFAULT 0
+                link_warn INTEGER NOT NULL DEFAULT 0,
+                group_installed INTEGER NOT NULL DEFAULT 0,
+                group_owner_id TEXT NOT NULL DEFAULT '',
+                group_admins TEXT NOT NULL DEFAULT '[]',
+                welcome_gif_id TEXT NOT NULL DEFAULT ''
             )""",
             """CREATE TABLE IF NOT EXISTS warnings (
                 chat_id TEXT NOT NULL,
@@ -220,6 +225,10 @@ def init_db() -> None:
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS nicknames TEXT NOT NULL DEFAULT '{}'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS originals TEXT NOT NULL DEFAULT '{}'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS link_warn INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_installed INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_owner_id TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_admins TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_gif_id TEXT NOT NULL DEFAULT ''",
             ):
                 db.execute(statement)
         return
@@ -364,6 +373,10 @@ def init_db() -> None:
             "nicknames": "TEXT NOT NULL DEFAULT '{}'",
             "originals": "TEXT NOT NULL DEFAULT '{}'",
             "link_warn": "INTEGER NOT NULL DEFAULT 0",
+            "group_installed": "INTEGER NOT NULL DEFAULT 0",
+            "group_owner_id": "TEXT NOT NULL DEFAULT ''",
+            "group_admins": "TEXT NOT NULL DEFAULT '[]'",
+            "welcome_gif_id": "TEXT NOT NULL DEFAULT ''",
         }
         for column, definition in migrations.items():
             if column not in existing_columns:
@@ -456,12 +469,100 @@ def set_group_setting(chat_id: str, key: str, value: Any) -> None:
         "antilink", "antispam", "antirepeat", "welcome_enabled", "welcome_text",
         "bad_words", "previous_permissions", "rules", "speaker_enabled",
         "locked_types", "special_users", "exempt_users", "soft_muted_users", "soft_mutes",
-        "nicknames", "originals", "link_warn",
+        "nicknames", "originals", "link_warn", "group_installed",
+        "group_owner_id", "group_admins", "welcome_gif_id",
     }:
         raise ValueError("Invalid group setting")
     with _connect() as db:
         _ensure_group(db, chat_id)
         _execute(db, f"UPDATE group_settings SET {key}=? WHERE chat_id=?", (value, chat_id))
+
+
+
+def claim_group_install(chat_id: str, user_id: str | int) -> tuple[bool, str]:
+    """Atomically let the first person who types «نصب» own this group's FOXY controls."""
+    chat_id = str(chat_id)
+    user_id = str(user_id)
+    with _connect() as db:
+        _ensure_group(db, chat_id)
+        cursor = _execute(
+            db,
+            "UPDATE group_settings SET group_installed=1, group_owner_id=? "
+            "WHERE chat_id=? AND COALESCE(group_installed,0)=0",
+            (user_id, chat_id),
+        )
+        row = _execute(
+            db,
+            "SELECT group_installed,group_owner_id FROM group_settings WHERE chat_id=?",
+            (chat_id,),
+        ).fetchone()
+    return bool(cursor.rowcount > 0), str(row["group_owner_id"] or "") if row else ""
+
+
+def is_group_manager(chat_id: str, user_id: str | int | None) -> bool:
+    """Check the internal FOXY owner/admin role for this one installed group."""
+    if user_id is None:
+        return False
+    settings = get_group_settings(str(chat_id))
+    if not int(settings.get("group_installed") or 0):
+        return False
+    candidate = str(user_id)
+    if candidate and candidate == str(settings.get("group_owner_id") or ""):
+        return True
+    raw = settings.get("group_admins") or "[]"
+    try:
+        admins = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError, json.JSONDecodeError):
+        admins = []
+    return isinstance(admins, list) and candidate in {str(value) for value in admins}
+
+
+def set_group_admin(
+    chat_id: str,
+    actor_id: str | int,
+    target_id: str | int,
+    enabled: bool = True,
+) -> tuple[bool, str]:
+    """Only the group's first installer may add/remove internal FOXY group admins."""
+    chat_id = str(chat_id)
+    actor_id = str(actor_id)
+    target_id = str(target_id)
+    if not target_id:
+        return False, "invalid_target"
+    with _connect() as db:
+        _ensure_group(db, chat_id)
+        row = _execute(
+            db,
+            "SELECT group_installed,group_owner_id,group_admins FROM group_settings WHERE chat_id=?",
+            (chat_id,),
+        ).fetchone()
+        if not row or not int(row["group_installed"] or 0):
+            return False, "not_installed"
+        owner_id = str(row["group_owner_id"] or "")
+        if actor_id != owner_id:
+            return False, "owner_only"
+        if target_id == owner_id:
+            return False, "owner_target"
+        try:
+            admins = json.loads(row["group_admins"] or "[]")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            admins = []
+        if not isinstance(admins, list):
+            admins = []
+        normalized = {str(value) for value in admins if str(value)}
+        already = target_id in normalized
+        if enabled:
+            normalized.add(target_id)
+        else:
+            normalized.discard(target_id)
+        if already == bool(enabled):
+            return False, "unchanged"
+        _execute(
+            db,
+            "UPDATE group_settings SET group_admins=? WHERE chat_id=?",
+            (json.dumps(sorted(normalized), ensure_ascii=False), chat_id),
+        )
+    return True, "updated"
 
 
 def add_warning(chat_id: str, user_id: int) -> int:
