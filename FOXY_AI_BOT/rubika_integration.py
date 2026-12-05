@@ -2043,6 +2043,9 @@ class RubikaClient:
             "/antispam", "/antirepeat", "/badwords", "/setrules",
             "/rules", "/welcome", "/setwelcome", "/report", "/announce",
             "/modlog", "/groupstats", "/groupinfo", "/invite",
+            "/poll", "/vote", "/pollresults", "/pollclose", "/profile",
+            "/suggest", "/suggestions", "/approve", "/reject", "/showprompt",
+            "/idea", "/ideas", "/ideadone",
         }:
             await self._group_command(command, chat_id, sender_id, message, args)
             return
