@@ -20,6 +20,10 @@ services:
         sync: false
       - key: RUBIKA_WEBHOOK_SECRET
         sync: false
+      - key: RUBIKA_OWNER_IDS
+        sync: false
+      - key: RUBIKA_MODERATOR_IDS
+        sync: false
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
       - key: TELEGRAM_OWNER_IDS
