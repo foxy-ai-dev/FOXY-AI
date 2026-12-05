@@ -544,6 +544,8 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "🦊 راهنمای FOXY AI در تلگرام\n\n"
+        "برای بیشتر فرمان‌ها کافی است معادل فارسی را مستقیم و بدون اسلش بفرستی؛ مثل «راهنما»، «جستجو فناوری»، «چالش راهنما» و «ضدلینک روشن».\n"
+        "فرمان‌های مدیریتی و مالک همچنان سطح دسترسی خود را بررسی می‌کنند.\n\n"
         "/status — بررسی آنلاین‌بودن ربات، هوش مصنوعی و پایگاه داده\n"
         "/ask سؤال — گفتگو با هوش مصنوعی (اختیاری)\n"
         "در گروه: «فاکسی متن» دقیقاً معادل /ask متن است\n"
