@@ -891,13 +891,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         if text.startswith("/"):
             return
-        if has_pending_challenge(_chat_key(chat.id)):
+        prompt = _extract_foxy_wake_prompt(text, message, context)
+        if prompt is None and has_pending_challenge(_chat_key(chat.id)):
             await message.reply_text(handle_challenge_answer(
                 _chat_key(chat.id), str(_telegram_user_key(user.id)),
                 user.full_name or user.username or str(user.id), text
             ))
             return
-        prompt = _extract_foxy_wake_prompt(text, message, context)
         if prompt is None:
             return
         if not prompt:
