@@ -404,6 +404,7 @@ async def _setup_group_chat(
     download_help: bool = False,
 ) -> None:
     """Persist group defaults, install a group-scoped command menu, and announce setup."""
+    # Used by /install, group /start, and Telegram MY_CHAT_MEMBER events.
     if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
         return
 
