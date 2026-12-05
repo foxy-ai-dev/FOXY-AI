@@ -2315,7 +2315,6 @@ async def catch_all(message):
         display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
         await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
         return
-        return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.
     thinking_message = await message.reply("🤔 در حال فکر کردن...")
