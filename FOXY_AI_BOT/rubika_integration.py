@@ -484,6 +484,29 @@ class RubikaClient:
         )
         return False
 
+    async def guard_forcejoin_access(
+        self,
+        chat_id: str,
+        user_id: str,
+        message_id: str | None = None,
+        *,
+        group_mode: bool = False,
+    ) -> bool:
+        """Block all Rubika bot features until all required channels are joined."""
+        if not _forcejoin_enabled() or _is_owner(user_id):
+            return True
+        joined, missing, unavailable = await self.check_required_membership(user_id)
+        if joined:
+            return True
+        await self.send_forcejoin_prompt(
+            chat_id,
+            reply_to_message_id=message_id,
+            group_mode=group_mode,
+            channels=missing or _forcejoin_channels(),
+            check_unavailable=unavailable,
+        )
+        return False
+
     async def manage_forcejoin(
         self,
         chat_id: str,
@@ -1067,12 +1090,7 @@ class RubikaClient:
                     message_id,
                 )
             elif command == "/verify":
-                await self.send_message(
-                    chat_id,
-                    "ℹ️ بررسی خودکار عضویت کانال برای روبیکا در Bot API رسمی متد قابل اتکای بررسی عضویت ارائه نمی‌کند؛ "
-                    "بنابراین در روبیکا عضویت اجباری فعال نشده است.",
-                    message_id,
-                )
+                await self.verify_required_membership(chat_id, sender_id, message_id)
             elif command == "/myid":
                 state = "دسترسی مالک روبیکا فعال است." if _is_owner(sender_id) else (
                     "برای فعال‌کردن دسترسی مالک، این شناسه را در RUBIKA_OWNER_IDS در Environment رندر قرار بده."
@@ -1725,6 +1743,11 @@ class RubikaClient:
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
                 return
             if command:
+                if command == "/verify":
+                    await self.verify_required_membership(chat_id, sender_id, message_id, group_mode=True)
+                    return
+                if not await self.guard_forcejoin_access(chat_id, sender_id, message_id, group_mode=True):
+                    return
                 await self._handle_group_command(command, chat_id, sender_id, message, args)
                 return
             if edited:
@@ -1750,12 +1773,30 @@ class RubikaClient:
                 reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set())
             ):
                 return
+            if not await self.guard_forcejoin_access(chat_id, sender_id, message_id, group_mode=True):
+                return
             if not prompt:
                 await self.send_message(chat_id, "جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.", message_id)
                 return
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
+            return
+
+        if is_private and not edited and text in {"بررسی عضویت", "✅ بررسی عضویت"}:
+            await self.verify_required_membership(chat_id, sender_id, message_id)
+            return
+
+        if is_private and command == "/forcejoin":
+            await self.manage_forcejoin(chat_id, sender_id, message_id, args)
+            return
+        if is_private and command == "/verify":
+            await self.verify_required_membership(chat_id, sender_id, message_id)
+            return
+        if is_private and command == "/myid":
+            await self._private_command(command, chat_id, sender_id, message_id, args)
+            return
+        if is_private and not await self.guard_forcejoin_access(chat_id, sender_id, message_id):
             return
 
         if is_private and not edited and text in {"راهنما", "وضعیت", "پرسش از فاکسی", "جست‌وجو"}:
@@ -1797,6 +1838,9 @@ class RubikaClient:
         command = command.lower()
         if command in {"/start", "/help", "/commands", "/about", "/verify", "/myid", "/status", "/joke"}:
             return await self._private_command(command, chat_id, sender_id, message_id, args)
+        if command == "/forcejoin":
+            await self.manage_forcejoin(chat_id, sender_id, message_id, args)
+            return True
         if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory"}:
             if command == "/ai":
                 command = "/ask"
@@ -1825,7 +1869,7 @@ class RubikaClient:
         if command in {"/start", "/install", "/installgroup"}:
             await self._group_setup(chat_id, str(message.get("message_id") or ""))
             return
-        if command in {"/help", "/commands", "/about", "/verify"}:
+        if command in {"/help", "/commands", "/about"}:
             await self.send_message(
                 chat_id,
                 "🦊 FOXY AI در روبیکا\n"
@@ -1838,10 +1882,11 @@ class RubikaClient:
             )
             return
         if command == "/verify":
-            await self.send_message(
+            await self.verify_required_membership(
                 chat_id,
-                "ℹ️ بررسی عضویت کانال برای روبیکا از طریق Bot API رسمی قابل تأیید نیست؛ عضویت اجباری در این نسخه فعال نشده است.",
+                sender_id,
                 str(message.get("message_id") or ""),
+                group_mode=True,
             )
             return
         if command == "/status":
@@ -1893,7 +1938,8 @@ class RubikaClient:
         if update_type == "StartedBot":
             chat_id = str(update.get("chat_id") or "")
             if chat_id:
-                await self._private_command("/start", chat_id, chat_id, "", "")
+                if await self.guard_forcejoin_access(chat_id, chat_id, None):
+                    await self._private_command("/start", chat_id, chat_id, "", "")
             return
         if update_type == "EventData":
             chat_id = str(update.get("chat_id") or "")
