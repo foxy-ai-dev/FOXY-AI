@@ -15,7 +15,10 @@ from ai_service import answer as ai_answer
 from jokes import get_joke
 from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
-from mini_game import new_game as new_foxy_game
+from mini_game import (
+    new_game as new_foxy_game,
+    start_group_number_game, start_group_word_game, answer_group_game,
+)
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from community_features import (
@@ -33,6 +36,7 @@ from storage import (
     get_access_status, request_access, get_pending_access_users,
     approve_access_user, auto_approve_access_user, reject_access_user, revoke_access_user,
     record_group_user_message, get_group_user_stats, get_top_group_users, get_group_message_count, transfer_owner,
+    claim_group_install, is_group_manager, set_group_admin,
 )
 
 if not BOT_TOKEN:
@@ -281,7 +285,7 @@ def _is_group_special(chat_id: str, user_id: int | None) -> bool:
 
 
 def _is_group_privileged(chat_id: str, user_id: int | None) -> bool:
-    return _is_moderator(user_id) or _is_group_special(chat_id, user_id)
+    return _is_moderator(user_id) or _is_group_special(chat_id, user_id) or is_group_manager(chat_id, user_id)
 
 
 def _is_group_exempt(chat_id: str, user_id: int | None) -> bool:
@@ -1859,6 +1863,82 @@ async def group_lock_control(message, action: str, lock_key: str) -> None:
     await message.reply(f"🔒 قفل نرم «{label}» فعال شد." if action == "lock" else f"🔓 قفل نرم «{label}» برداشته شد.")
 
 
+
+
+async def install_group(message) -> None:
+    """The first member to type «نصب» becomes this group's internal FOXY owner."""
+    if not _is_group(message):
+        await message.reply("برای فعال‌کردن FOXY، عبارت «نصب» را داخل گروه بفرست.")
+        return
+    user_id = _uid(message)
+    if user_id is None:
+        return
+    chat_id = _chat_id(message)
+    installed, owner_id = claim_group_install(chat_id, user_id)
+    if not installed:
+        if str(owner_id) == str(user_id):
+            await message.reply("✅ FOXY قبلاً در این گروه نصب شده و مدیریت اصلی همین‌جا برای تو محفوظ است.")
+        return
+    set_group_setting(chat_id, "speaker_enabled", 1)
+    set_group_setting(chat_id, "welcome_enabled", 1)
+    await message.reply(
+        "🦊 FOXY AI با موفقیت در این گروه نصب شد!
+
+"
+        "👑 تو به‌عنوان مالک اصلی FOXY در این گروه ثبت شدی. این نقش فقط برای همین گروه است.
+"
+        "🛡 برای مدیرکردن یک نفر، روی پیام او ریپلای کن و «ادمین کردن» را بفرست؛ برای حذف دسترسی «حذف ادمین» را بفرست.
+"
+        "🤖 هوش مصنوعی گروه روشن است و به پیام‌های عادی پاسخ می‌دهد. برای کنترل آن بنویس «هوش مصنوعی خاموش» یا «هوش مصنوعی روشن».
+"
+        "🎮 بازی‌های تازه: «بازی حدس عدد» و «بازی کلمات».
+"
+        "برای راهنما بنویس «راهنما»."
+    )
+
+
+async def manage_group_admin(message, enabled: bool) -> None:
+    if not _is_group(message):
+        await message.reply("این قابلیت فقط داخل گروه قابل استفاده است.")
+        return
+    actor_id = _uid(message)
+    if actor_id is None:
+        return
+    chat_id = _chat_id(message)
+    settings = get_group_settings(chat_id)
+    if str(settings.get("group_owner_id") or "") != str(actor_id):
+        await message.reply("فقط کسی که اولین بار «نصب» را در این گروه فرستاده می‌تواند مدیرهای FOXY را تعیین کند.")
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای این کار روی پیام عضو موردنظر ریپلای کن و دوباره عبارت را بفرست.")
+        return
+    ok, reason = set_group_admin(chat_id, actor_id, target_id, enabled)
+    if ok:
+        await message.reply(
+            f"✅ دسترسی مدیر FOXY برای شناسهٔ {target_id} " +
+            ("فعال شد." if enabled else "برداشته شد.")
+        )
+    elif reason == "unchanged":
+        await message.reply("وضعیت مدیر این کاربر از قبل همین‌طور است.")
+    else:
+        await message.reply("تغییر نقش انجام نشد؛ فقط مالک اصلی گروه می‌تواند این کار را انجام دهد.")
+
+
+async def group_number_game(message) -> None:
+    if not _is_group(message):
+        await message.reply("بازی حدس عدد را داخل گروه اجرا کن.")
+        return
+    await message.reply(start_group_number_game(_chat_id(message)))
+
+
+async def group_word_game(message) -> None:
+    if not _is_group(message):
+        await message.reply("بازی کلمات را داخل گروه اجرا کن.")
+        return
+    await message.reply(start_group_word_game(_chat_id(message)))
+
+
 async def show_group_locks(message) -> None:
     settings = get_group_settings(_chat_id(message))
     locks = [str(x) for x in _load_json_setting(settings, "locked_types", list)]
@@ -2131,6 +2211,13 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
 
     aliases = [
         ("بررسی عضویت", verify_access, "none"),
+        ("نصب", install_group, "none"),
+        ("ادمین کردن", lambda m: manage_group_admin(m, True), "none"),
+        ("حذف ادمین", lambda m: manage_group_admin(m, False), "none"),
+        ("بازی حدس عدد", group_number_game, "none"),
+        ("بازی کلمات", group_word_game, "none"),
+        ("هوش مصنوعی روشن", lambda m: set_group_speaker(m, True), "none"),
+        ("هوش مصنوعی خاموش", lambda m: set_group_speaker(m, False), "none"),
         ("بازی فاکسی", foxy_game_command, "none"),
         ("بازی", foxy_game_command, "none"),
         ("کانال ها", channels_command, "none"),
@@ -2334,6 +2421,18 @@ async def catch_all(message):
     if not text and not _is_group(message):
         return
     if _is_group(message):
+        sender = getattr(message, "from_user", None)
+        if user_id is None or bool(getattr(sender, "is_bot", False)):
+            return
+        group_settings = get_group_settings(chat_id)
+        if not int(group_settings.get("group_installed") or 0):
+            resolved_install = resolve_persian_command(text)
+            if resolved_install and resolved_install[0] == "/install":
+                await install_group(message)
+            return
+        if resolve_persian_command(text) and resolve_persian_command(text)[0] == "/install":
+            await install_group(message)
+            return
         raw_chat = getattr(message, "chat", None)
         raw_chat_type = getattr(raw_chat, "type", "unknown")
         raw_chat_type = getattr(raw_chat_type, "value", raw_chat_type)
@@ -2358,6 +2457,15 @@ async def catch_all(message):
             return
         if not text.startswith("/"):
             if text and await _dispatch_persian_menu(message, text):
+                return
+        if text and not text.startswith("/") and has_active_group_game(chat_id):
+            game_reply = answer_group_game(
+                chat_id, user_id,
+                str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id),
+                text,
+            )
+            if game_reply:
+                await message.reply(game_reply)
                 return
         if text and not text.startswith("/") and not text.startswith("چالش") and not re.match(r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])", _normalize_menu_text(text)) and has_pending_challenge(chat_id):
             await message.reply(handle_challenge_answer(chat_id, str(user_id), str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id), text))
