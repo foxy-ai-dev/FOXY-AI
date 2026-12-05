@@ -145,10 +145,20 @@ jobs:
               group_install_message = SimpleNamespace(reply_text=AsyncMock())
               group_install_update = SimpleNamespace(
                   effective_message=group_install_message,
-                  effective_chat=SimpleNamespace(type=ChatType.GROUP),
+                  effective_chat=SimpleNamespace(
+                      id=-100123456790,
+                      type=ChatType.GROUP,
+                      title="FOXY group install test",
+                  ),
               )
-              await ti.installgroup_command(group_install_update, SimpleNamespace())
-              assert "همین حالا عضو این گروه هستم" in group_install_message.reply_text.await_args.args[0]
+              group_install_bot = SimpleNamespace(
+                  set_my_commands=AsyncMock(),
+                  get_me=AsyncMock(return_value=SimpleNamespace(id=99)),
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+              )
+              await ti.installgroup_command(group_install_update, SimpleNamespace(bot=group_install_bot))
+              group_install_bot.set_my_commands.assert_awaited_once()
+              assert "راه‌اندازی شد" in group_install_message.reply_text.await_args.args[0]
 
               # The command gives usage guidance if the user did not reply to media.
               usage_message = SimpleNamespace(
