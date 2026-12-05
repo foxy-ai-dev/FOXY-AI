@@ -175,7 +175,6 @@ def handle_challenge(chat_id: str, user_id: str | int, display_name: str, args: 
         add_challenge_score(str(chat_id), str(user_id), name, 1)
         return (
             f"🎉 آفرین {name}! پاسخ درست بود و ۱ امتیاز گرفتی.\n"
-            "پاسخ درست بود.\n"
             "برای دیدن جدول: /challenge رتبه"
         )
     return "این چالش همین الان توسط یکی دیگر حل شد. برای جدول امتیازها /challenge رتبه را بفرست."
