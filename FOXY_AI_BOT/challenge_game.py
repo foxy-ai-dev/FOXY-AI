@@ -135,7 +135,7 @@ def handle_challenge(chat_id: str, user_id: str | int, display_name: str, args: 
 
     if folded in {"رتبه", "جدول", "امتیازها", "امتیاز", "leaderboard", "score"}:
         return _leaderboard(chat_id)
-    if folded in {"راهنما", "help", "?"}:
+    if folded in {"دستورها", "help", "?"}:
         return (
             "🧩 راهنمای چالش FOXY\n"
             "/challenge — نمایش چالش امروز\n"
@@ -154,13 +154,12 @@ def handle_challenge(chat_id: str, user_id: str | int, display_name: str, args: 
         return (
             "🧩 چالش امروز FOXY\n\n"
             f"{challenge['question']}\n\n"
-            "پاسخ را این‌طور بفرست: /challenge جواب پاسخ شما\n"
-            "برای راهنمایی: /challenge راهنما\n"
-            "برای جدول امتیازها: /challenge رتبه\n\n"
+            "فقط جواب را در پیام بعدی بنویس؛ مثلاً: ۴ دقیقه\n"
+            "راهنمایی: چالش راهنمایی | جدول امتیازها: چالش رتبه\n\n"
             "🏅 اولین پاسخ درست در هر گفتگو ۱ امتیاز می‌گیرد."
         )
 
-    if folded in {"راهنمایی", "hint"}:
+    if folded in {"راهنما", "راهنمایی", "hint"}:
         if round_state.get("solved_by"):
             return "چالش امروز حل شده است؛ چالش تازه فردا می‌آید."
         return "💡 راهنمایی: " + challenge["hint"]
