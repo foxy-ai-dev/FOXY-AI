@@ -35,6 +35,10 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from search_service import search as web_search
+from community_features import (
+    create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
+    submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
+)
 from settings import (
     AI_API_KEY,
     AI_MODEL,
@@ -66,6 +70,7 @@ from storage import (
     log_action,
     get_modlog,
     increment_group_messages,
+    record_group_user_message,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -837,6 +842,10 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/welcome": group_welcome_toggle, "/setwelcome": group_setwelcome,
         "/report": group_report, "/announce": group_announce, "/modlog": group_modlog,
         "/groupstats": group_stats, "/groupinfo": group_info, "/invite": group_invite,
+        "/poll": group_poll_command, "/vote": group_vote_command,
+        "/pollresults": group_poll_results, "/pollclose": group_poll_close,
+        "/profile": group_profile_command, "/idea": group_idea_command,
+        "/ideas": group_ideas_command, "/ideadone": group_idea_done_command,
     }
     handler = handlers.get(command)
     if handler is None:
@@ -910,6 +919,83 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             ))
         else:
             await _run_ai(update, text)
+
+
+
+async def group_poll_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    if chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply_text("نظرسنجی را داخل گروه ایجاد کن.")
+        return
+    reply = create_group_poll(
+        _chat_key(chat.id), str(_telegram_user_key(user.id)),
+        user.full_name or user.username or str(user.id), _args(context),
+    )
+    await message.reply_text(reply)
+
+
+async def group_vote_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    reply = vote_group_poll(
+        _chat_key(chat.id), str(_telegram_user_key(user.id)), _args(context)
+    )
+    await message.reply_text(reply)
+
+
+async def group_poll_results(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if not chat:
+        return
+    await update.effective_message.reply_text(show_group_poll(_chat_key(chat.id)))
+
+
+async def group_poll_close(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    chat = update.effective_chat
+    if not chat:
+        return
+    await update.effective_message.reply_text(close_group_poll(_chat_key(chat.id)))
+
+
+async def group_profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    target = getattr(message, "reply_to_message", None)
+    target_user = getattr(target, "from_user", None) if target else None
+    selected = target_user or user
+    display_name = getattr(selected, "full_name", None) or getattr(selected, "username", None) or str(selected.id)
+    await message.reply_text(member_profile(
+        _chat_key(chat.id), int(selected.id), display_name,
+        platform_user_id=_telegram_user_key(selected.id),
+    ))
+
+
+async def group_idea_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    display_name = user.full_name or user.username or str(user.id)
+    await message.reply_text(submit_group_idea(
+        _chat_key(chat.id), str(_telegram_user_key(user.id)), display_name, _args(context)
+    ))
+
+
+async def group_ideas_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    await _reply_long(update.effective_message, owner_ideas_text())
+
+
+async def group_idea_done_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    await update.effective_message.reply_text(mark_idea_done(_args(context)))
 
 
 async def challenge_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1635,6 +1721,7 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
     if not message or not chat or not user or user.is_bot:
         return False
     increment_group_messages(_chat_key(chat.id))
+    record_group_user_message(_chat_key(chat.id), int(user.id))
     if await _is_group_admin(update, context):
         return False
     settings = get_group_settings(_chat_key(chat.id))
@@ -1741,6 +1828,14 @@ def build_telegram_application() -> Application | None:
         ("groupstats", group_stats),
         ("groupinfo", group_info),
         ("invite", group_invite),
+        ("poll", group_poll_command),
+        ("vote", group_vote_command),
+        ("pollresults", group_poll_results),
+        ("pollclose", group_poll_close),
+        ("profile", group_profile_command),
+        ("idea", group_idea_command),
+        ("ideas", group_ideas_command),
+        ("ideadone", group_idea_done_command),
     ]
     for name, handler in commands:
         application.add_handler(CommandHandler(name, handler))
