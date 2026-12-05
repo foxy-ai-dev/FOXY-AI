@@ -9,10 +9,12 @@ from telegram import BotCommand, Update
 from settings import (
     BOT_MODE, BOT_TOKEN, RENDER_EXTERNAL_URL, WEBHOOK_SECRET, OWNER_IDS,
     TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
+    RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET,
 )
 from bot_core import bot
 from storage import get_access_status, get_owner_id
 from telegram_integration import telegram_application, block_unjoined_telegram_update
+from rubika_integration import RubikaClient
 
 logging.basicConfig(level=logging.INFO)
 
@@ -20,7 +22,7 @@ class _SecretRedactionFilter(logging.Filter):
     def filter(self, record):
         try:
             message = record.getMessage()
-            for key in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET"):
+            for key in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET", "RUBIKA_BOT_TOKEN", "RUBIKA_WEBHOOK_SECRET"):
                 secret = os.environ.get(key)
                 if secret:
                     message = message.replace(secret, "[REDACTED]")
@@ -41,6 +43,8 @@ logger = logging.getLogger("foxy_ai.web")
 # Soroush group AI responses can take longer than a webhook request timeout.
 # Keep strong references to background tasks and acknowledge webhooks quickly.
 _SOROUSH_UPDATE_TASKS: set[asyncio.Task] = set()
+_RUBIKA_UPDATE_TASKS: set[asyncio.Task] = set()
+_rubika_client: RubikaClient | None = None
 
 
 async def _dispatch_soroush_update(update: dict, update_id: object) -> None:
@@ -57,6 +61,22 @@ async def _dispatch_soroush_update(update: dict, update_id: object) -> None:
 def _track_soroush_task(task: asyncio.Task) -> None:
     _SOROUSH_UPDATE_TASKS.add(task)
     task.add_done_callback(_SOROUSH_UPDATE_TASKS.discard)
+
+
+async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
+    client = _rubika_client
+    if client is None:
+        return
+    try:
+        await client.process_update(update)
+        logger.info("Rubika update processed: kind=%s", update_kind)
+    except Exception as exc:
+        logger.exception("Rubika update failed: kind=%s error_type=%s", update_kind, type(exc).__name__)
+
+
+def _track_rubika_task(task: asyncio.Task) -> None:
+    _RUBIKA_UPDATE_TASKS.add(task)
+    task.add_done_callback(_RUBIKA_UPDATE_TASKS.discard)
 
 PRE_APPROVAL_COMMANDS = {
     "/start", "/channels", "/updates", "/myid", "/verify",
@@ -151,6 +171,7 @@ async def _block_unapproved_update(update: dict) -> bool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _rubika_client
     telegram_initialized = False
     telegram_started = False
     try:
@@ -309,8 +330,29 @@ async def lifespan(app: FastAPI):
                     type(exc).__name__,
                 )
 
+        if RUBIKA_BOT_TOKEN:
+            try:
+                if len(RUBIKA_WEBHOOK_SECRET) < 24:
+                    raise RuntimeError("RUBIKA_WEBHOOK_SECRET must be at least 24 characters")
+                _rubika_client = RubikaClient(RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET)
+                rubika_identity = await _rubika_client.activate_webhook(RENDER_EXTERNAL_URL)
+                logger.info("FOXY AI Rubika webhook activated; bot identity verified: %s", rubika_identity)
+            except Exception as exc:
+                logger.warning("Rubika startup did not complete (%s); other platforms remain available", type(exc).__name__)
+                if _rubika_client is not None:
+                    try:
+                        await _rubika_client.close()
+                    except Exception:
+                        pass
+                _rubika_client = None
         yield
     finally:
+        if _rubika_client is not None:
+            try:
+                await _rubika_client.close()
+            except Exception as exc:
+                logger.warning("Rubika client shutdown failed (%s)", type(exc).__name__)
+            _rubika_client = None
         if telegram_application is not None and telegram_started:
             try:
                 await telegram_application.stop()
@@ -346,7 +388,12 @@ async def home():
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "FOXY AI", "telegram_enabled": bool(TELEGRAM_BOT_TOKEN)}
+    return {
+        "ok": True,
+        "service": "FOXY AI",
+        "telegram_enabled": bool(TELEGRAM_BOT_TOKEN),
+        "rubika_enabled": _rubika_client is not None,
+    }
 
 
 @app.post("/hook/{secret}")
@@ -386,6 +433,34 @@ async def webhook(secret: str, request: Request):
     except Exception as exc:
         logger.exception("Webhook processing failed: %r", exc)
         raise HTTPException(status_code=500, detail="Update processing failed") from exc
+
+
+@app.post("/rubika/hook/{secret}")
+async def rubika_webhook(secret: str, request: Request):
+    if _rubika_client is None or not RUBIKA_BOT_TOKEN:
+        raise HTTPException(status_code=404, detail="Rubika webhook is not enabled")
+    if not __import__("hmac").compare_digest(secret, RUBIKA_WEBHOOK_SECRET):
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Invalid update payload")
+        update = payload.get("update") or payload
+        if not isinstance(update, dict):
+            raise HTTPException(status_code=400, detail="Invalid Rubika update")
+        update_kind = str(update.get("type") or "unknown")
+        task = asyncio.create_task(
+            _dispatch_rubika_update(payload, update_kind),
+            name=f"rubika-update-{update_kind.lower()}",
+        )
+        _track_rubika_task(task)
+        logger.info("Rubika update queued: kind=%s", update_kind)
+        return {"ok": True, "queued": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Rubika webhook processing failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Rubika update processing failed") from exc
 
 
 @app.post("/telegram/hook/{secret}")
