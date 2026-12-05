@@ -26,6 +26,7 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
+from response_router import route_message
 from search_service import search as web_search
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
@@ -1982,6 +1983,13 @@ class RubikaClient:
                 return
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
+            route, prepared = route_message(prompt)
+            if route == "ignore":
+                return
+            if route == "ready" and prepared:
+                await self.send_message(chat_id, prepared, message_id)
+                logger.info("Rubika fast reply selected: mode=prepared group=true")
+                return
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
             return
 
@@ -2031,6 +2039,13 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, args, group_mode=False)
             return
         if not edited and text:
+            route, prepared = route_message(text)
+            if route == "ignore":
+                return
+            if route == "ready" and prepared:
+                await self.send_message(chat_id, prepared, message_id)
+                logger.info("Rubika fast reply selected: mode=prepared group=false")
+                return
             await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
 
     async def _handle_private_command(
