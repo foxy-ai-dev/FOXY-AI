@@ -24,6 +24,7 @@ import httpx
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
+from persian_commands import resolve_persian_command
 from search_service import search as web_search
 from settings import (
     AI_API_KEY,
@@ -1727,9 +1728,10 @@ class RubikaClient:
 
         text = str(message.get("text") or message.get("caption") or "").strip()
         command, args = _parse_command(text)
-        if not command and (text == "چالش" or text.startswith("چالش ")):
-            command = "/challenge"
-            args = text[len("چالش"):].strip()
+        if not command:
+            resolved = resolve_persian_command(text)
+            if resolved:
+                command, args = resolved
 
         if is_group:
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
