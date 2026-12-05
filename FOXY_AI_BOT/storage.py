@@ -430,6 +430,12 @@ def increment_group_messages(chat_id: str) -> int:
     return int(row["message_count"])
 
 
+def get_group_message_count(chat_id: str) -> int:
+    with _connect() as db:
+        row = _execute(db, "SELECT message_count FROM group_stats WHERE chat_id=?", (str(chat_id),)).fetchone()
+    return int(row["message_count"]) if row else 0
+
+
 def record_group_user_message(chat_id: str, user_id: int) -> dict[str, Any]:
     """Record a member message and return their current group statistics."""
     now = _now()
