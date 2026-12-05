@@ -60,12 +60,12 @@ def _track_soroush_task(task: asyncio.Task) -> None:
 
 PRE_APPROVAL_COMMANDS = {"/start", "/channels", "/updates", "/myid", "/verify"}
 REQUIRED_CHANNELS_NOTICE = (
-    "🔒 دسترسی FOXY AI قفل است و عضویت در هر دو فضای رسمی اجباری است.\n\n"
-    "📢 کانال اصلی: https://splus.ir/FOXY_AI\n"
-    "💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\n\n"
-    "بعد از عضویت در هر دو، در گفت‌وگوی خصوصی ربات /verify را بفرست. "
-    "مالک پس از بررسی دستی عضویت در هر دو فضا، دسترسی را فعال می‌کند.\n"
-    "تا پیش از تأیید مالک، تمام دستورها و امکانات ربات قفل می‌مانند."
+    "🔒 دسترسی FOXY AI قفل است و عضویت در هر دو فضای رسمی اجباری است.\\n\\n"
+    "📢 کانال اصلی: https://splus.ir/FOXY_AI\\n"
+    "💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\\n\\n"
+    "بعد از عضویت در هر دو، در گفتگوی خصوصی ربات /verify را بفرست. "
+    "ربات عضویت را خودکار بررسی می‌کند و فقط در صورت تأیید هر دو فضا، دسترسی را فعال می‌کند.\\n"
+    "اگر سرویس بررسی سروش‌پلاس پاسخ ندهد، دسترسی تا زمان تأیید واقعی قفل می‌ماند."
 )
 
 
@@ -77,12 +77,11 @@ def _command_name(text: str) -> str:
 
 
 async def _block_unapproved_update(update: dict) -> bool:
-    """Apply required-channel access gate before dispatching message handlers.
+    """Apply the access gate before dispatching private-chat handlers.
 
-    Access stays blocked until the owner manually verifies membership in both
-    official spaces and approves the user. The published Soroush Plus Bot API
-    currently has no documented getChatMember method, so the bot must not claim
-    to auto-verify membership from a button click.
+    Access stays blocked until /verify confirms membership in both required
+    Soroush spaces through getChat/getChatMember. The verification handler
+    fails closed: API errors or uncertain responses never grant access.
     """
     incoming = update.get("message") or update.get("edited_message")
     if not isinstance(incoming, dict):
