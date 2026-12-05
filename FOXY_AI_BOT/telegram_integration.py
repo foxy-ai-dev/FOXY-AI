@@ -952,6 +952,10 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await message.reply_text("جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.")
             return
 
+        settings = get_group_settings(_chat_key(chat.id))
+        if not int(settings.get("speaker_enabled", 1)):
+            return
+
         try:
             if await _run_group_admin_intent(update, context, prompt):
                 return
