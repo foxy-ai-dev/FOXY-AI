@@ -5,6 +5,7 @@ while keeping Telegram-specific user/chat identifiers separate.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -425,6 +426,7 @@ async def _setup_group_chat(
             [
                 BotCommand("start", "معرفی و راه‌اندازی گروه"),
                 BotCommand("grouphelp", "راهنمای امکانات گروه"),
+                BotCommand("status", "بررسی وضعیت ربات"),
                 BotCommand("admin", "پنل مدیریت گروه"),
                 BotCommand("ask", "پرسش از هوش مصنوعی"),
                 BotCommand("search", "جست‌وجوی وب"),
@@ -533,6 +535,7 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "🦊 راهنمای FOXY AI در تلگرام\n\n"
+        "/status — بررسی آنلاین‌بودن ربات، هوش مصنوعی و پایگاه داده\n"
         "/ask سؤال — گفتگو با هوش مصنوعی (اختیاری)\n"
         "در گروه: «فاکسی متن» دقیقاً معادل /ask متن است\n"
         "/search موضوع — جست‌وجوی وب\n"
@@ -1017,6 +1020,46 @@ async def dbstatus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         logger.exception("Telegram database check failed")
         await update.effective_message.reply_text("❌ اتصال پایگاه داده برقرار نشد. تنظیم DATABASE_URL را بررسی کن.")
 
+
+async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show safe, user-facing health information without exposing server secrets."""
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat:
+        return
+
+    lines = [
+        "🦊 وضعیت FOXY AI",
+        "ربات: ✅ فعال و آنلاین",
+        f"هوش مصنوعی: {'✅ تنظیم شده' if AI_API_KEY and AI_MODEL else '⚠️ تنظیم نشده'}",
+    ]
+
+    def _storage_status() -> str:
+        check_storage_connection()
+        return get_storage_backend()
+
+    try:
+        backend = await asyncio.to_thread(_storage_status)
+        lines.append(f"پایگاه داده: ✅ متصل ({backend})")
+    except Exception:
+        logger.exception("Telegram public status database check failed")
+        lines.append("پایگاه داده: ❌ در دسترس نیست")
+
+    if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        try:
+            me = await context.bot.get_me()
+            member = await context.bot.get_chat_member(chat.id, me.id)
+            raw_status = getattr(member, "status", "")
+            member_status = str(getattr(raw_status, "value", raw_status))
+            if member_status in {"administrator", "creator"}:
+                lines.append("دسترسی گروه: ✅ ربات مدیر گروه است")
+            else:
+                lines.append("دسترسی گروه: ⚠️ ربات مدیر گروه نیست؛ ابزارهای مدیریتی محدودند")
+        except Exception as exc:
+            logger.info("Telegram group status check failed: %s", type(exc).__name__)
+            lines.append("دسترسی گروه: ⚠️ وضعیت ادمین قابل بررسی نبود")
+
+    await message.reply_text("\n".join(lines))
 
 
 
@@ -1588,6 +1631,7 @@ def build_telegram_application() -> Application | None:
         ("knowledge", knowledge),
         ("unlearn", unlearn),
         ("dbstatus", dbstatus),
+        ("status", status_command),
         ("admin", group_admin_panel),
         ("grouphelp", group_admin_panel),
         ("warn", group_warn),
