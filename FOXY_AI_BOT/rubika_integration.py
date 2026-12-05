@@ -1,32 +1,99 @@
 """Rubika Bot API adapter for FOXY AI.
 
-This adapter is intentionally independent from the Soroush and Telegram clients.
-It shares FOXY's AI service and persistent conversation history while keeping
-Rubika chat/user identifiers namespaced.
+The adapter keeps platform-specific chat and user identifiers separate while
+reusing FOXY's AI service, memories, shared knowledge, and moderation storage.
+Only documented Rubika Bot API operations are used for native moderation.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import mimetypes
+import re
+import tempfile
 import time
+from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any
 
 import httpx
 
-from ai_service import answer as ai_answer
+from ai_service import answer as ai_answer, classify_group_admin_request
+from jokes import get_joke
+from search_service import search as web_search
+from settings import (
+    AI_API_KEY,
+    AI_MODEL,
+    RUBIKA_OWNER_IDS,
+    RUBIKA_MODERATOR_IDS,
+    WARNING_LIMIT,
+    ANTISPAM_WINDOW_SECONDS,
+    ANTISPAM_MAX_MESSAGES,
+)
+from storage import (
+    add_memory,
+    add_shared_knowledge,
+    clear_history,
+    clear_memories,
+    delete_shared_knowledge,
+    get_memories,
+    get_shared_knowledge,
+    get_storage_backend,
+    get_training_prompt,
+    set_training_prompt,
+    check_storage_connection,
+    get_group_settings,
+    set_group_setting,
+    add_warning,
+    get_warnings,
+    clear_warnings,
+    log_action,
+    get_modlog,
+    increment_group_messages,
+    get_group_message_count,
+    record_group_user_message,
+    get_group_user_stats,
+    get_top_group_users,
+)
 
 logger = logging.getLogger("foxy_ai.rubika")
 _API_ROOT = "https://botapi.rubika.ir/v3"
 _MAX_TEXT = 3900
+_MAX_FILE_BYTES = 50 * 1024 * 1024
+_GROUP_LINK_RE = re.compile(r"(?:https?://|www\.|rubika\.ir/|splus\.ir/|t\.me/)", re.IGNORECASE)
+_ENGLISH_RE = re.compile(r"[A-Za-z]")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+?98|0)?9\d{9}(?!\d)")
+_GROUP_RECENT: dict[tuple[str, str], deque[tuple[float, str]]] = defaultdict(deque)
+_RECENT_MESSAGES: dict[tuple[str, str], dict[str, Any]] = {}
+_RECENT_ORDER: dict[str, deque[str]] = defaultdict(deque)
+_RECENT_LIMIT = 500
+_BOT_MESSAGE_IDS: dict[str, set[str]] = defaultdict(set)
 
 
 def _stable_user_id(platform_user_id: str) -> int:
-    """Map Rubika's string IDs to a stable positive BIGINT for shared storage."""
-    digest = hashlib.sha256(("rubika:" + platform_user_id).encode("utf-8")).digest()
+    """Map a Rubika string ID to a stable positive BIGINT for shared storage."""
+    digest = hashlib.sha256(("rubika:" + str(platform_user_id)).encode("utf-8")).digest()
     return int.from_bytes(digest[:8], "big") & ((1 << 63) - 1)
 
 
-def _command(text: str) -> tuple[str, str]:
+def _group_key(chat_id: str) -> str:
+    return f"rubika:{chat_id}"
+
+
+def _normalise_text(value: str) -> str:
+    return (
+        (value or "")
+        .strip()
+        .casefold()
+        .replace("ي", "ی")
+        .replace("ك", "ک")
+        .replace("\u200c", " ")
+        .replace("ۀ", "ه")
+    )
+
+
+def _parse_command(text: str) -> tuple[str, str]:
     text = (text or "").strip()
     if not text.startswith("/"):
         return "", text
@@ -35,33 +102,114 @@ def _command(text: str) -> tuple[str, str]:
     return name, parts[1].strip() if len(parts) > 1 else ""
 
 
+def _is_owner(user_id: str | None) -> bool:
+    return bool(user_id) and str(user_id) in RUBIKA_OWNER_IDS
+
+
+def _is_admin(user_id: str | None) -> bool:
+    value = str(user_id or "")
+    return bool(value) and (value in RUBIKA_OWNER_IDS or value in RUBIKA_MODERATOR_IDS)
+
+
+def _json_value(raw: Any, expected_type: type, default: Any) -> Any:
+    if isinstance(raw, expected_type):
+        return raw
+    try:
+        value = json.loads(raw or "")
+        return value if isinstance(value, expected_type) else default
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return default
+
+
+def _remember_message(chat_id: str, message: dict[str, Any], *, is_bot: bool = False) -> None:
+    message_id = str(message.get("message_id") or "")
+    if not chat_id or not message_id:
+        return
+    key = (chat_id, message_id)
+    _RECENT_MESSAGES[key] = dict(message)
+    order = _RECENT_ORDER[chat_id]
+    if message_id not in order:
+        order.append(message_id)
+    while len(order) > _RECENT_LIMIT:
+        old_id = order.popleft()
+        _RECENT_MESSAGES.pop((chat_id, old_id), None)
+        _BOT_MESSAGE_IDS[chat_id].discard(old_id)
+    if is_bot:
+        _BOT_MESSAGE_IDS[chat_id].add(message_id)
+
+
+def _target_message(chat_id: str, message: dict[str, Any]) -> dict[str, Any] | None:
+    reply_id = str(message.get("reply_to_message_id") or "")
+    if not reply_id:
+        return None
+    return _RECENT_MESSAGES.get((chat_id, reply_id))
+
+
+def _target_user_id(chat_id: str, message: dict[str, Any]) -> str | None:
+    target = _target_message(chat_id, message)
+    if not target:
+        return None
+    target_id = target.get("sender_id")
+    return str(target_id) if target_id else None
+
+
+def _reply_target_id(message: dict[str, Any]) -> str | None:
+    value = message.get("reply_to_message_id")
+    return str(value) if value else None
+
+
+def _safe_json_settings(chat_id: str) -> dict[str, Any]:
+    settings = get_group_settings(chat_id)
+    for key, typ, default in (
+        ("locked_types", list, []),
+        ("special_users", list, []),
+        ("exempt_users", list, []),
+        ("soft_muted_users", list, []),
+        ("soft_mutes", dict, {}),
+    ):
+        settings[key] = _json_value(settings.get(key), typ, default)
+    return settings
+
+
 class RubikaClient:
-    """Small async client for the documented Rubika Bot API v3."""
+    """Async client for the documented Rubika Bot API v3."""
 
     def __init__(self, token: str, webhook_secret: str) -> None:
         self._token = token.strip()
         self._secret = webhook_secret.strip()
         self._http = httpx.AsyncClient(
-            timeout=httpx.Timeout(25.0, connect=8.0),
-            limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+            timeout=httpx.Timeout(45.0, connect=10.0),
+            limits=httpx.Limits(max_connections=50, max_keepalive_connections=25),
+            headers={"Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
         )
-        self._chat_types: dict[str, tuple[float, str]] = {}
+        self._chat_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._bot_id = ""
+        self._bot_username = ""
+        self._share_url = ""
 
     async def close(self) -> None:
         await self._http.aclose()
 
     async def call(self, method: str, **payload: Any) -> dict[str, Any]:
+        """Call Bot API without allowing token-bearing URLs into logs/errors."""
         url = f"{_API_ROOT}/{self._token}/{method}"
-        response = await self._http.post(url, json=payload)
-        response.raise_for_status()
-        body = response.json()
+        try:
+            response = await self._http.post(url, json=payload)
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"RUBIKA_NETWORK_{type(exc).__name__}") from None
+        if response.status_code >= 400:
+            raise RuntimeError(f"RUBIKA_HTTP_{response.status_code}")
+        try:
+            body = response.json()
+        except ValueError:
+            raise RuntimeError("RUBIKA_INVALID_JSON") from None
         if not isinstance(body, dict):
             raise RuntimeError("RUBIKA_INVALID_RESPONSE")
         status = str(body.get("status", "")).upper()
         if status and status != "OK":
-            # Never include the API URL or token in raised/logged errors.
-            detail = str(body.get("status_det") or body.get("error") or "API_ERROR")[:120]
-            raise RuntimeError(f"RUBIKA_{method.upper()}_{detail}")
+            detail = str(body.get("status_det") or body.get("error") or "API_ERROR")
+            detail = re.sub(r"[^A-Za-z0-9_\-\u0600-\u06FF ]", "", detail)[:100]
+            raise RuntimeError(f"RUBIKA_{method.upper()}_{detail or 'FAILED'}")
         data = body.get("data", {})
         return data if isinstance(data, dict) else {}
 
@@ -70,141 +218,1319 @@ class RubikaClient:
             raise RuntimeError("RUBIKA_WEBHOOK_SECRET_TOO_SHORT")
         identity = await self.call("getMe")
         bot_info = identity.get("bot", identity)
-        username = str(bot_info.get("username") or "") if isinstance(bot_info, dict) else ""
+        if isinstance(bot_info, dict):
+            self._bot_id = str(bot_info.get("bot_id") or "")
+            self._bot_username = str(bot_info.get("username") or "")
+            self._share_url = str(bot_info.get("share_url") or "")
         endpoint = f"{public_base_url.rstrip('/')}/rubika/hook/{self._secret}"
         await self.call("updateBotEndpoints", url=endpoint, type="ReceiveUpdate")
-        return username or "verified"
+        try:
+            await self.call(
+                "setCommands",
+                bot_commands=[
+                    {"command": "start", "description": "شروع و راه‌اندازی"},
+                    {"command": "help", "description": "راهنمای FOXY AI"},
+                    {"command": "about", "description": "درباره FOXY AI"},
+                    {"command": "ask", "description": "پرسش از هوش مصنوعی"},
+                    {"command": "search", "description": "جست‌وجوی وب"},
+                    {"command": "research", "description": "پژوهش و خلاصه‌سازی"},
+                    {"command": "joke", "description": "یک شوخی"},
+                    {"command": "status", "description": "وضعیت ربات"},
+                    {"command": "myid", "description": "نمایش شناسه روبیکا"},
+                    {"command": "remember", "description": "ذخیره یادداشت"},
+                    {"command": "memory", "description": "نمایش یادداشت‌ها"},
+                    {"command": "forget", "description": "پاک‌کردن یادداشت‌ها"},
+                    {"command": "clearhistory", "description": "پاک‌کردن تاریخچه"},
+                    {"command": "download", "description": "دریافت فایل پیام ریپلای‌شده"},
+                    {"command": "install", "description": "راهنمای نصب گروه"},
+                    {"command": "verify", "description": "وضعیت بررسی عضویت"},
+                    {"command": "admin", "description": "راهنمای مدیریت گروه"},
+                ],
+            )
+        except Exception as exc:
+            logger.info("Rubika command menu could not be registered (%s)", type(exc).__name__)
+        return self._bot_username or self._bot_id or "verified"
+
+    async def get_chat(self, chat_id: str) -> dict[str, Any]:
+        now = time.monotonic()
+        cached = self._chat_cache.get(str(chat_id))
+        if cached and cached[0] > now:
+            return dict(cached[1])
+        result = await self.call("getChat", chat_id=str(chat_id))
+        chat = result.get("chat", result)
+        if not isinstance(chat, dict):
+            raise RuntimeError("RUBIKA_INVALID_CHAT")
+        self._chat_cache[str(chat_id)] = (now + 180.0, dict(chat))
+        return chat
+
+    async def chat_type(self, chat_id: str, sender_id: str | None) -> str:
+        try:
+            chat = await self.get_chat(chat_id)
+            chat_type = str(chat.get("chat_type") or "")
+            if chat_type:
+                return chat_type
+        except Exception as exc:
+            logger.info("Rubika getChat unavailable (%s)", type(exc).__name__)
+        if sender_id and str(chat_id) == str(sender_id):
+            return "User"
+        return "Unknown"
 
     async def send_message(
         self,
         chat_id: str,
         text: str,
         reply_to_message_id: str | None = None,
-    ) -> None:
+        *,
+        chat_keypad: dict[str, Any] | None = None,
+    ) -> str | None:
+        chunks = [text[i:i + _MAX_TEXT] for i in range(0, len(text or ""), _MAX_TEXT)] or ["پاسخی برای نمایش وجود ندارد."]
+        last_id = None
+        for index, chunk in enumerate(chunks):
+            payload: dict[str, Any] = {"chat_id": str(chat_id), "text": chunk}
+            if index == 0 and reply_to_message_id:
+                payload["reply_to_message_id"] = str(reply_to_message_id)
+            if index == 0 and chat_keypad:
+                payload["chat_keypad_type"] = "New"
+                payload["chat_keypad"] = chat_keypad
+            result = await self.call("sendMessage", **payload)
+            last_id = str(result.get("message_id") or "") or None
+            if last_id:
+                _remember_message(
+                    str(chat_id),
+                    {"message_id": last_id, "text": chunk, "sender_id": self._bot_id, "sender_type": "Bot"},
+                    is_bot=True,
+                )
+        return last_id
+
+    async def edit_message(self, chat_id: str, message_id: str, text: str) -> None:
+        await self.call(
+            "editMessageText",
+            chat_id=str(chat_id),
+            message_id=str(message_id),
+            text=(text or "")[:_MAX_TEXT],
+        )
+
+    async def delete_message(self, chat_id: str, message_id: str) -> None:
+        await self.call("deleteMessage", chat_id=str(chat_id), message_id=str(message_id))
+        _RECENT_MESSAGES.pop((str(chat_id), str(message_id)), None)
+
+    async def ban_user(self, chat_id: str, user_id: str) -> None:
+        await self.call("banChatMember", chat_id=str(chat_id), user_id=str(user_id))
+
+    async def unban_user(self, chat_id: str, user_id: str) -> None:
+        await self.call("unbanChatMember", chat_id=str(chat_id), user_id=str(user_id))
+
+    async def download_file(self, file_id: str) -> tuple[bytes, str]:
+        info = await self.call("getFile", file_id=str(file_id))
+        download_url = str(info.get("download_url") or "")
+        if not download_url.startswith("https://"):
+            raise RuntimeError("RUBIKA_FILE_URL_MISSING")
+        try:
+            response = await self._http.get(download_url)
+            response.raise_for_status()
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"RUBIKA_FILE_DOWNLOAD_{type(exc).__name__}") from None
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(f"RUBIKA_FILE_DOWNLOAD_HTTP_{exc.response.status_code}") from None
+        if len(response.content) > _MAX_FILE_BYTES:
+            raise RuntimeError("RUBIKA_FILE_TOO_LARGE")
+        return response.content, download_url
+
+    async def upload_file(
+        self,
+        chat_id: str,
+        filename: str,
+        content: bytes,
+        caption: str = "",
+        reply_to_message_id: str | None = None,
+    ) -> str | None:
+        if len(content) > _MAX_FILE_BYTES:
+            raise RuntimeError("RUBIKA_FILE_TOO_LARGE")
+        extension = Path(filename).suffix.lower()
+        if extension in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+            file_type = "Image" if extension != ".gif" else "Gif"
+        elif extension in {".mp4", ".mov", ".m4v"}:
+            file_type = "Video"
+        elif extension in {".mp3", ".m4a", ".wav", ".ogg"}:
+            file_type = "Music"
+        else:
+            file_type = "File"
+
+        info = await self.call("requestSendFile", type=file_type)
+        upload_url = str(info.get("upload_url") or "")
+        if not upload_url.startswith("https://"):
+            raise RuntimeError("RUBIKA_UPLOAD_URL_MISSING")
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        try:
+            response = await self._http.post(
+                upload_url,
+                files={"file": (Path(filename).name, content, mime)},
+                timeout=httpx.Timeout(60.0, connect=15.0),
+            )
+            response.raise_for_status()
+            body = response.json()
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"RUBIKA_FILE_UPLOAD_{type(exc).__name__}") from None
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(f"RUBIKA_FILE_UPLOAD_HTTP_{exc.response.status_code}") from None
+        except ValueError:
+            raise RuntimeError("RUBIKA_FILE_UPLOAD_INVALID_JSON") from None
+
+        file_data = body.get("data", body) if isinstance(body, dict) else {}
+        file_id = str(file_data.get("file_id") or "") if isinstance(file_data, dict) else ""
+        if not file_id:
+            raise RuntimeError("RUBIKA_FILE_ID_MISSING")
         payload: dict[str, Any] = {
             "chat_id": str(chat_id),
-            "text": (text or "")[:_MAX_TEXT],
+            "file_id": file_id,
+            "text": (caption or "")[:1000],
         }
         if reply_to_message_id:
             payload["reply_to_message_id"] = str(reply_to_message_id)
-        await self.call("sendMessage", **payload)
+        result = await self.call("sendFile", **payload)
+        message_id = str(result.get("message_id") or "") or None
+        if message_id:
+            _remember_message(
+                str(chat_id),
+                {"message_id": message_id, "text": caption, "sender_id": self._bot_id, "sender_type": "Bot"},
+                is_bot=True,
+            )
+        return message_id
 
-    async def _chat_type(self, chat_id: str, sender_id: str | None) -> str:
-        now = time.monotonic()
-        cached = self._chat_types.get(chat_id)
-        if cached and cached[0] > now:
-            return cached[1]
+    async def _reply_long(self, chat_id: str, text: str, reply_to: str | None = None) -> None:
+        await self.send_message(chat_id, text, reply_to)
+
+    async def _run_ai(
+        self,
+        chat_id: str,
+        sender_id: str,
+        message_id: str | None,
+        prompt: str,
+        *,
+        search_context: str = "",
+        group_mode: bool = False,
+    ) -> None:
+        if not prompt.strip():
+            await self.send_message(chat_id, "سؤالت را بعد از دستور بنویس. مثال: /ask چرا آسمان آبی است؟", message_id)
+            return
+        started = time.monotonic()
+        status_id = None
         try:
-            result = await self.call("getChat", chat_id=chat_id)
-            chat = result.get("chat", result)
-            value = str(chat.get("chat_type") or "").strip()
-            if value:
-                self._chat_types[chat_id] = (now + 300.0, value)
-                return value
+            status_id = await self.send_message(chat_id, "🤔 در حال فکر کردن...", message_id)
         except Exception as exc:
-            logger.info("Rubika chat type lookup unavailable (%s)", type(exc).__name__)
+            logger.info("Rubika progress message unavailable (%s); continuing", type(exc).__name__)
+        try:
+            final = await ai_answer(
+                _group_key(chat_id),
+                _stable_user_id(sender_id),
+                prompt,
+                search_context=search_context,
+                group_mode=group_mode,
+            )
+        except RuntimeError as exc:
+            if str(exc) == "AI_NOT_CONFIGURED":
+                final = "قابلیت هوش مصنوعی هنوز تنظیم نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
+            else:
+                logger.warning("Rubika AI error (%s)", str(exc)[:100])
+                final = "ارتباط با سرویس هوش مصنوعی برقرار نشد. کمی بعد دوباره امتحان کن."
+        except Exception as exc:
+            logger.exception("Unexpected Rubika AI error (%s)", type(exc).__name__)
+            final = "⚠️ پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
+        final = (final or "پاسخی از سرویس هوش مصنوعی دریافت نشد.").strip()
+        edited = False
+        if status_id:
+            try:
+                first_chunk = final[:_MAX_TEXT]
+                await self.edit_message(chat_id, status_id, first_chunk)
+                edited = True
+            except Exception as exc:
+                logger.info("Rubika AI status edit unavailable (%s)", type(exc).__name__)
+                try:
+                    await self.delete_message(chat_id, status_id)
+                except Exception:
+                    pass
+        if not edited:
+            await self._reply_long(chat_id, final, message_id)
+        elif len(final) > _MAX_TEXT:
+            await self._reply_long(chat_id, final[_MAX_TEXT:], message_id)
+        logger.info(
+            "Rubika AI response completed: group_mode=%s elapsed_seconds=%.2f",
+            group_mode, time.monotonic() - started,
+        )
 
-        # In a private Rubika conversation the chat ID is normally the user ID.
-        fallback = "User" if sender_id and chat_id == sender_id else "Unknown"
-        self._chat_types[chat_id] = (now + 30.0, fallback)
-        return fallback
+    async def _search(self, chat_id: str, message_id: str, query: str, *, research: bool = False, group_mode: bool = False, sender_id: str = "") -> None:
+        if not query:
+            example = "/research تازه‌ترین قابلیت‌های پایتون" if research else "/search جدیدترین اخبار فناوری"
+            await self.send_message(chat_id, "مثال: " + example, message_id)
+            return
+        status_id = await self.send_message(chat_id, "🔎 دارم در وب جست‌وجو می‌کنم...", message_id)
+        try:
+            results = await web_search(query)
+            if not results:
+                text = "نتیجه‌ای پیدا نکردم. عبارت دیگری امتحان کن."
+            elif research:
+                context_text = "\n\n".join(
+                    f"عنوان: {item['title']}\nخلاصه: {item['body']}\nپیوند: {item['url']}"
+                    for item in results[:5]
+                )
+                if not sender_id:
+                    text = "برای پژوهش، شناسه فرستنده در پیام موجود نبود."
+                else:
+                    await self._run_ai(
+                        chat_id,
+                        sender_id,
+                        message_id,
+                        "با استفاده از نتایج وب، این موضوع را خلاصه و منبع‌ها را ذکر کن: " + query,
+                        search_context=context_text,
+                        group_mode=group_mode,
+                    )
+                    text = ""
+            else:
+                parts = ["🔎 نتایج جست‌وجو:"]
+                for index, item in enumerate(results[:5], 1):
+                    parts.append(f"{index}. {item['title']}\n{item['body']}\n{item['url']}")
+                text = "\n\n".join(parts)
+            if status_id:
+                try:
+                    await self.delete_message(chat_id, status_id)
+                except Exception:
+                    pass
+            if text:
+                await self._reply_long(chat_id, text, message_id)
+        except Exception as exc:
+            logger.warning("Rubika web search failed (%s)", type(exc).__name__)
+            notice = "جست‌وجوی وب فعلاً در دسترس نیست. کمی بعد دوباره تلاش کن."
+            if status_id:
+                try:
+                    await self.edit_message(chat_id, status_id, notice)
+                    return
+                except Exception:
+                    pass
+            await self.send_message(chat_id, notice, message_id)
+
+    async def _is_private(self, chat_id: str, sender_id: str, chat_type: str) -> bool:
+        return chat_type.casefold() == "user" or (
+            chat_type == "Unknown" and bool(sender_id) and str(chat_id) == str(sender_id)
+        )
+
+    async def _group_setup(self, chat_id: str, message_id: str | None = None) -> None:
+        try:
+            get_group_settings(_group_key(chat_id))
+        except Exception as exc:
+            logger.exception("Rubika group settings initialization failed (%s)", type(exc).__name__)
+        setup = (
+            "🦊 FOXY AI به گروه اضافه شد.\n\n"
+            "✅ تنظیمات این گروه جدا از گروه‌های دیگر ذخیره می‌شود.\n"
+            "💬 برای پاسخ هوش مصنوعی بنویس: فاکسی متن سؤال\n"
+            "یا از /ask متن سؤال استفاده کن.\n\n"
+            "🛡 برای ابزارهای مدیریتی، شناسه مدیران مجاز را در RUBIKA_OWNER_IDS یا "
+            "RUBIKA_MODERATOR_IDS در Render وارد کن و به خود ربات مجوز مدیریت لازم بده.\n\n"
+            "⚠️ برای دریافت پیام‌های معمولی گروه، گزینه «دریافت همه پیام‌های گروه و کانال» "
+            "را در تنظیمات BotFather روبیکا فعال کن."
+        )
+        await self.send_message(chat_id, setup, message_id)
+
+    async def _report_to_owners(self, report: str) -> int:
+        delivered = 0
+        for owner_id in RUBIKA_OWNER_IDS:
+            try:
+                await self.send_message(owner_id, report[:3500])
+                delivered += 1
+            except Exception as exc:
+                logger.info("Rubika report delivery to owner failed (%s)", type(exc).__name__)
+        return delivered
+
+    async def _status_text(self, chat_id: str, is_group: bool) -> str:
+        lines = [
+            "🦊 وضعیت FOXY AI",
+            "ربات روبیکا: ✅ فعال",
+            f"هوش مصنوعی: {'✅ تنظیم شده' if AI_API_KEY and AI_MODEL else '⚠️ تنظیم نشده'}",
+        ]
+        try:
+            backend = await __import__("asyncio").to_thread(
+                lambda: (check_storage_connection(), get_storage_backend())[1]
+            )
+            lines.append(f"پایگاه داده: ✅ متصل ({backend})")
+        except Exception as exc:
+            logger.warning("Rubika storage status failed (%s)", type(exc).__name__)
+            lines.append("پایگاه داده: ❌ در دسترس نیست")
+        if is_group:
+            lines.append(
+                "مدیریت گروه: شناسه‌های مجاز از RUBIKA_OWNER_IDS و RUBIKA_MODERATOR_IDS خوانده می‌شوند."
+            )
+        return "\n".join(lines)
+
+    async def _download_replied_file(
+        self,
+        chat_id: str,
+        message: dict[str, Any],
+        sender_id: str,
+    ) -> None:
+        reply_id = _reply_target_id(message)
+        if not reply_id:
+            await self.send_message(
+                chat_id,
+                "برای دانلود، روی پیام دارای فایل، عکس، ویدئو یا صدا ریپلای کن و /download بفرست.",
+                str(message.get("message_id") or ""),
+            )
+            return
+        source = _RECENT_MESSAGES.get((chat_id, reply_id))
+        file_info = source.get("file") if isinstance(source, dict) else None
+        if not isinstance(file_info, dict) or not file_info.get("file_id"):
+            await self.send_message(
+                chat_id,
+                "فایل پیام انتخاب‌شده در حافظه موقت ربات پیدا نشد. برای ذخیره پیام‌ها، قابلیت دریافت همه پیام‌های گروه را در BotFather روشن کن.",
+                str(message.get("message_id") or ""),
+            )
+            return
+        status_id = await self.send_message(chat_id, "⬇️ فایل در حال دریافت است...", str(message.get("message_id") or ""))
+        try:
+            file_bytes, _ = await self.download_file(str(file_info["file_id"]))
+            filename = str(file_info.get("file_name") or f"foxy_file_{reply_id}.bin")
+            filename = Path(filename.replace("\\", "/")).name
+            filename = re.sub(r"[\x00-\x1f]", "_", filename).strip(". ")[:120] or "foxy_file.bin"
+            if status_id:
+                try:
+                    await self.edit_message(chat_id, status_id, "⬆️ فایل دریافت شد؛ در حال ارسال...")
+                except Exception:
+                    pass
+            await self.upload_file(
+                chat_id,
+                filename,
+                file_bytes,
+                caption="📥 نسخهٔ دریافت‌شده از پیام گروه",
+                reply_to_message_id=str(message.get("message_id") or "") or None,
+            )
+            if status_id:
+                try:
+                    await self.delete_message(chat_id, status_id)
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.warning("Rubika download/repost failed (%s)", type(exc).__name__)
+            notice = "دانلود یا ارسال فایل ناموفق بود. ممکن است فایل در دسترس نباشد یا از سقف ۵۰ مگابایت بیشتر باشد."
+            if status_id:
+                try:
+                    await self.edit_message(chat_id, status_id, notice)
+                    return
+                except Exception:
+                    pass
+            await self.send_message(chat_id, notice, str(message.get("message_id") or ""))
+
+    async def _owner_command(self, command: str, chat_id: str, sender_id: str, message_id: str, args: str) -> bool:
+        user_key = _stable_user_id(sender_id)
+        if command in {"/ownerpanel", "/teachprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus"}:
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این دستور فقط برای مالک روبیکا FOXY AI فعال است.", message_id)
+                return True
+        if command == "/ownerpanel":
+            await self.send_message(
+                chat_id,
+                "👑 پنل مالک FOXY AI (روبیکا)\n\n"
+                "/teachprompt متن — تنظیم دستورالعمل مشترک\n"
+                "/teach متن — افزودن دانش مشترک\n"
+                "/knowledge — نمایش دانش مشترک\n"
+                "/unlearn شناسه — حذف دانش\n"
+                "/dbstatus — بررسی دیتابیس",
+                message_id,
+            )
+            return True
+        if command == "/teachprompt":
+            if not args:
+                reply = "مثال: /teachprompt همیشه فارسی روان و کوتاه جواب بده."
+            elif len(args) > 2500:
+                reply = "متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه."
+            else:
+                set_training_prompt(args)
+                reply = "✅ دستورالعمل مشترک ذخیره شد و از گفتگوی بعدی در هر سه پیام‌رسان اعمال می‌شود."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/teach":
+            if not args:
+                reply = "مثال: /teach نام رسمی سازنده ربات FOXY AI است."
+            elif len(args) > 1200:
+                reply = "هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد."
+            else:
+                item_id = add_shared_knowledge(args, user_key)
+                reply = f"✅ این مورد به دانش مشترک FOXY AI اضافه شد. شناسه: {item_id}"
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/knowledge":
+            items = get_shared_knowledge(30)
+            if not items:
+                reply = "هنوز دانش مشترکی ثبت نشده است."
+            else:
+                reply = "📚 دانش مشترک FOXY AI:\n\n" + "\n\n".join(
+                    f"#{item['id']} — {item['content']}" for item in items
+                )
+            await self._reply_long(chat_id, reply, message_id)
+            return True
+        if command == "/unlearn":
+            if not args.isdigit():
+                reply = "استفاده: /unlearn شناسه"
+            else:
+                ok = delete_shared_knowledge(int(args))
+                reply = "مورد دانش حذف شد. ✅" if ok else "چنین شناسه‌ای پیدا نشد."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/dbstatus":
+            try:
+                await __import__("asyncio").to_thread(check_storage_connection)
+                reply = f"✅ پایگاه داده متصل است. نوع ذخیره‌سازی: {get_storage_backend()}."
+            except Exception as exc:
+                logger.warning("Rubika database check failed (%s)", type(exc).__name__)
+                reply = "❌ اتصال پایگاه داده برقرار نشد. تنظیم DATABASE_URL را بررسی کن."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        return False
+
+    async def _private_command(
+        self,
+        command: str,
+        chat_id: str,
+        sender_id: str,
+        message_id: str,
+        args: str,
+    ) -> bool:
+        user_key = _stable_user_id(sender_id)
+        if command in {"/start", "/help", "/commands", "/about", "/verify", "/myid", "/status", "/joke"}:
+            if command == "/start":
+                owner_text = "\n\n👑 دسترسی مالک روبیکا برای این حساب فعال است." if _is_owner(sender_id) else ""
+                keypad = {
+                    "rows": [
+                        {"buttons": [{"id": "fx_help", "type": "Simple", "button_text": "راهنما"}, {"id": "fx_status", "type": "Simple", "button_text": "وضعیت"}]},
+                        {"buttons": [{"id": "fx_ask", "type": "Simple", "button_text": "پرسش از فاکسی"}, {"id": "fx_search", "type": "Simple", "button_text": "جست‌وجو"}]},
+                    ],
+                    "resize_keyboard": True,
+                    "one_time_keyboard": False,
+                }
+                await self.send_message(
+                    chat_id,
+                    "سلام! من 🦊 FOXY AI هستم.\n\n"
+                    "می‌توانی همین‌جا با من گفتگو کنی، سؤال بپرسی، جست‌وجو کنی و یادداشت ذخیره کنی.\n"
+                    "موتور هوش مصنوعی و دانش تأییدشده با نسخه‌های سروش و تلگرام مشترک است؛ تاریخچه هر پیام‌رسان جداست.\n\n"
+                    "برای راهنما /help را بفرست."
+                    + owner_text,
+                    message_id,
+                    chat_keypad=keypad,
+                )
+            elif command in {"/help", "/commands"}:
+                await self.send_message(
+                    chat_id,
+                    "🦊 راهنمای FOXY AI در روبیکا\n\n"
+                    "/status — وضعیت ربات، هوش مصنوعی و پایگاه داده\n"
+                    "/ask سؤال — گفتگو با هوش مصنوعی\n"
+                    "در چت خصوصی، ارسال متن عادی هم به فاکسی می‌رسد.\n"
+                    "/search موضوع — جست‌وجوی وب\n"
+                    "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
+                    "/joke — یک شوخی\n"
+                    "/remember متن — ذخیره یادداشت شخصی\n"
+                    "/memory — نمایش یادداشت‌ها\n"
+                    "/forget — پاک‌کردن یادداشت‌ها\n"
+                    "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
+                    "/myid — نمایش شناسه روبیکا\n"
+                    "/verify — توضیح وضعیت عضویت اجباری\n"
+                    "/about — درباره ربات\n"
+                    "/install — راهنمای افزودن به گروه\n\n"
+                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel",
+                    message_id,
+                )
+            elif command == "/about":
+                await self.send_message(
+                    chat_id,
+                    "🦊 FOXY AI | دستیار هوشمند\n"
+                    "گفتگو، جست‌وجوی وب، آموزش، کمک برنامه‌نویسی، شوخی و حافظه شخصی اختیاری.\n\n"
+                    "موتور هوش مصنوعی و دانش مشترک میان روبیکا، تلگرام و سروش مشترک است.",
+                    message_id,
+                )
+            elif command == "/verify":
+                await self.send_message(
+                    chat_id,
+                    "ℹ️ بررسی خودکار عضویت کانال برای روبیکا در Bot API رسمی متد قابل اتکای بررسی عضویت ارائه نمی‌کند؛ "
+                    "بنابراین در روبیکا عضویت اجباری فعال نشده است.",
+                    message_id,
+                )
+            elif command == "/myid":
+                state = "دسترسی مالک روبیکا فعال است." if _is_owner(sender_id) else (
+                    "برای فعال‌کردن دسترسی مالک، این شناسه را در RUBIKA_OWNER_IDS در Environment رندر قرار بده."
+                )
+                await self.send_message(chat_id, f"شناسه روبیکا شما:\n{sender_id}\n\n{state}", message_id)
+            elif command == "/status":
+                await self.send_message(chat_id, await self._status_text(chat_id, False), message_id)
+            elif command == "/joke":
+                await self.send_message(chat_id, get_joke(), message_id)
+            return True
+
+        if command == "/ask":
+            await self._run_ai(chat_id, sender_id, message_id, args, group_mode=False)
+            return True
+        if command == "/search":
+            await self._search(chat_id, message_id, args, sender_id=sender_id)
+            return True
+        if command == "/research":
+            await self._search(chat_id, message_id, args, research=True, sender_id=sender_id)
+            return True
+        if command == "/remember":
+            if not args:
+                reply = "مثال: /remember من به بازی‌سازی علاقه دارم"
+            elif len(args) > 500:
+                reply = "یادداشت خیلی طولانی است؛ حداکثر ۵۰۰ نویسه."
+            else:
+                add_memory(user_key, args)
+                reply = "یادداشت فقط برای همین حساب روبیکا ذخیره شد. برای دیدنش /memory و برای پاک‌کردنش /forget را بزن."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/memory":
+            items = get_memories(user_key)
+            reply = "هنوز یادداشتی ذخیره نکرده‌ای." if not items else (
+                "🧠 یادداشت‌های ذخیره‌شده:\n" + "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1))
+            )
+            await self._reply_long(chat_id, reply, message_id)
+            return True
+        if command == "/forget":
+            clear_memories(user_key)
+            await self.send_message(chat_id, "یادداشت‌های حساب روبیکا پاک شدند. ✅", message_id)
+            return True
+        if command == "/clearhistory":
+            clear_history(_group_key(chat_id), user_key)
+            await self.send_message(chat_id, "تاریخچه گفتگوی روبیکا پاک شد. ✅", message_id)
+            return True
+        if await self._owner_command(command, chat_id, sender_id, message_id, args):
+            return True
+        return False
+
+    async def _require_group_admin(self, chat_id: str, sender_id: str, message_id: str) -> bool:
+        if _is_admin(sender_id):
+            return True
+        await self.send_message(
+            chat_id,
+            "این دستور فقط برای شناسه‌های ثبت‌شده در RUBIKA_OWNER_IDS یا RUBIKA_MODERATOR_IDS فعال است.",
+            message_id,
+        )
+        return False
+
+    async def _get_target_for_action(
+        self,
+        chat_id: str,
+        message: dict[str, Any],
+        args: str,
+        *,
+        allow_explicit_id: bool = False,
+    ) -> str | None:
+        target_id = _target_user_id(chat_id, message)
+        if target_id:
+            return target_id
+        if allow_explicit_id and args.strip():
+            candidate = args.strip().split()[0]
+            if re.fullmatch(r"[A-Za-z0-9_\-:.]{4,128}", candidate):
+                return candidate
+        return None
+
+    async def _set_group_toggle(
+        self,
+        chat_id: str,
+        actor_id: str,
+        message_id: str,
+        key: str,
+        label: str,
+        value: str,
+    ) -> None:
+        if value not in {"on", "off", "روشن", "خاموش"}:
+            await self.send_message(chat_id, f"استفاده: /{key} on یا /{key} off", message_id)
+            return
+        enabled = value in {"on", "روشن"}
+        set_group_setting(_group_key(chat_id), key, 1 if enabled else 0)
+        log_action(_group_key(chat_id), _stable_user_id(actor_id), None, key, value)
+        await self.send_message(chat_id, f"{label} " + ("روشن شد ✅" if enabled else "خاموش شد."), message_id)
+
+    async def _group_command(
+        self,
+        command: str,
+        chat_id: str,
+        sender_id: str,
+        message: dict[str, Any],
+        args: str,
+    ) -> bool:
+        message_id = str(message.get("message_id") or "")
+        chat_key = _group_key(chat_id)
+
+        if command in {"/help", "/commands", "/admin", "/grouphelp"}:
+            if command in {"/admin", "/grouphelp"} and not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+            await self.send_message(
+                chat_id,
+                "🛡 راهنمای مدیریت FOXY AI در روبیکا\n\n"
+                "/warn دلیل — اخطار با ریپلای\n"
+                "/warnings — تعداد اخطار کاربرِ ریپلای‌شده\n"
+                "/clearwarns — پاک‌کردن اخطار با ریپلای\n"
+                "/ban — مسدودکردن کاربر با ریپلای\n"
+                "/kick — حذف کاربر با ریپلای (مسدودسازی و رفع فوری)\n"
+                "/unban شناسه — رفع مسدودی\n"
+                "/mute دقیقه — سکوت نرم با ریپلای؛ پیام‌های بعدی حذف می‌شوند\n"
+                "/unmute — رفع سکوت با ریپلای\n"
+                "/del — حذف پیام ریپلای‌شده\n"
+                "/lock و /unlock — قفل نرم گروه با حذف پیام اعضا\n"
+                "/antilink on|off — ضدلینک\n"
+                "/antispam on|off — ضداسپم\n"
+                "/antirepeat on|off — ضدتکرار\n"
+                "/badwords add|remove|list|clear — فیلتر واژه‌ها\n"
+                "/setrules متن و /rules — قوانین\n"
+                "/welcome on|off و /setwelcome متن — ذخیره تنظیم خوشامدگویی\n"
+                "/report دلیل — گزارش پیام ریپلای‌شده\n"
+                "/announce متن — اطلاعیه\n"
+                "/modlog — گزارش اقدامات\n"
+                "/groupstats — آمار پیام‌ها\n"
+                "/groupinfo — اطلاعات گروه\n\n"
+                "محدودیت‌های Bot API روبیکا: سنجاق/برداشتن سنجاق، لینک دعوت، سکوت واقعی زمان‌دار و تشخیص ادمینِ فرستنده از API عمومی قابل اتکا نیست. "
+                "سکوت و قفل گروه در FOXY نرم است و با حذف پیام‌های دریافتی انجام می‌شود.\n"
+                "برای دریافت همه پیام‌های گروه، گزینه دریافت همه پیام‌ها را در BotFather فعال کن.",
+                message_id,
+            )
+            return True
+
+        if command == "/rules":
+            settings = get_group_settings(chat_key)
+            await self.send_message(chat_id, "📜 قوانین گروه:\n" + (settings.get("rules") or "هنوز قانونی ثبت نشده است."), message_id)
+            return True
+
+        if command == "/groupinfo":
+            try:
+                chat = await self.get_chat(chat_id)
+                title = chat.get("title") or "بدون نام"
+                chat_type = chat.get("chat_type") or "نامشخص"
+                username = chat.get("username") or "ثبت نشده"
+                text = (
+                    f"👥 اطلاعات گروه\nنام: {title}\nشناسه: {chat_id}\n"
+                    f"نوع: {chat_type}\nنام کاربری: {username}\n"
+                    "تعداد اعضا: در متد رسمی getChat ارائه نشده است."
+                )
+            except Exception as exc:
+                logger.warning("Rubika group info failed (%s)", type(exc).__name__)
+                text = "دریافت اطلاعات گروه ناموفق بود."
+            await self.send_message(chat_id, text, message_id)
+            return True
+
+        if command in {"/pin", "/unpin"}:
+            await self.send_message(chat_id, "این عملیات در فهرست متدهای رسمی فعلی Bot API روبیکا موجود نیست؛ پیام را می‌توان با قابلیت‌های خود روبیکا سنجاق کرد.", message_id)
+            return True
+
+        if command == "/invite":
+            await self.send_message(chat_id, "ساخت لینک دعوت گروه از طریق Bot API رسمی در دسترس نیست. لینک را از تنظیمات خود گروه کپی کن.", message_id)
+            return True
+
+        if command in {
+            "/warn", "/warnings", "/clearwarns", "/ban", "/kick", "/unban",
+            "/mute", "/unmute", "/del", "/lock", "/unlock", "/antilink",
+            "/antispam", "/antirepeat", "/badwords", "/setrules",
+            "/welcome", "/setwelcome", "/announce", "/modlog", "/groupstats",
+        }:
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+
+        if command == "/warn":
+            target = await self._get_target_for_action(chat_id, message, args)
+            if not target:
+                await self.send_message(chat_id, "برای اخطار، روی پیام کاربر ریپلای کن و /warn دلیل را بفرست.", message_id)
+                return True
+            warning_count = add_warning(chat_key, _stable_user_id(target))
+            log_action(chat_key, _stable_user_id(sender_id), _stable_user_id(target), "warn", args[:250])
+            await self.send_message(chat_id, f"⚠️ اخطار ثبت شد. تعداد اخطارهای این کاربر: {warning_count}/{WARNING_LIMIT}", message_id)
+            return True
+
+        if command in {"/warnings", "/clearwarns"}:
+            target = await self._get_target_for_action(chat_id, message, args)
+            if not target:
+                await self.send_message(chat_id, "برای این دستور، روی پیام کاربر ریپلای کن.", message_id)
+                return True
+            target_key = _stable_user_id(target)
+            if command == "/warnings":
+                count = get_warnings(chat_key, target_key)
+                await self.send_message(chat_id, f"تعداد اخطارهای کاربر: {count}/{WARNING_LIMIT}", message_id)
+            else:
+                clear_warnings(chat_key, target_key)
+                log_action(chat_key, _stable_user_id(sender_id), target_key, "clearwarns")
+                await self.send_message(chat_id, "✅ اخطارهای کاربر پاک شد.", message_id)
+            return True
+
+        if command in {"/ban", "/kick"}:
+            target = await self._get_target_for_action(chat_id, message, args)
+            if not target:
+                await self.send_message(chat_id, "برای این دستور، روی پیام کاربر ریپلای کن.", message_id)
+                return True
+            try:
+                await self.ban_user(chat_id, target)
+                if command == "/kick":
+                    await self.unban_user(chat_id, target)
+                    result = "✅ کاربر از گروه خارج شد؛ امکان پیوستن دوباره دارد."
+                else:
+                    result = "⛔ کاربر از گروه مسدود شد."
+                log_action(chat_key, _stable_user_id(sender_id), _stable_user_id(target), command[1:])
+            except Exception as exc:
+                logger.warning("Rubika %s failed (%s)", command, type(exc).__name__)
+                result = "عملیات ناموفق بود؛ مطمئن شو ربات در گروه مدیر است و مجوز مسدودسازی دارد."
+            await self.send_message(chat_id, result, message_id)
+            return True
+
+        if command == "/unban":
+            target = await self._get_target_for_action(chat_id, message, args, allow_explicit_id=True)
+            if not target:
+                await self.send_message(chat_id, "استفاده: /unban شناسه کاربر", message_id)
+                return True
+            try:
+                await self.unban_user(chat_id, target)
+                log_action(chat_key, _stable_user_id(sender_id), _stable_user_id(target), "unban")
+                reply = "✅ مسدودیت کاربر برداشته شد."
+            except Exception as exc:
+                logger.warning("Rubika unban failed (%s)", type(exc).__name__)
+                reply = "رفع مسدودی ناموفق بود؛ مجوز مدیریت ربات را بررسی کن."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command in {"/mute", "/unmute"}:
+            target = await self._get_target_for_action(chat_id, message, args)
+            if not target:
+                await self.send_message(chat_id, "برای این دستور، روی پیام کاربر ریپلای کن.", message_id)
+                return True
+            settings = _safe_json_settings(chat_key)
+            mutes = settings.get("soft_mutes", {})
+            legacy = {str(item): 0 for item in settings.get("soft_muted_users", [])}
+            mutes.update(legacy)
+            if command == "/mute":
+                parts = args.split()
+                minutes = 60
+                if parts and parts[0].isdigit():
+                    minutes = max(1, min(10080, int(parts[0])))
+                mutes[target] = int(time.time()) + minutes * 60
+                reply = f"🔇 سکوت نرم برای {minutes} دقیقه فعال شد؛ پیام‌های بعدی این کاربر حذف می‌شوند."
+                action = "soft_mute"
+            else:
+                mutes.pop(target, None)
+                legacy.pop(target, None)
+                reply = "✅ سکوت نرم کاربر برداشته شد."
+                action = "soft_unmute"
+            set_group_setting(chat_key, "soft_mutes", json.dumps(mutes, ensure_ascii=False))
+            set_group_setting(chat_key, "soft_muted_users", json.dumps(list(legacy), ensure_ascii=False))
+            log_action(chat_key, _stable_user_id(sender_id), _stable_user_id(target), action)
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command == "/del":
+            target_message_id = _reply_target_id(message)
+            if not target_message_id and args:
+                target_message_id = args.split()[0]
+            if not target_message_id:
+                await self.send_message(chat_id, "برای حذف پیام، روی پیام موردنظر ریپلای کن و /del بزن.", message_id)
+                return True
+            try:
+                await self.delete_message(chat_id, target_message_id)
+                log_action(chat_key, _stable_user_id(sender_id), None, "delete", target_message_id)
+                await self.send_message(chat_id, "✅ پیام حذف شد.", message_id)
+            except Exception as exc:
+                logger.warning("Rubika delete message failed (%s)", type(exc).__name__)
+                await self.send_message(chat_id, "حذف نشد؛ ربات باید مدیر گروه و دارای مجوز حذف پیام باشد.", message_id)
+            return True
+
+        if command in {"/lock", "/unlock"}:
+            settings = _safe_json_settings(chat_key)
+            locks = set(str(item) for item in settings.get("locked_types", []))
+            if command == "/lock":
+                locks.add("all")
+                response = "🔒 قفل نرم گروه فعال شد؛ پیام‌های اعضای عادی پس از دریافت حذف می‌شوند."
+                action = "soft_lock"
+            else:
+                locks.discard("all")
+                response = "🔓 قفل نرم گروه برداشته شد."
+                action = "soft_unlock"
+            set_group_setting(chat_key, "locked_types", json.dumps(sorted(locks), ensure_ascii=False))
+            log_action(chat_key, _stable_user_id(sender_id), None, action)
+            await self.send_message(chat_id, response, message_id)
+            return True
+
+        if command in {"/antilink", "/antispam", "/antirepeat"}:
+            label = {"/antilink": "ضدلینک", "/antispam": "ضداسپم", "/antirepeat": "ضدتکرار"}[command]
+            await self._set_group_toggle(chat_id, sender_id, message_id, command[1:], label, (args.split() or [""])[0].lower())
+            return True
+
+        if command == "/badwords":
+            parts = args.split()
+            action = parts[0].lower() if parts else "list"
+            phrase = " ".join(parts[1:]).strip()
+            settings = get_group_settings(chat_key)
+            words = [item.strip() for item in str(settings.get("bad_words") or "").splitlines() if item.strip()]
+            if action == "list":
+                reply = "📋 فهرست فیلتر:\n" + ("\n".join(f"• {item}" for item in words) or "خالی است.")
+            elif action == "clear":
+                words = []
+                reply = "✅ فهرست فیلتر پاک شد."
+            elif action == "add" and phrase:
+                if len(phrase) > 60:
+                    reply = "هر عبارت باید حداکثر ۶۰ نویسه باشد."
+                else:
+                    if phrase.casefold() not in {item.casefold() for item in words}:
+                        words.append(phrase)
+                    reply = "✅ عبارت به فهرست فیلتر اضافه شد."
+            elif action == "remove" and phrase:
+                words = [item for item in words if item.casefold() != phrase.casefold()]
+                reply = "✅ عبارت از فهرست فیلتر حذف شد."
+            else:
+                reply = "استفاده: /badwords add عبارت | /badwords remove عبارت | /badwords list | /badwords clear"
+                await self.send_message(chat_id, reply, message_id)
+                return True
+            set_group_setting(chat_key, "bad_words", "\n".join(words[:40]))
+            log_action(chat_key, _stable_user_id(sender_id), None, "badwords", action)
+            await self._reply_long(chat_id, reply, message_id)
+            return True
+
+        if command == "/setrules":
+            if not args:
+                reply = "استفاده: /setrules متن قوانین"
+            else:
+                set_group_setting(chat_key, "rules", args[:1500])
+                log_action(chat_key, _stable_user_id(sender_id), None, "setrules")
+                reply = "✅ قوانین گروه ذخیره شد."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command == "/welcome":
+            value = (args.split() or [""])[0].lower()
+            if value not in {"on", "off"}:
+                reply = "استفاده: /welcome on یا /welcome off"
+            else:
+                set_group_setting(chat_key, "welcome_enabled", 1 if value == "on" else 0)
+                reply = (
+                    "✅ تنظیم خوشامدگویی ذخیره شد؛ اما Bot API روبیکا رویداد ورود اعضای عادی را ارسال نمی‌کند، "
+                    "پس ارسال خودکار پیام هنگام ورود فعلاً فعال نیست."
+                )
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command == "/setwelcome":
+            if not args:
+                reply = "استفاده: /setwelcome متن؛ متغیرهای {name} و {title} ذخیره می‌شوند."
+            else:
+                set_group_setting(chat_key, "welcome_text", args[:800])
+                reply = "✅ متن خوشامدگویی ذخیره شد؛ رویداد ورود اعضای عادی از API روبیکا در دسترس نیست."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command == "/report":
+            target = _target_message(chat_id, message)
+            if not target:
+                await self.send_message(chat_id, "برای گزارش، روی پیام موردنظر ریپلای کن و /report دلیل را بفرست.", message_id)
+                return True
+            target_user = str(target.get("sender_id") or "")
+            reason = args[:250] or "بدون توضیح"
+            target_text = str(target.get("text") or "[پیام رسانه‌ای]")[:700]
+            log_action(
+                chat_key,
+                _stable_user_id(sender_id),
+                _stable_user_id(target_user) if target_user else None,
+                "report",
+                reason,
+            )
+            report_text = (
+                "🚨 گزارش گروه FOXY AI\n"
+                f"گروه: {chat_id}\n"
+                f"گزارش‌دهنده: {sender_id}\n"
+                f"کاربر گزارش‌شده: {target_user or 'نامشخص'}\n"
+                f"دلیل: {reason}\n"
+                f"متن: {target_text}"
+            )
+            delivered = await self._report_to_owners(report_text)
+            reply = "✅ گزارش ثبت شد و برای مالک ارسال شد." if delivered else "✅ گزارش ثبت شد؛ پیام خصوصی به مالک تحویل نشد."
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command == "/announce":
+            if not args:
+                reply = "استفاده: /announce متن اطلاعیه"
+            else:
+                await self.send_message(chat_id, "📢 اطلاعیه مدیران\n\n" + args[:2500], message_id)
+                log_action(chat_key, _stable_user_id(sender_id), None, "announce")
+                return True
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command == "/modlog":
+            entries = get_modlog(chat_key, 15)
+            if not entries:
+                reply = "هنوز اقدامی ثبت نشده است."
+            else:
+                lines = ["🧾 آخرین اقدامات مدیریتی:"]
+                for item in entries:
+                    lines.append(
+                        f"• {item['action']} | مدیر: {item['actor_id']} | هدف: {item['target_id']} | {item['created_at']}"
+                    )
+                reply = "\n".join(lines)
+            await self._reply_long(chat_id, reply, message_id)
+            return True
+
+        if command == "/groupstats":
+            count = get_group_message_count(chat_key)
+            settings = get_group_settings(chat_key)
+            reply = (
+                f"📊 آمار گروه\nپیام‌های ثبت‌شده: {count}\n"
+                f"ضدلینک: {'روشن' if settings.get('antilink') else 'خاموش'} | "
+                f"ضداسپم: {'روشن' if settings.get('antispam') else 'خاموش'} | "
+                f"ضدتکرار: {'روشن' if settings.get('antirepeat') else 'خاموش'}"
+            )
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        return False
+
+    async def _moderate_group_message(
+        self,
+        chat_id: str,
+        sender_id: str,
+        message: dict[str, Any],
+        *,
+        record_stats: bool = True,
+    ) -> bool:
+        if not sender_id or _is_admin(sender_id):
+            return False
+        chat_key = _group_key(chat_id)
+        if record_stats:
+            try:
+                increment_group_messages(chat_key)
+                record_group_user_message(chat_key, _stable_user_id(sender_id))
+            except Exception as exc:
+                logger.warning("Rubika group stats update failed (%s)", type(exc).__name__)
+        settings = _safe_json_settings(chat_key)
+        if sender_id in {str(item) for item in settings.get("exempt_users", [])}:
+            return False
+
+        raw_text = str(message.get("text") or message.get("caption") or "").strip()
+        file_obj = message.get("file") if isinstance(message.get("file"), dict) else {}
+        sticker = message.get("sticker") if isinstance(message.get("sticker"), dict) else {}
+        media_type = ""
+        if sticker:
+            media_type = "sticker"
+        elif file_obj:
+            file_name = str(file_obj.get("file_name") or "").lower()
+            ext = Path(file_name).suffix
+            if ext in {".jpg", ".jpeg", ".png", ".webp"}:
+                media_type = "photo"
+            elif ext in {".mp4", ".mov", ".m4v"}:
+                media_type = "video"
+            elif ext in {".mp3", ".wav", ".ogg", ".m4a"}:
+                media_type = "audio"
+            else:
+                media_type = "file"
+
+        reason = ""
+        soft_mutes = settings.get("soft_mutes", {})
+        if not isinstance(soft_mutes, dict):
+            soft_mutes = {}
+        legacy_muted = {str(item) for item in settings.get("soft_muted_users", [])}
+        expires = soft_mutes.get(sender_id)
+        if sender_id in legacy_muted:
+            reason = "soft_mute"
+        elif expires is not None:
+            try:
+                expiry = float(expires)
+            except (TypeError, ValueError):
+                expiry = 0
+            if expiry > time.time():
+                reason = "soft_mute"
+            else:
+                soft_mutes.pop(sender_id, None)
+                set_group_setting(chat_key, "soft_mutes", json.dumps(soft_mutes, ensure_ascii=False))
+
+        if not reason and "all" in {str(item) for item in settings.get("locked_types", [])}:
+            reason = "soft_group_lock"
+        if not reason and media_type and media_type in {str(item) for item in settings.get("locked_types", [])}:
+            reason = f"lock_{media_type}"
+        if not reason and settings.get("antilink") and _GROUP_LINK_RE.search(raw_text):
+            reason = "antilink"
+        if not reason and settings.get("antispam"):
+            key = (chat_id, sender_id)
+            now = time.monotonic()
+            window = _GROUP_RECENT[key]
+            while window and now - window[0][0] > ANTISPAM_WINDOW_SECONDS:
+                window.popleft()
+            window.append((now, raw_text.casefold()))
+            if len(window) > ANTISPAM_MAX_MESSAGES:
+                reason = "antispam"
+                window.clear()
+        if not reason and settings.get("antirepeat"):
+            key = (chat_id, sender_id)
+            now = time.monotonic()
+            window = _GROUP_RECENT[key]
+            while window and now - window[0][0] > 45:
+                window.popleft()
+            normalized = " ".join(raw_text.casefold().split())
+            if normalized and any(old == normalized for _, old in list(window)[:-1]):
+                reason = "antirepeat"
+        if not reason:
+            words = [item.casefold() for item in str(settings.get("bad_words") or "").splitlines() if item.strip()]
+            lowered = raw_text.casefold()
+            if any(word in lowered for word in words):
+                reason = "badword"
+
+        if not reason:
+            return False
+        message_id = str(message.get("message_id") or "")
+        try:
+            if message_id:
+                await self.delete_message(chat_id, message_id)
+            log_action(chat_key, None, _stable_user_id(sender_id), f"{reason}-delete")
+        except Exception as exc:
+            logger.info("Rubika moderation delete failed for %s (%s)", reason, type(exc).__name__)
+        return True
+
+    async def _natural_admin_intent(
+        self,
+        chat_id: str,
+        sender_id: str,
+        message: dict[str, Any],
+        prompt: str,
+    ) -> bool:
+        normal = _normalise_text(prompt)
+        admin_words = (
+            "اخطار", "هشدار", "بن", "مسدود", "اخراج", "ساکت", "میوت",
+            "حذف پیام", "پاک کن", "قفل گروه", "بازگشایی", "ضدلینک",
+            "ضداسپم", "ضدتکرار", "فیلتر", "قوانین گروه", "خوشامد",
+            "اطلاعیه", "گزارش مدیریت", "آمار گروه", "اطلاعات گروه",
+        )
+        if not any(term in normal for term in admin_words):
+            return False
+        classified = await classify_group_admin_request(prompt)
+        if not classified or classified.get("action") in {None, "none"}:
+            return False
+        if not await self._require_group_admin(chat_id, sender_id, str(message.get("message_id") or "")):
+            return True
+
+        action = str(classified.get("action") or "none")
+        text = str(classified.get("text") or "").strip()
+        enabled = bool(classified.get("enabled", True))
+        duration = max(1, min(10080, int(classified.get("duration_minutes", 60) or 60)))
+        mapping = {
+            "warn": ("/warn", ""),
+            "warnings": ("/warnings", ""),
+            "clear_warnings": ("/clearwarns", ""),
+            "ban": ("/ban", ""),
+            "kick": ("/kick", ""),
+            "unban": ("/unban", text),
+            "mute": ("/mute", str(duration)),
+            "unmute": ("/unmute", ""),
+            "delete_message": ("/del", ""),
+            "pin_message": ("/pin", ""),
+            "unpin_message": ("/unpin", ""),
+            "lock_group": ("/lock", ""),
+            "unlock_group": ("/unlock", ""),
+            "toggle_antilink": ("/antilink", "on" if enabled else "off"),
+            "toggle_antispam": ("/antispam", "on" if enabled else "off"),
+            "toggle_antirepeat": ("/antirepeat", "on" if enabled else "off"),
+            "toggle_welcome": ("/welcome", "on" if enabled else "off"),
+            "add_badword": ("/badwords", "add " + text),
+            "remove_badword": ("/badwords", "remove " + text),
+            "list_badwords": ("/badwords", "list"),
+            "clear_badwords": ("/badwords", "clear"),
+            "set_rules": ("/setrules", text),
+            "show_rules": ("/rules", ""),
+            "set_welcome_text": ("/setwelcome", text),
+            "report_message": ("/report", text),
+            "announce": ("/announce", text),
+            "modlog": ("/modlog", ""),
+            "group_stats": ("/groupstats", ""),
+            "group_info": ("/groupinfo", ""),
+            "invite_link": ("/invite", ""),
+            "admin_panel": ("/admin", ""),
+        }
+        selected = mapping.get(action)
+        if not selected:
+            return False
+        await self._group_command(selected[0], chat_id, sender_id, message, selected[1])
+        return True
+
+    async def _process_message(
+        self,
+        update: dict[str, Any],
+        message: dict[str, Any],
+        *,
+        edited: bool = False,
+    ) -> None:
+        chat_id = str(update.get("chat_id") or "")
+        sender_id = str(message.get("sender_id") or "")
+        message_id = str(message.get("message_id") or "")
+        if not chat_id or not sender_id:
+            return
+        if str(message.get("sender_type") or "").casefold() == "bot" or sender_id == self._bot_id:
+            return
+        _remember_message(chat_id, message)
+        chat_type = await self.chat_type(chat_id, sender_id)
+        if chat_type.casefold() == "channel" or chat_type.casefold() == "bot":
+            return
+        is_private = await self._is_private(chat_id, sender_id, chat_type)
+        is_group = not is_private
+
+        text = str(message.get("text") or message.get("caption") or "").strip()
+        command, args = _parse_command(text)
+
+        if is_group:
+            if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
+                return
+            if command:
+                await self._handle_group_command(command, chat_id, sender_id, message, args)
+                return
+            if edited:
+                return
+            settings = _safe_json_settings(_group_key(chat_id))
+            if not settings.get("speaker_enabled", 1):
+                return
+            prompt = ""
+            normal = _normalise_text(text)
+            foxy_prefix = re.match(r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])\s*[,،:؛.!؟-]*", normal)
+            if foxy_prefix:
+                prompt = normal[foxy_prefix.end():].strip()
+            elif self._bot_username:
+                mention = re.match(r"^\s*@" + re.escape(self._bot_username) + r"(?=$|\s|[,:،])\s*[,،:؛.!؟-]*", text, flags=re.IGNORECASE)
+                if mention:
+                    prompt = text[mention.end():].strip()
+            reply_to_id = _reply_target_id(message)
+            if not prompt and reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set()):
+                prompt = text
+            if prompt is None:
+                return
+            if not foxy_prefix and not (self._bot_username and "@" + self._bot_username in text) and not (
+                reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set())
+            ):
+                return
+            if not prompt:
+                await self.send_message(chat_id, "جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.", message_id)
+                return
+            if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
+                return
+            await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
+            return
+
+        if command:
+            handled = await self._handle_private_command(command, chat_id, sender_id, message_id, args)
+            if handled:
+                return
+            if command not in {"/ask", "/ai"}:
+                await self.send_message(chat_id, "این دستور شناخته‌شده نیست. برای راهنما /help را بفرست.", message_id)
+                return
+            await self._run_ai(chat_id, sender_id, message_id, args, group_mode=False)
+            return
+        if not edited and text:
+            await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
+
+    async def _handle_private_command(
+        self,
+        command: str,
+        chat_id: str,
+        sender_id: str,
+        message_id: str,
+        args: str,
+    ) -> bool:
+        command = command.lower()
+        if command in {"/start", "/help", "/commands", "/about", "/verify", "/myid", "/status", "/joke"}:
+            return await self._private_command(command, chat_id, sender_id, message_id, args)
+        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory"}:
+            if command == "/ai":
+                command = "/ask"
+            return await self._private_command(command, chat_id, sender_id, message_id, args)
+        if await self._owner_command(command, chat_id, sender_id, message_id, args):
+            return True
+        if command in {"/install", "/installgroup"}:
+            info = f"ربات را در جست‌وجوی روبیکا با نام @{self._bot_username} پیدا کن، به گروه اضافه کن و از مدیر گروه بخواه آن را مدیر کند."
+            if self._share_url:
+                info += "\nلینک ربات: " + self._share_url
+            await self.send_message(chat_id, info, message_id)
+            return True
+        if command == "/download":
+            await self.send_message(chat_id, "دستور دانلود فقط داخل گروه و با ریپلای به پیام فایل‌دار قابل استفاده است.", message_id)
+            return True
+        return False
+
+    async def _handle_group_command(
+        self,
+        command: str,
+        chat_id: str,
+        sender_id: str,
+        message: dict[str, Any],
+        args: str,
+    ) -> None:
+        if command in {"/start", "/install", "/installgroup"}:
+            await self._group_setup(chat_id, str(message.get("message_id") or ""))
+            return
+        if command in {"/help", "/commands", "/about"}:
+            await self.send_message(
+                chat_id,
+                "🦊 FOXY AI در روبیکا\n"
+                "گفتگو: فاکسی متن یا /ask متن\n"
+                "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
+                "مدیریت: /admin یا /grouphelp",
+                str(message.get("message_id") or ""),
+            )
+            return
+        if command == "/status":
+            await self.send_message(chat_id, await self._status_text(chat_id, True), str(message.get("message_id") or ""))
+            return
+        if command == "/ask":
+            await self._run_ai(chat_id, sender_id, str(message.get("message_id") or ""), args, group_mode=True)
+            return
+        if command == "/search":
+            await self._search(chat_id, str(message.get("message_id") or ""), args, sender_id=sender_id, group_mode=True)
+            return
+        if command == "/research":
+            await self._search(chat_id, str(message.get("message_id") or ""), args, research=True, sender_id=sender_id, group_mode=True)
+            return
+        if command == "/joke":
+            await self.send_message(chat_id, get_joke(), str(message.get("message_id") or ""))
+            return
+        if command == "/download":
+            await self._download_replied_file(chat_id, message, sender_id)
+            return
+        if command in {
+            "/admin", "/grouphelp", "/warn", "/warnings", "/clearwarns",
+            "/ban", "/kick", "/unban", "/mute", "/unmute", "/del",
+            "/pin", "/unpin", "/lock", "/unlock", "/antilink",
+            "/antispam", "/antirepeat", "/badwords", "/setrules",
+            "/rules", "/welcome", "/setwelcome", "/report", "/announce",
+            "/modlog", "/groupstats", "/groupinfo", "/invite",
+        }:
+            await self._group_command(command, chat_id, sender_id, message, args)
+            return
+        if command == "/myid":
+            state = "دسترسی مالک روبیکا فعال است." if _is_owner(sender_id) else (
+                "برای مالک‌کردن این حساب، شناسه را در RUBIKA_OWNER_IDS در Render قرار بده."
+            )
+            await self.send_message(chat_id, f"شناسه روبیکا شما:\n{sender_id}\n{state}", str(message.get("message_id") or ""))
+            return
 
     async def process_update(self, payload: dict[str, Any]) -> None:
         update = payload.get("update", payload)
         if not isinstance(update, dict):
             return
-
         update_type = str(update.get("type") or "")
         if update_type == "StartedBot":
             chat_id = str(update.get("chat_id") or "")
             if chat_id:
-                await self.send_message(
-                    chat_id,
-                    "سلام! من فاکسی، دستیار هوشمند FOXY AI هستم. 🦊\n"
-                    "برای گفتگو پیام بده یا از دستور /help استفاده کن.",
-                )
+                await self._private_command("/start", chat_id, chat_id, "", "")
             return
-
-        if update_type != "NewMessage":
-            # Edits/removals are intentionally not treated as fresh user prompts.
+        if update_type == "EventData":
+            chat_id = str(update.get("chat_id") or "")
+            event = update.get("event_data") or {}
+            event_type = str(event.get("type") or "") if isinstance(event, dict) else ""
+            if chat_id and event_type == "BotJoined":
+                await self._group_setup(chat_id)
+            elif chat_id and event_type == "BotRemoved":
+                logger.info("Rubika bot removed from chat %s", chat_id)
+            elif chat_id and event_type == "BotPermissionsChanged":
+                logger.info("Rubika bot permissions changed in chat %s", chat_id)
             return
-
-        message = update.get("new_message") or {}
-        if not isinstance(message, dict):
+        if update_type == "NewMessage":
+            message = update.get("new_message") or {}
+            if isinstance(message, dict):
+                await self._process_message(update, message, edited=False)
             return
-        if str(message.get("sender_type") or "").casefold() == "bot":
+        if update_type == "UpdatedMessage":
+            message = update.get("updated_message") or {}
+            if isinstance(message, dict):
+                await self._process_message(update, message, edited=True)
             return
-
-        chat_id = str(update.get("chat_id") or "")
-        sender_id = str(message.get("sender_id") or "")
-        message_id = str(message.get("message_id") or "")
-        text = str(message.get("text") or "").strip()
-        if not chat_id or not text:
-            return
-
-        chat_type = await self._chat_type(chat_id, sender_id)
-        is_private = chat_type.casefold() == "user" or (
-            chat_type == "Unknown" and bool(sender_id) and chat_id == sender_id
-        )
-        if chat_type.casefold() == "channel":
-            return
-
-        command, argument = _command(text)
-        if is_private and command == "/start":
-            await self.send_message(
-                chat_id,
-                "سلام! 🦊\nمن فاکسی هستم؛ دستیار هوشمند FOXY AI.\n"
-                "سؤالت رو بنویس یا /ask و بعد سؤال رو بفرست.\n"
-                "برای دیدن راهنما، /help رو بزن.",
-                message_id,
-            )
-            return
-        if command in {"/help", "/start"}:
-            await self.send_message(
-                chat_id,
-                "🦊 راهنمای FOXY AI در روبیکا\n\n"
-                "چت خصوصی: سؤال خودت رو مستقیم بنویس.\n"
-                "/ask متن سؤال — پرسیدن از هوش مصنوعی\n"
-                "/help — راهنما\n\n"
-                "گروه: برای پاسخ گرفتن، پیام رو با «فاکسی» یا /ask شروع کن.\n"
-                "نمونه: فاکسی درباره منظومه شمسی توضیح بده",
-                message_id,
-            )
-            return
-
-        if is_private:
-            prompt = argument if command == "/ask" else text
-            if command and command != "/ask":
-                return
-            group_mode = False
-        else:
-            if command == "/ask":
-                prompt = argument
-            elif text == "فاکسی":
-                await self.send_message(chat_id, "جانم؟ سؤال یا درخواستت رو بعد از «فاکسی» بنویس.", message_id)
-                return
-            elif text.startswith("فاکسی "):
-                prompt = text[len("فاکسی "):].strip()
-            else:
-                return
-            group_mode = True
-
-        if not prompt:
-            await self.send_message(chat_id, "متن سؤال رو هم بنویس تا بررسی کنم.", message_id)
-            return
-
-        user_id = _stable_user_id(sender_id or chat_id)
-        history_chat_id = f"rubika:{chat_id}"
-        try:
-            reply = await ai_answer(history_chat_id, user_id, prompt, group_mode=group_mode)
-        except RuntimeError as exc:
-            if str(exc) == "AI_NOT_CONFIGURED":
-                reply = "هوش مصنوعی هنوز در تنظیمات سرور پیکربندی نشده است."
-            else:
-                logger.warning("Rubika AI request failed (%s)", str(exc)[:80])
-                reply = "ارتباط با سرویس هوش مصنوعی برقرار نشد. کمی بعد دوباره امتحان کن."
-        except Exception as exc:
-            logger.exception("Unexpected Rubika AI error (%s)", type(exc).__name__)
-            reply = "پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
-
-        await self.send_message(chat_id, reply, message_id)
+        # RemovedMessage and other service events are not new user prompts.
+        return
