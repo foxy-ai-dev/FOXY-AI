@@ -8,13 +8,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from telegram import BotCommand, Update
 from settings import (
-    BOT_MODE, BOT_TOKEN, RENDER_EXTERNAL_URL, WEBHOOK_SECRET, OWNER_IDS,
+    BOT_MODE, BOT_TOKEN, RENDER_EXTERNAL_URL, WEBHOOK_SECRET,
     TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
     RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET,
 )
 from bot_core import bot
-from storage import get_access_status, get_owner_id
-from telegram_integration import telegram_application, block_unjoined_telegram_update
+from telegram_integration import telegram_application
 from rubika_integration import RubikaClient
 
 logging.basicConfig(level=logging.INFO)
@@ -78,97 +77,6 @@ async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
 def _track_rubika_task(task: asyncio.Task) -> None:
     _RUBIKA_UPDATE_TASKS.add(task)
     task.add_done_callback(_RUBIKA_UPDATE_TASKS.discard)
-
-PRE_APPROVAL_COMMANDS = {
-    "/start", "/channels", "/updates", "/myid", "/verify",
-    "شروع", "کانال", "کانال‌ها", "بررسی", "شناسه",
-}
-REQUIRED_CHANNELS_NOTICE = (
-    "🔒 دسترسی FOXY AI قفل است و عضویت در هر دو فضای رسمی اجباری است.\n\n"
-    "📢 کانال اصلی: https://splus.ir/FOXY_AI\n"
-    "💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\n\n"
-    "بعد از عضویت در هر دو فضا، دکمهٔ «بررسی عضویت من» را در کارت لینک‌ها بزن. "
-    "FOXY عضویت را خودکار بررسی می‌کند و فقط پس از تأیید واقعی هر دو فضا دسترسی را فعال می‌کند.\n"
-    "اگر سرویس بررسی پاسخ قابل‌اعتماد ندهد، دسترسی قفل می‌ماند."
-)
-
-
-def _command_name(text: str) -> str:
-    if not text:
-        return ""
-    first = text.strip().split(maxsplit=1)[0]
-    return first.split("@", 1)[0].lower()
-
-
-async def _block_unapproved_update(update: dict) -> bool:
-    """Apply the access gate before dispatching private-chat handlers.
-
-    Access stays blocked until /verify confirms membership in both required
-    Soroush spaces through getChat/getChatMember. The verification handler
-    fails closed: API errors or uncertain responses never grant access.
-    """
-    incoming = update.get("message") or update.get("edited_message")
-    if not isinstance(incoming, dict):
-        return False
-
-    chat = incoming.get("chat") or {}
-    user = incoming.get("from") or incoming.get("from_user") or {}
-    if not isinstance(chat, dict) or not isinstance(user, dict):
-        return False
-
-    try:
-        user_id = int(user.get("id"))
-    except (TypeError, ValueError):
-        return False
-    chat_id = chat.get("id")
-    raw_chat_type = chat.get("type", "")
-    chat_type = str(getattr(raw_chat_type, "value", raw_chat_type)).lower().split(".")[-1]
-    command = _command_name(str(incoming.get("text") or ""))
-
-    # The mandatory approval gate applies only to private bot conversations.
-    # Any non-private update (including alternate group/supergroup enum formats)
-    # must pass through to the group handlers.
-    if chat_type not in {"private", "user"}:
-        return False
-
-    # Owner IDs configured in Render are always exempt.
-    if user_id in OWNER_IDS:
-        return False
-
-    try:
-        registered_owner = get_owner_id()
-        if registered_owner is not None and user_id == int(registered_owner):
-            return False
-        # Permit the first /start to claim ownership only while no owner exists.
-        if registered_owner is None and command == "/start":
-            return False
-        if get_access_status(user_id) == "approved":
-            return False
-    except Exception as exc:
-        logger.exception("Access-gate database check failed: %r", exc)
-        if chat_type == "private" and chat_id is not None:
-            try:
-                await bot.send_message(
-                    chat_id,
-                    "⚠️ پایگاه داده بررسی دسترسی موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کن.",
-                )
-            except Exception:
-                pass
-        return True
-
-    # Allow onboarding and the verification-request command only.
-    if chat_type == "private" and command in PRE_APPROVAL_COMMANDS:
-        return False
-
-    if chat_type == "private" and chat_id is not None:
-        try:
-            await bot.send_message(chat_id, REQUIRED_CHANNELS_NOTICE)
-        except Exception as exc:
-            logger.warning("Could not send required-channel notice to %s: %r", user_id, exc)
-        return True
-
-    return False
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -254,7 +162,6 @@ async def lifespan(app: FastAPI):
                         BotCommand("forget", "پاک‌کردن یادداشت‌ها"),
                         BotCommand("clearhistory", "پاک‌کردن تاریخچه"),
                         BotCommand("myid", "نمایش شناسه تلگرام"),
-                        BotCommand("verify", "بررسی عضویت کانال‌ها"),
                         BotCommand("admin", "پنل مدیریت گروه"),
                         BotCommand("warn", "اخطار با ریپلای"),
                         BotCommand("warnings", "مشاهده اخطارها"),
@@ -416,10 +323,6 @@ async def webhook(secret: str, request: Request):
             update_id, chat_type, bool(incoming.get("text")), bool(incoming.get("caption")),
         )
 
-        if await _block_unapproved_update(update):
-            logger.info("Soroush update blocked by private-chat membership gate: update_id=%s", update_id)
-            return {"ok": True, "blocked": True}
-
         # Acknowledge the platform immediately. AI generation and message
         # delivery continue in the background so slow providers cannot cause
         # webhook timeouts/502 responses.
@@ -488,10 +391,6 @@ async def telegram_webhook(secret: str, request: Request):
             update_id, update_kind, chat_type,
         )
         update = Update.de_json(payload, telegram_application.bot)
-        if await block_unjoined_telegram_update(update, telegram_application.bot):
-            logger.info("Telegram update blocked by private-chat membership gate: update_id=%s", update_id)
-            return {"ok": True, "blocked": True}
-
         # A webhook must acknowledge Telegram immediately. Running the AI
         # handler inside this HTTP request can take several seconds and cause
         # Telegram/Render 502 timeouts. Queue the update for PTB's running
