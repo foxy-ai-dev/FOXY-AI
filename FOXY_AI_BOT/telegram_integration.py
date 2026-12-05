@@ -471,7 +471,7 @@ async def _setup_group_chat(
         lines.append("🛡 ربات مدیر گروه است و می‌تواند امکانات مدیریتی مجاز را اجرا کند.")
     else:
         lines.append("ℹ️ برای قابلیت‌هایی مثل حذف پیام، سنجاق و مدیریت اعضا، ربات را از تنظیمات گروه مدیر کن و فقط مجوزهای لازم را بده.")
-    lines.append("💬 برای گفتگو با هوش مصنوعی، پیام عادی بنویس یا /ask سؤال را بفرست.")
+    lines.append("💬 برای گفتگو، بنویس «فاکسی سلام» یا روی پیام ربات ریپلای کن؛ دیگر نیازی به /ask نیست.")
     lines.append("📚 راهنمای کامل: /grouphelp")
     if download_help:
         lines.append("📥 برای دانلود، روی پیام دارای فایل ریپلای کن و /download را بفرست (حداکثر ۲۰ مگابایت).")
@@ -533,7 +533,8 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "🦊 راهنمای FOXY AI در تلگرام\n\n"
-        "/ask سؤال — گفتگو با هوش مصنوعی\n"
+        "/ask سؤال — گفتگو با هوش مصنوعی (اختیاری)\n"
+        "در گروه: «فاکسی + درخواست» — بیدارباش فارسی ربات\n"
         "/search موضوع — جست‌وجوی وب\n"
         "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
         "/joke — یک شوخی\n"
