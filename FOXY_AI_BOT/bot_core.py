@@ -17,7 +17,7 @@ from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import (
     new_game as new_foxy_game,
-    start_group_number_game, start_group_word_game, answer_group_game,
+    start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game,
 )
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
@@ -1228,6 +1228,9 @@ async def admin_panel(message):
         "تنظیم لقب متن / تنظیم اصل متن — اطلاعات محلی همین گروه\n"
         "حذف لقب / حذف اصل — پاک‌کردن اطلاعات محلی کاربر\n"
         "سخنگو روشن / سخنگو خاموش — فعال یا غیرفعال‌کردن پاسخ هوشمند گروه\n"
+        "ادمین کردن / حذف ادمین — با ریپلای؛ فقط مالک اصلی همین گروه می‌تواند مدیرهای FOXY را تعیین کند\n"
+        "نصب — اولین فرستنده، مالک FOXY در همان گروه می‌شود\n"
+        "بازی حدس عدد / بازی کلمات — بازی‌های گروهی جدید\n"
         "اخطار لینک روشن / اخطار لینک خاموش — اخطار خودکار برای لینک‌های حذف‌شده\n\n"
         "قفل محتوا (نرم): متن، آیدی، لینک، استیکر، ویس، ویدیو، آهنگ، عکس، گیف، فایل، کلمات انگلیسی، ریپلای، فوروارد، ایموجی، کد، فحش، نظرسنجی، عدد، شماره موبایل، هشتگ و گروه\n"
         "مثال: «لینک قفل»، «لینک باز»، «گروه قفل»، «گروه باز»، «لیست قفل»\n"
@@ -2210,6 +2213,12 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         return True
 
     aliases = [
+        ("بازی حدس عدد", group_number_game, "none"),
+        ("بازی کلمات", group_word_game, "none"),
+        ("ادمین کردن", lambda m: manage_group_admin(m, True), "none"),
+        ("حذف ادمین", lambda m: manage_group_admin(m, False), "none"),
+        ("هوش مصنوعی روشن", lambda m: set_group_speaker(m, True), "none"),
+        ("هوش مصنوعی خاموش", lambda m: set_group_speaker(m, False), "none"),
         ("بررسی عضویت", verify_access, "none"),
         ("نصب", install_group, "none"),
         ("ادمین کردن", lambda m: manage_group_admin(m, True), "none"),
