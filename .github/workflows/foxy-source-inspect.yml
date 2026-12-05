@@ -511,8 +511,8 @@ jobs:
               await ti.installgroup_command(group_install_update, SimpleNamespace(bot=group_install_bot))
               group_install_bot.set_my_commands.assert_awaited_once()
               assert "نصب شد" in group_install_message.reply_text.await_args.args[0]
-              assert get_group_settings(ti._chat_key(group_install_chat.id))["group_installed"] == 1
-              assert get_group_settings(ti._chat_key(group_install_chat.id))["speaker_enabled"] == 1
+              assert get_group_settings(ti._chat_key(-100123456790))["group_installed"] == 1
+              assert get_group_settings(ti._chat_key(-100123456790))["speaker_enabled"] == 1
 
               # The command gives usage guidance if the user did not reply to media.
               usage_message = SimpleNamespace(
