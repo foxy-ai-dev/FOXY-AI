@@ -692,6 +692,7 @@ jobs:
                   reply_text=AsyncMock(),
               )
               update = SimpleNamespace(effective_message=message, effective_user=user, effective_chat=chat)
+              set_group_setting(ti._chat_key(chat.id), "group_installed", 1)
               bot = SimpleNamespace(
                   get_chat_member=AsyncMock(return_value=SimpleNamespace(status=ChatMemberStatus.ADMINISTRATOR)),
               )
