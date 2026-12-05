@@ -84,8 +84,7 @@ def start_group_number_game(chat_id: str) -> str:
     target = random.randint(1, 30)
     _GROUP_GAMES[str(chat_id)] = {"type": "number", "target": target, "tries": 0}
     return (
-        "🔢 بازی حدس عدد شروع شد!
-"
+        "🔢 بازی حدس عدد شروع شد!\n"
         "من یک عدد بین ۱ تا ۳۰ انتخاب کردم. عددت را بفرست تا راهنمایی‌ات کنم."
     )
 
@@ -105,8 +104,7 @@ def start_group_word_game(chat_id: str) -> str:
         "scrambled": " ".join(shuffled),
     }
     return (
-        "🔤 بازی کلمهٔ به‌هم‌ریخته شروع شد!
-"
+        "🔤 بازی کلمهٔ به‌هم‌ریخته شروع شد!\n"
         f"راهنما: {clue}\n"
         f"حروف به‌هم‌ریخته: «{' '.join(shuffled)}»\n"
         "کلمهٔ درست را در گروه بفرست."
