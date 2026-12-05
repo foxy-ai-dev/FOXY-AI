@@ -200,7 +200,12 @@ def _is_private(message: Any) -> bool:
 
 
 def _is_owner(user_id: int | None) -> bool:
-    return user_id is not None and (user_id == get_owner_id() or user_id in OWNER_IDS)
+    if user_id is None:
+        return False
+    current_owner = get_owner_id()
+    if current_owner is not None:
+        return int(user_id) == int(current_owner)
+    return int(user_id) in OWNER_IDS
 
 
 def _is_moderator(user_id: int | None) -> bool:
