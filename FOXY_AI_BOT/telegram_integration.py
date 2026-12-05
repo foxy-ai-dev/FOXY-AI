@@ -929,6 +929,8 @@ async def group_poll_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
         await message.reply_text("نظرسنجی را داخل گروه ایجاد کن.")
         return
+    if not await _require_group_admin(update, context):
+        return
     reply = create_group_poll(
         _chat_key(chat.id), str(_telegram_user_key(user.id)),
         user.full_name or user.username or str(user.id), _args(context),
