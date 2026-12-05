@@ -4,6 +4,18 @@ from persian_commands import resolve_persian_command
 CASES = {
     "راهنما": ("/help", ""),
     "جستجو اخبار فناوری": ("/search", "اخبار فناوری"),
+    "جست‌وجو اخبار فناوری": ("/search", "اخبار فناوری"),
+    "جست و جو اخبار فناوری": ("/search", "اخبار فناوری"),
+    "جستجو: اخبار فناوری": ("/search", "اخبار فناوری"),
+    "از فاکسی بپرس چرا آسمان آبی است؟": ("/ask", "چرا آسمان آبی است؟"),
+    "دستورات": ("/help", ""),
+    "وضعیت ربات": ("/status", ""),
+    "چالش روز": ("/challenge", ""),
+    "فعال کردن ضدلینک": ("/antilink", "on"),
+    "ضدلینک رو خاموش کن": ("/antilink", "off"),
+    "ثبت قوانین گروه": ("/setrules", "گروه"),
+    "ایجاد نظرسنجی برنامه هفته | جمعه | شنبه": ("/poll", "برنامه هفته | جمعه | شنبه"),
+    "آمار پیام های گروه": ("/groupstats", ""),
     "پژوهش هوش مصنوعی": ("/research", "هوش مصنوعی"),
     "پرسش از فاکسی چرا آسمان آبی است؟": ("/ask", "چرا آسمان آبی است؟"),
     "ذخیره یادداشت من بازی‌سازی را دوست دارم": ("/remember", "من بازی‌سازی را دوست دارم"),
@@ -28,6 +40,8 @@ for phrase, expected in CASES.items():
 # swallowed merely because it contains a command word later in the sentence.
 assert resolve_persian_command("فاکسی") is None
 assert resolve_persian_command("فاکسی جان") is None
+assert resolve_persian_command("جست‌وجو") == ("/search", "")
+assert resolve_persian_command("راهنما!") == ("/help", "")
 
 for phrase in (
     "لطفاً درباره جستجو و پژوهش توضیح بده",

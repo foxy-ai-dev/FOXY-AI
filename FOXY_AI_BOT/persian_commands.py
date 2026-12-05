@@ -150,6 +150,58 @@ _ALIAS_ITEMS: Final[tuple[tuple[str, str, str], ...]] = (
     ("دانلود", "/download", ""),
     ("نصب گروه", "/install", ""),
     ("راهنمای نصب گروه", "/installgroup", ""),
+    # Common Persian equivalents. The resolver still matches only at message start.
+    ("دستورات", "/help", ""),
+    ("فرمان ها", "/help", ""),
+    ("فرمان‌ها", "/help", ""),
+    ("فهرست دستورها", "/help", ""),
+    ("وضعیت ربات", "/status", ""),
+    ("از فاکسی بپرس", "/ask", ""),
+    ("از فاکسی سوال کن", "/ask", ""),
+    ("از فاکسی سؤال کن", "/ask", ""),
+    ("تحقیق", "/research", ""),
+    ("چالش روز", "/challenge", ""),
+    ("معمای روز", "/challenge", ""),
+    ("فهرست اخطارها", "/warnings", ""),
+    ("پاکسازی اخطارها", "/clearwarns", ""),
+    ("نمایش قوانین", "/rules", ""),
+    ("ثبت قوانین", "/setrules", ""),
+    ("آمار پیام های گروه", "/groupstats", ""),
+    ("آمار پیام‌های گروه", "/groupstats", ""),
+    ("پنل مدیر", "/admin", ""),
+    ("پنل مدیریت گروه", "/admin", ""),
+    ("فعال کردن ضدلینک", "/antilink", "on"),
+    ("غیرفعال کردن ضدلینک", "/antilink", "off"),
+    ("فعال سازی ضدلینک", "/antilink", "on"),
+    ("غیرفعال سازی ضدلینک", "/antilink", "off"),
+    ("ضدلینک رو روشن کن", "/antilink", "on"),
+    ("ضدلینک رو خاموش کن", "/antilink", "off"),
+    ("فعال کردن ضداسپم", "/antispam", "on"),
+    ("غیرفعال کردن ضداسپم", "/antispam", "off"),
+    ("فعال سازی ضداسپم", "/antispam", "on"),
+    ("غیرفعال سازی ضداسپم", "/antispam", "off"),
+    ("ضداسپم رو روشن کن", "/antispam", "on"),
+    ("ضداسپم رو خاموش کن", "/antispam", "off"),
+    ("فعال کردن ضدتکرار", "/antirepeat", "on"),
+    ("غیرفعال کردن ضدتکرار", "/antirepeat", "off"),
+    ("ضدتکرار رو روشن کن", "/antirepeat", "on"),
+    ("ضدتکرار رو خاموش کن", "/antirepeat", "off"),
+    ("ایجاد نظرسنجی", "/poll", ""),
+    ("نتایج نظرسنجی", "/pollresults", ""),
+    ("ثبت رای", "/vote", ""),
+    ("ثبت رأی", "/vote", ""),
+    ("ارسال اطلاعیه", "/announce", ""),
+    ("گزارش پیام", "/report", ""),
+    ("افزودن دانش", "/teach", ""),
+    ("آموزش به فاکسی", "/teach", ""),
+    ("نمایش دانش", "/knowledge", ""),
+    ("دانش فاکسی", "/knowledge", ""),
+    ("فهرست پیشنهادها", "/suggestions", ""),
+    ("لیست پیشنهادها", "/suggestions", ""),
+    ("تأیید کردن پیشنهاد", "/approve", ""),
+    ("تایید کردن پیشنهاد", "/approve", ""),
+    ("رد کردن پیشنهاد", "/reject", ""),
+    ("درباره فاکسی", "/about", ""),
 )
 
 _ALIASES = tuple(
@@ -159,6 +211,18 @@ _ALIASES = tuple(
         reverse=True,
     )
 )
+
+
+def _raw_alias_end(raw: str, alias: str) -> int | None:
+    """Find the matching alias boundary in the original text.
+
+    Normalization may change string length (notably ZWNJ -> a regular space),
+    so slicing the original text by the normalized alias length is incorrect.
+    """
+    for end in range(1, len(raw) + 1):
+        if normalize_command_text(raw[:end]) == alias:
+            return end
+    return None
 
 
 def resolve_persian_command(value: str) -> tuple[str, str] | None:
@@ -179,12 +243,15 @@ def resolve_persian_command(value: str) -> tuple[str, str] | None:
         # A command must end at a word boundary. Punctuation is accepted
         # between the command label and its arguments.
         remainder_norm = normalized[len(alias):]
-        if remainder_norm and not (remainder_norm[0].isspace() or remainder_norm[0] in ":،؛"):
+        if remainder_norm and not (remainder_norm[0].isspace() or remainder_norm[0] in ":،؛.!؟-"):
             continue
 
-        # Preserve the user's original argument spelling and punctuation.
-        cut = len(alias)
-        remainder = raw[cut:].lstrip(" \t\r\n:،؛")
+        # Preserve arguments from the original message, even when normalization
+        # changed the alias length (for example: "جست‌وجو اخبار").
+        cut = _raw_alias_end(raw, alias)
+        if cut is None:
+            continue
+        remainder = raw[cut:].lstrip(" \t\r\n:،؛.!؟-")
         if fixed_args:
             remainder = (fixed_args + " " + remainder).strip()
         return command, remainder

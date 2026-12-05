@@ -2267,6 +2267,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     if resolved:
         command, args = resolved
         shared_handlers = {
+            "/help": help_command,
             "/about": about,
             "/status": status,
             "/ask": ask,
