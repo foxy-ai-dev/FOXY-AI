@@ -664,6 +664,31 @@ jobs:
           print("Soroush per-user stats, group roles, soft locks, exemptions, and accepted owner transfer: passed")
           PY
 
+      - name: Daily challenge smoke test
+        env:
+          DATABASE_PATH: "/tmp/foxy-challenge-ci.sqlite3"
+        working-directory: FOXY_AI_BOT
+        run: |
+          python - <<'PY'
+          import challenge_game as challenges
+          from storage import init_db
+
+          init_db()
+          chat_id = "challenge-ci-group"
+          opening = challenges.handle_challenge(chat_id, "user-a", "Challenge Tester")
+          assert "چالش امروز" in opening
+          round_state = challenges._challenge_for_chat(chat_id, challenges._today())
+          question = challenges._by_id(round_state["challenge_id"])
+          answer = sorted(question["answers"])[0]
+          accepted = challenges.handle_challenge(chat_id, "user-a", "Challenge Tester", "جواب " + answer)
+          assert "۱ امتیاز" in accepted
+          board = challenges.handle_challenge(chat_id, "user-b", "Other Tester", "رتبه")
+          assert "Challenge Tester — 1 امتیاز" in board
+          closed = challenges.handle_challenge(chat_id, "user-b", "Other Tester")
+          assert "قبلاً حل شده" in closed
+          print("Daily challenge creation, answer validation, one-winner scoring and leaderboard: passed")
+          PY
+
       - name: Rubika adapter smoke tests
         env:
           DATABASE_PATH: "/tmp/foxy-rubika-ci.sqlite3"
@@ -824,7 +849,8 @@ jobs:
               })
               assert client._run_ai.await_count == 1, "Non-members must not reach AI handlers"
               assert client.send_message.await_args.kwargs["inline_keypad"]["rows"][0]["buttons"][0]["type"] == "Link"
-              assert client.send_message.await_args.kwargs["chat_keypad"]["rows"][0]["buttons"][0]["button_text"] == "✅ بررسی عضویت"
+              assert client.send_message.await_args.kwargs.get("chat_keypad") is None
+              assert "یک پیام جدید برای فاکسی بفرست" in client.send_message.await_args.args[1]
 
               # Membership API failure is fail-closed and cannot accidentally unlock access.
               client._membership_cache.clear()
