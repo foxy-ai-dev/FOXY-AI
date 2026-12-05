@@ -167,7 +167,7 @@ jobs:
                   bc._get_missing_required_channels = AsyncMock(side_effect=RuntimeError("test API failure"))
                   await bc.verify_access(unavailable_message)
                   assert get_access_status(71003) is None
-                  assert "هیچ دسترسی‌ای فعال نشد" in unavailable_message.reply.await_args.args[0]
+                  assert "دسترسی تغییر نکرد" in unavailable_message.reply.await_args.args[0]
               finally:
                   bc._get_missing_required_channels = original_check
 
