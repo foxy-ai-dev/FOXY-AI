@@ -55,7 +55,7 @@ jobs:
           import telegram_integration as ti
           import bot_core as bc
           from storage import (
-              init_db, get_group_settings, set_group_setting, get_access_status,
+              init_db, get_group_settings, set_group_setting,
               claim_first_owner, transfer_owner, get_owner_id, record_group_user_message,
               get_group_user_stats, get_top_group_users, get_group_message_count,
           )
@@ -153,57 +153,13 @@ jobs:
 
           asyncio.run(verify_persian_menu_and_foxy_quiz())
 
-          async def verify_soroush_get_chat_member_api():
-              original_api_call = bc._soroush_api_call
-              try:
-                  bc._soroush_api_call = AsyncMock(side_effect=[
-                      {"id": 101}, {"status": "member", "is_member": True},
-                      {"id": 202}, {"status": "left", "is_member": False},
-                  ])
-                  missing = await bc._get_missing_required_channels(70001)
-                  assert missing == ["💬 فضای گفت‌وگوی FOXY AI"]
-                  assert bc._soroush_api_call.await_count == 4
-              finally:
-                  bc._soroush_api_call = original_api_call
+          async def verify_soroush_membership_is_not_required():
+              message = SimpleNamespace(reply=AsyncMock())
+              await bc.verify_access(message)
+              reply = message.reply.await_args.args[0]
+              assert "عضویت اجباری" in reply and "بدون عضویت" in reply
 
-          async def verify_automatic_membership_approval():
-              original_check = bc._get_missing_required_channels
-              try:
-                  def private_message(user_id):
-                      return SimpleNamespace(
-                          chat=SimpleNamespace(type="private"),
-                          from_user=SimpleNamespace(id=user_id, username=None, full_name="Test User"),
-                          reply=AsyncMock(),
-                      )
-
-                  joined_message = private_message(71001)
-                  bc._get_missing_required_channels = AsyncMock(return_value=[])
-                  await bc.verify_access(joined_message)
-                  assert get_access_status(71001) == "approved"
-                  assert "عضویتت در هر دو فضای رسمی تأیید شد" in joined_message.reply.await_args.args[0]
-
-                  missing_message = private_message(71002)
-                  bc._get_missing_required_channels = AsyncMock(return_value=["📢 کانال اصلی FOXY AI"])
-                  await bc.verify_access(missing_message)
-                  assert get_access_status(71002) == "pending"
-                  assert "کانال اصلی FOXY AI" in missing_message.reply.await_args.args[0]
-
-                  # A previously approved user who is no longer a member is
-                  # returned to pending when they explicitly re-run /verify.
-                  bc._get_missing_required_channels = AsyncMock(return_value=["💬 فضای گفت‌وگوی FOXY AI"])
-                  await bc.verify_access(joined_message)
-                  assert get_access_status(71001) == "pending"
-
-                  unavailable_message = private_message(71003)
-                  bc._get_missing_required_channels = AsyncMock(side_effect=RuntimeError("test API failure"))
-                  await bc.verify_access(unavailable_message)
-                  assert get_access_status(71003) is None
-                  assert "دسترسی تغییر نکرد" in unavailable_message.reply.await_args.args[0]
-              finally:
-                  bc._get_missing_required_channels = original_check
-
-          asyncio.run(verify_soroush_get_chat_member_api())
-          asyncio.run(verify_automatic_membership_approval())
+          asyncio.run(verify_soroush_membership_is_not_required())
 
           async def verify_telegram_persian_command_dispatch():
               original_help = ti.help_command
@@ -773,7 +729,7 @@ jobs:
           import rubika_integration as ri
           from storage import (
               init_db, get_memories, get_group_settings, get_group_message_count,
-              get_bot_setting, set_bot_setting, set_group_setting,
+              set_group_setting,
           )
 
           async def main():
@@ -891,61 +847,31 @@ jobs:
               assert client.call.await_args_list[0].args[0] == "banChatMember"
               assert client.call.await_args_list[1].args[0] == "unbanChatMember"
 
-              # Owner-managed global force-join setup validates the bot's channel-admin status.
-              client.get_chat = AsyncMock(return_value={"chat_type": "Channel", "title": "FOXY test channel"})
-              client.call = AsyncMock(return_value={"member": {"status": "Administrator"}})
-              client.send_message = AsyncMock(return_value="forcejoin-setup-message")
-              await client.manage_forcejoin(
-                  "owner-private",
-                  "owner-id",
-                  "forcejoin-add",
-                  "add c0forcejointest https://rubika.ir/foxy_test_channel FOXY Test Channel",
-              )
-              configured_channels = json.loads(get_bot_setting("rubika_forcejoin_channels", "[]"))
-              assert len(configured_channels) == 1
-              assert configured_channels[0]["chat_id"] == "c0forcejointest"
-              assert get_bot_setting("rubika_forcejoin_enabled") == "1"
-              client.call.assert_awaited_once()
-              assert client.call.await_args.args[0] == "getChatMember"
-
-              # A joined user can use FOXY; a non-member is stopped before /ask.
+              # Private chat works for every user without channel-membership API calls.
               client.chat_type = AsyncMock(return_value="User")
-              client.send_message = AsyncMock(return_value="forcejoin-gate-message")
+              client.send_message = AsyncMock(return_value="no-forcejoin-progress")
               client._run_ai = AsyncMock()
-              client._membership_cache.clear()
-              client.call = AsyncMock(return_value={"member": {"status": "Member"}})
+              client.call = AsyncMock()
               await client.process_update({
                   "update": {
                       "type": "NewMessage", "chat_id": "rubika-private-joined",
                       "new_message": {
-                          "message_id": "forcejoin-joined-ask", "sender_id": "joined-user",
-                          "sender_type": "User", "text": "/ask سلام",
+                          "message_id": "private-user-ask", "sender_id": "joined-user",
+                          "sender_type": "User", "text": "/ask چرا آسمان آبی است؟",
                       },
                   },
               })
-              client._run_ai.assert_awaited_once()
-
-              client._membership_cache.clear()
-              client.call = AsyncMock(return_value={"member": {"status": "Left"}})
               await client.process_update({
                   "update": {
                       "type": "NewMessage", "chat_id": "rubika-private-unjoined",
                       "new_message": {
-                          "message_id": "forcejoin-unjoined-ask", "sender_id": "unjoined-user",
+                          "message_id": "private-other-ask", "sender_id": "unjoined-user",
                           "sender_type": "User", "text": "/ask سلام",
                       },
                   },
               })
-              assert client._run_ai.await_count == 1, "Non-members must not reach AI handlers"
-              assert client.send_message.await_args.kwargs["inline_keypad"]["rows"][0]["buttons"][0]["type"] == "Link"
-              assert client.send_message.await_args.kwargs.get("chat_keypad") is None
-              assert "یک پیام جدید برای فاکسی بفرست" in client.send_message.await_args.args[1]
-
-              # Membership API failure is fail-closed and cannot accidentally unlock access.
-              client._membership_cache.clear()
-              client.call = AsyncMock(side_effect=RuntimeError("RUBIKA_GETCHATMEMBER_DENIED"))
-              joined, missing, unavailable = await client.check_required_membership("unverified-user")
-              assert joined is False and missing and unavailable is True
+              assert client._run_ai.await_count == 2, "All users must reach AI without membership checks"
+              assert not any(call.args and call.args[0] == "getChatMember" for call in client.call.await_args_list)
 
               await client.close()
 
