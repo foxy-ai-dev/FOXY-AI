@@ -16,7 +16,7 @@ from jokes import get_joke
 from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import new_game as new_foxy_game
-from challenge_game import handle_challenge
+from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
@@ -2285,6 +2285,9 @@ async def catch_all(message):
         sender = getattr(message, "from_user", None)
         if user_id is None or bool(getattr(sender, "is_bot", False)):
             return
+        if text and not text.startswith("/") and has_pending_challenge(chat_id):
+            await message.reply(handle_challenge_answer(chat_id, str(user_id), str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id), text))
+            return
         if not text.startswith("/"):
             if text and await _dispatch_persian_menu(message, text):
                 return
@@ -2297,6 +2300,11 @@ async def catch_all(message):
     # Persian menu labels are available in private chat too; all slash commands
     # remain as compatibility aliases but are no longer needed by users.
     if user_id is None or text.startswith("/"):
+        return
+    if text and has_pending_challenge(chat_id):
+        sender = getattr(message, "from_user", None)
+        display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
+        await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
         return
     if await _dispatch_persian_menu(message, text):
         return
