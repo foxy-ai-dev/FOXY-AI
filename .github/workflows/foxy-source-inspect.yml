@@ -93,6 +93,21 @@ jobs:
               assert handled is True
               assert channel_message.reply.await_count == 2
 
+              # Plain Persian command phrases must route without a slash.
+              original_search = bc.search_command
+              try:
+                  bc.search_command = AsyncMock()
+                  search_message = SimpleNamespace(
+                      chat=SimpleNamespace(id="private-menu", type="private"),
+                      from_user=SimpleNamespace(id=72001, is_bot=False, full_name="Menu Tester"),
+                      reply=AsyncMock(),
+                  )
+                  assert await bc._dispatch_persian_menu(search_message, "جستجو فناوری") is True
+                  bc.search_command.assert_awaited_once()
+                  assert bc.search_command.await_args.args[0].command_args == "فناوری"
+              finally:
+                  bc.search_command = original_search
+
               # Start a three-round quiz and ensure another user cannot answer it.
               game_message = SimpleNamespace(
                   chat=SimpleNamespace(id="ci-foxy-game", type="private"),
@@ -185,6 +200,27 @@ jobs:
 
           asyncio.run(verify_soroush_get_chat_member_api())
           asyncio.run(verify_automatic_membership_approval())
+
+          async def verify_telegram_persian_command_dispatch():
+              original_help = ti.help_command
+              original_search = ti.search_command
+              try:
+                  ti.help_command = AsyncMock()
+                  ti.search_command = AsyncMock()
+                  message = SimpleNamespace(reply_text=AsyncMock())
+                  update = SimpleNamespace(effective_message=message)
+                  context = SimpleNamespace(bot=SimpleNamespace())
+                  assert await ti._dispatch_persian_command(update, context, "راهنما") is True
+                  ti.help_command.assert_awaited_once()
+                  assert await ti._dispatch_persian_command(update, context, "جستجو فناوری") is True
+                  ti.search_command.assert_awaited_once()
+                  parsed_context = ti.search_command.await_args.args[1]
+                  assert parsed_context.args == ["فناوری"]
+              finally:
+                  ti.help_command = original_help
+                  ti.search_command = original_search
+
+          asyncio.run(verify_telegram_persian_command_dispatch())
 
           async def verify_soroush_group_feature_layer():
               group_id = "soroush:group-feature-ci"
@@ -760,7 +796,7 @@ jobs:
                       "type": "NewMessage", "chat_id": "rubika-private-1",
                       "new_message": {
                           "message_id": "private-3", "sender_id": "user-1",
-                          "sender_type": "User", "text": "/search پایتون",
+                          "sender_type": "User", "text": "جستجو پایتون",
                       },
                   },
               })
