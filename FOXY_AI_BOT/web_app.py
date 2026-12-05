@@ -220,6 +220,7 @@ async def lifespan(app: FastAPI):
                         BotCommand("start", "شروع ربات"),
                         BotCommand("help", "راهنمای دستورات"),
                         BotCommand("grouphelp", "راهنمای امکانات گروه"),
+                        BotCommand("status", "بررسی وضعیت ربات"),
                         BotCommand("ask", "گفتگو با هوش مصنوعی"),
                         BotCommand("search", "جست‌وجوی وب"),
                         BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
