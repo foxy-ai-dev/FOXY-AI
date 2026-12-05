@@ -1654,6 +1654,31 @@ async def show_group_profile(message, key: str, label: str) -> None:
     await message.reply(f"{label}: {value}" if value else f"برای این کاربر هنوز {label} در این گروه ثبت نشده است.")
 
 
+async def group_rank(message) -> None:
+    user_id = _uid(message)
+    if user_id is None:
+        return
+    chat_id = _chat_id(message)
+    settings = get_group_settings(chat_id)
+    if _is_owner(user_id):
+        rank = "👑 مالک اصلی FOXY"
+    elif is_moderator(user_id):
+        rank = "🛡 مدیر مورداعتماد FOXY"
+    elif _is_group_special(chat_id, user_id):
+        rank = "⭐ کاربر ویژهٔ همین گروه"
+    elif _is_group_exempt(chat_id, user_id):
+        rank = "🟢 کاربر معاف از فیلترهای همین گروه"
+    else:
+        rank = "👤 کاربر عادی"
+    profile = _group_user_map(settings, "nicknames").get(str(user_id))
+    await message.reply(
+        "🏅 مقام شما در FOXY برای این گروه:\n"
+        f"{rank}"
+        + (f"\nلقب گروهی: {profile}" if profile else "")
+        + "\nاین مقام، نقش داخلی FOXY است و رتبهٔ رسمی حساب شما در پیام‌رسان را تغییر نمی‌دهد."
+    )
+
+
 async def group_stats_person(message) -> None:
     user_id = _target_id(message) or _uid(message)
     if user_id is None:
@@ -2052,7 +2077,9 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("گزارش مدیریت", modlog, "none"),
         ("آمار گروه", group_stats_top, "none"),
         ("آمار گپ", group_stats_top, "none"),
+        ("مقام", group_rank, "none"),
         ("آمارم", group_stats_person, "none"),
+        ("جوک", joke, "none"),
         ("آمار", group_stats_person, "none"),
         ("لقبم", lambda m: show_group_profile(m, "nicknames", "لقب"), "none"),
         ("اصلم", lambda m: show_group_profile(m, "originals", "اصل"), "none"),
