@@ -2295,7 +2295,7 @@ async def catch_all(message):
         if not text.startswith("/"):
             if text and await _dispatch_persian_menu(message, text):
                 return
-        if text and not text.startswith("/") and not text.startswith("چالش") and has_pending_challenge(chat_id):
+        if text and not text.startswith("/") and not text.startswith("چالش") and not re.match(r"^\\s*فاکسی(?:\\s+جان)?(?=$|[\\s،,:؛.!؟-])", _normalize_menu_text(text)) and has_pending_challenge(chat_id):
             await message.reply(handle_challenge_answer(chat_id, str(user_id), str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id), text))
             return
         if text.startswith("/") or not text:
