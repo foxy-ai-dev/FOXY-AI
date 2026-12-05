@@ -1183,7 +1183,7 @@ async def _start_foxy_game(message, user_id: int | None = None):
     _FOXY_GAME_SESSIONS[key] = game
     question = game["questions"][0]
     await message.reply(
-        "🎮 **چالش سه‌مرحله‌ای فاکسی**\n"
+        "🎮 چالش سه‌مرحله‌ای فاکسی\n"
         "سه معما، هرکدام چهار گزینه. برای هر پاسخ درست یک امتیاز می‌گیری.\n\n"
         f"مرحلهٔ ۱ از ۳\n{question['question']}",
         reply_markup=_foxy_game_markup(user_id, 0, question),
@@ -1264,7 +1264,7 @@ async def foxy_game_callback(callback):
         ]])
         await message.edit_text(
             f"{'✅ آفرین!' if correct else '❌ این یکی درست نبود.'} {explanation}\n\n"
-            f"🏁 پایان چالش! امتیاز تو: **{score} از ۳**\n{grade}",
+            f"🏁 پایان چالش! امتیاز تو: {score} از ۳\n{grade}",
             reply_markup=restart,
         )
         return
