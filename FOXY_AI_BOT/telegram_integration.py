@@ -33,6 +33,7 @@ from telegram.ext import (
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
+from persian_commands import resolve_persian_command
 from search_service import search as web_search
 from settings import (
     AI_API_KEY,
@@ -800,6 +801,50 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
     return True
 
 
+
+class _PersianCommandContext:
+    """Expose parsed arguments while delegating the normal Telegram context."""
+    def __init__(self, source, args: str) -> None:
+        self._source = source
+        self.args = args.split() if args else []
+
+    def __getattr__(self, name):
+        return getattr(self._source, name)
+
+
+async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """Run an existing guarded handler when a message starts with a Persian command label."""
+    resolved = resolve_persian_command(text)
+    if not resolved:
+        return False
+    command, args = resolved
+    handlers = {
+        "/start": start, "/help": help_command, "/about": about, "/ask": ask,
+        "/joke": joke, "/challenge": challenge_command, "/download": download_command,
+        "/install": installgroup_command, "/installgroup": installgroup_command,
+        "/search": search_command, "/research": research_command,
+        "/remember": remember, "/memory": memory, "/forget": forget,
+        "/clearhistory": clearhistory, "/myid": myid, "/verify": verify,
+        "/ownerpanel": ownerpanel, "/teachprompt": teachprompt, "/teach": teach,
+        "/knowledge": knowledge, "/unlearn": unlearn, "/dbstatus": dbstatus,
+        "/status": status_command, "/admin": group_admin_panel, "/grouphelp": group_admin_panel,
+        "/warn": group_warn, "/warnings": group_warnings, "/clearwarns": group_clearwarns,
+        "/ban": group_ban, "/kick": group_kick, "/unban": group_unban,
+        "/mute": group_mute, "/unmute": group_unmute, "/del": group_delete,
+        "/pin": group_pin, "/unpin": group_unpin, "/lock": group_lock, "/unlock": group_unlock,
+        "/antilink": group_antilink, "/antispam": group_antispam, "/antirepeat": group_antirepeat,
+        "/badwords": group_badwords, "/setrules": group_setrules, "/rules": group_rules,
+        "/welcome": group_welcome_toggle, "/setwelcome": group_setwelcome,
+        "/report": group_report, "/announce": group_announce, "/modlog": group_modlog,
+        "/groupstats": group_stats, "/groupinfo": group_info, "/invite": group_invite,
+    }
+    handler = handlers.get(command)
+    if handler is None:
+        return False
+    await handler(update, _PersianCommandContext(context, args))
+    return True
+
+
 async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     user = update.effective_user
@@ -826,14 +871,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         except Exception:
             logger.exception("Telegram group moderation check failed; continuing")
 
-        if text == "چالش" or text.startswith("چالش "):
-            challenge_args = text[len("چالش"):].strip()
-            await message.reply_text(handle_challenge(
-                _chat_key(chat.id),
-                str(_telegram_user_key(user.id)),
-                user.full_name or user.username or str(user.id),
-                challenge_args,
-            ))
+        if await _dispatch_persian_command(update, context, text):
             return
 
         if text.startswith("/"):
@@ -863,15 +901,9 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if chat.type == ChatType.PRIVATE:
-        if text == "چالش" or text.startswith("چالش "):
-            challenge_args = text[len("چالش"):].strip()
-            await message.reply_text(handle_challenge(
-                _chat_key(chat.id),
-                str(_telegram_user_key(user.id)),
-                user.full_name or user.username or str(user.id),
-                challenge_args,
-            ))
-        elif has_pending_challenge(_chat_key(chat.id)):
+        if await _dispatch_persian_command(update, context, text):
+            return
+        if has_pending_challenge(_chat_key(chat.id)):
             await message.reply_text(handle_challenge_answer(
                 _chat_key(chat.id), str(_telegram_user_key(user.id)),
                 user.full_name or user.username or str(user.id), text
