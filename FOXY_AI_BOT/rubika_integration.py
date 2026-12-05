@@ -1217,12 +1217,12 @@ class RubikaClient:
             ext = Path(file_name).suffix
             if file_type in {"photo", "image"} or mime_type.startswith("image/") or ext in {".jpg", ".jpeg", ".png", ".webp"}:
                 media_type = "photo"
-            elif file_type in {"video", "gif"} or mime_type.startswith("video/") or ext in {".mp4", ".mov", ".m4v"}:
+            elif file_type == "gif" or ext == ".gif":
+                media_type = "gif"
+            elif file_type == "video" or mime_type.startswith("video/") or ext in {".mp4", ".mov", ".m4v"}:
                 media_type = "video"
             elif file_type in {"voice", "audio", "music"} or mime_type.startswith("audio/") or ext in {".mp3", ".wav", ".ogg", ".m4a"}:
                 media_type = "voice" if file_type == "voice" else "audio"
-            elif file_type == "gif" or ext == ".gif":
-                media_type = "gif"
             else:
                 media_type = "file"
 
@@ -1270,7 +1270,7 @@ class RubikaClient:
             reason = "lock_poll"
         if not reason and "code" in locked_types and ("```" in raw_text or "`" in raw_text):
             reason = "lock_code"
-        if not reason and "emoji" in locked_types and re.search(r"[\\U0001F300-\\U0001FAFF]", raw_text):
+        if not reason and "emoji" in locked_types and re.search(r"[\U0001F300-\U0001FAFF]", raw_text):
             reason = "lock_emoji"
         if not reason and settings.get("antilink") and _GROUP_LINK_RE.search(raw_text):
             reason = "antilink"
@@ -1436,6 +1436,22 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
             return
 
+        if is_private and not edited and text in {"راهنما", "وضعیت", "پرسش از فاکسی", "جست‌وجو"}:
+            button_actions = {
+                "راهنما": "/help",
+                "وضعیت": "/status",
+                "پرسش از فاکسی": "/ask",
+                "جست‌وجو": "/search",
+            }
+            selected = button_actions[text]
+            if selected == "/ask":
+                await self.send_message(chat_id, "سؤالت رو مستقیم بنویس یا از دستور /ask متن سؤال استفاده کن.", message_id)
+            elif selected == "/search":
+                await self.send_message(chat_id, "برای جست‌وجو از این دستور استفاده کن: /search موضوع موردنظر", message_id)
+            else:
+                await self._private_command(selected, chat_id, sender_id, message_id, "")
+            return
+
         if command:
             handled = await self._handle_private_command(command, chat_id, sender_id, message_id, args)
             if handled:
@@ -1487,20 +1503,29 @@ class RubikaClient:
         if command in {"/start", "/install", "/installgroup"}:
             await self._group_setup(chat_id, str(message.get("message_id") or ""))
             return
-        if command in {"/help", "/commands", "/about"}:
+        if command in {"/help", "/commands", "/about", "/verify"}:
             await self.send_message(
                 chat_id,
                 "🦊 FOXY AI در روبیکا\n"
                 "گفتگو: فاکسی متن یا /ask متن\n"
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
-                "مدیریت: /admin یا /grouphelp",
+                "مدیریت: /admin یا /grouphelp\n"
+                "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
+                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn",
+                str(message.get("message_id") or ""),
+            )
+            return
+        if command == "/verify":
+            await self.send_message(
+                chat_id,
+                "ℹ️ بررسی عضویت کانال برای روبیکا از طریق Bot API رسمی قابل تأیید نیست؛ عضویت اجباری در این نسخه فعال نشده است.",
                 str(message.get("message_id") or ""),
             )
             return
         if command == "/status":
             await self.send_message(chat_id, await self._status_text(chat_id, True), str(message.get("message_id") or ""))
             return
-        if command == "/ask":
+        if command in {"/ask", "/ai"}:
             await self._run_ai(chat_id, sender_id, str(message.get("message_id") or ""), args, group_mode=True)
             return
         if command == "/search":
