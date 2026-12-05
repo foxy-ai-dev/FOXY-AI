@@ -20,6 +20,14 @@ TELEGRAM_OWNER_IDS = _ids("TELEGRAM_OWNER_IDS")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
 TELEGRAM_REQUIRED_CHANNELS = [x.strip() for x in os.getenv("TELEGRAM_REQUIRED_CHANNELS", "").split(",") if x.strip()]
 TELEGRAM_REQUIRED_CHANNEL_LINKS = [x.strip() for x in os.getenv("TELEGRAM_REQUIRED_CHANNEL_LINKS", "").split(",") if x.strip()]
+
+
+def _string_ids(name: str) -> set[str]:
+    return {item.strip() for item in os.getenv(name, "").split(",") if item.strip()}
+
+
+RUBIKA_OWNER_IDS = _string_ids("RUBIKA_OWNER_IDS")
+RUBIKA_MODERATOR_IDS = _string_ids("RUBIKA_MODERATOR_IDS")
 OWNER_IDS = _ids("OWNER_IDS")
 MODERATOR_IDS = _ids("MODERATOR_IDS")
 AI_API_URL = os.getenv("AI_API_URL", "https://api.openai.com/v1/chat/completions").strip()
