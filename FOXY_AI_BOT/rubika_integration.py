@@ -65,12 +65,10 @@ from storage import (
     record_group_user_message,
     get_group_user_stats,
     get_top_group_users,
-    get_bot_setting,
     suggest_knowledge,
     get_knowledge_suggestions,
     approve_knowledge_suggestion,
     reject_knowledge_suggestion,
-    set_bot_setting,
     claim_group_install, is_group_manager, set_group_admin,
 )
 
@@ -86,8 +84,6 @@ _RECENT_MESSAGES: dict[tuple[str, str], dict[str, Any]] = {}
 _RECENT_ORDER: dict[str, deque[str]] = defaultdict(deque)
 _RECENT_LIMIT = 500
 _BOT_MESSAGE_IDS: dict[str, set[str]] = defaultdict(set)
-_FORCEJOIN_CACHE_TTL = 15.0
-_MAX_FORCEJOIN_CHANNELS = 10
 
 
 def _stable_user_id(platform_user_id: str) -> int:
@@ -177,25 +173,6 @@ def _reply_target_id(message: dict[str, Any]) -> str | None:
     return str(value) if value else None
 
 
-def _forcejoin_channels() -> list[dict[str, str]]:
-    """Load the cross-restart Rubika required-channel list."""
-    channels = _json_value(get_bot_setting("rubika_forcejoin_channels", "[]"), list, [])
-    cleaned: list[dict[str, str]] = []
-    for item in channels[:_MAX_FORCEJOIN_CHANNELS]:
-        if not isinstance(item, dict):
-            continue
-        chat_id = str(item.get("chat_id") or "").strip()
-        link = str(item.get("link") or "").strip()
-        title = str(item.get("title") or chat_id).strip()[:60]
-        if chat_id and link:
-            cleaned.append({"chat_id": chat_id, "link": link, "title": title})
-    return cleaned
-
-
-def _forcejoin_enabled() -> bool:
-    return get_bot_setting("rubika_forcejoin_enabled", "0") == "1"
-
-
 def _safe_json_settings(chat_id: str) -> dict[str, Any]:
     settings = get_group_settings(chat_id)
     for key, typ, default in (
@@ -221,7 +198,6 @@ class RubikaClient:
             headers={"Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
         )
         self._chat_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-        self._membership_cache: dict[tuple[str, str], tuple[float, bool]] = {}
         self._bot_id = ""
         self._bot_username = ""
         self._share_url = ""
@@ -283,7 +259,6 @@ class RubikaClient:
                     {"command": "clearhistory", "description": "پاک‌کردن تاریخچه"},
                     {"command": "download", "description": "دریافت فایل پیام ریپلای‌شده"},
                     {"command": "install", "description": "راهنمای نصب گروه"},
-                    {"command": "forcejoin", "description": "مدیریت عضویت اجباری (مالک)"},
                     {"command": "admin", "description": "راهنمای مدیریت گروه"},
                 ],
             )
@@ -344,308 +319,6 @@ class RubikaClient:
                     is_bot=True,
                 )
         return last_id
-
-    async def check_required_membership(
-        self,
-        user_id: str,
-    ) -> tuple[bool, list[dict[str, str]], bool]:
-        """Check all configured Rubika channels. Any API uncertainty fails closed."""
-        if not _forcejoin_enabled() or _is_owner(user_id):
-            return True, [], False
-        channels = _forcejoin_channels()
-        if not channels:
-            return False, [], True
-
-        missing: list[dict[str, str]] = []
-        unavailable = False
-        now = time.monotonic()
-        accepted = {"member", "administrator", "creator", "restricted", "owner"}
-
-        for channel in channels:
-            channel_id = channel["chat_id"]
-            cache_key = (str(user_id), channel_id)
-            cached = self._membership_cache.get(cache_key)
-            if cached and cached[0] > now:
-                joined = cached[1]
-            else:
-                try:
-                    result = await self.call(
-                        "getChatMember",
-                        chat_id=channel_id,
-                        user_id=str(user_id),
-                    )
-                    member = result.get("member") or result.get("chat_member") or result
-                    if not isinstance(member, dict):
-                        raise RuntimeError("RUBIKA_MEMBER_RESPONSE_INVALID")
-                    status = str(member.get("status") or "").strip().casefold()
-                    if not status:
-                        raise RuntimeError("RUBIKA_MEMBER_STATUS_MISSING")
-                    if status in accepted:
-                        joined = True
-                    elif status in {"left", "kicked", "banned", "not_member"}:
-                        joined = False
-                    else:
-                        raise RuntimeError("RUBIKA_MEMBER_STATUS_UNKNOWN")
-                    ttl = _FORCEJOIN_CACHE_TTL if joined else 5.0
-                    self._membership_cache[cache_key] = (time.monotonic() + ttl, joined)
-                except Exception as exc:
-                    logger.warning(
-                        "Rubika required-channel membership check failed for channel=%s (%s)",
-                        channel_id,
-                        type(exc).__name__,
-                    )
-                    unavailable = True
-                    missing.append(channel)
-                    continue
-            if not joined:
-                missing.append(channel)
-
-        return not missing and not unavailable, missing, unavailable
-
-    async def send_forcejoin_prompt(
-        self,
-        chat_id: str,
-        *,
-        reply_to_message_id: str | None = None,
-        group_mode: bool = False,
-        channels: list[dict[str, str]] | None = None,
-        check_unavailable: bool = False,
-    ) -> None:
-        channels = channels if channels is not None else _forcejoin_channels()
-        if check_unavailable:
-            intro = (
-                "⚠️ فعلاً نتوانستم عضویت را از روبیکا تأیید کنم. "
-                "تا زمانی که بررسی معتبر انجام نشود، دسترسی باز نمی‌شود. "
-                "مدیر ربات باید دسترسی ربات به کانال‌ها را بررسی کند.\n\n"
-            )
-        else:
-            intro = (
-                "🔒 **عضویت اجباری FOXY AI**\n\n"
-                "برای استفاده از امکانات FOXY، ابتدا باید در همه کانال‌های زیر عضو شوی. "
-                "بعد از عضویت در کانال‌ها، یک پیام جدید برای فاکسی بفرست؛ عضویت خودکار بررسی می‌شود.\n\n"
-            )
-        if not channels:
-            intro += "هنوز کانال عضویت در تنظیمات ثبت نشده است. لطفاً بعداً دوباره امتحان کن."
-            await self.send_message(chat_id, intro, reply_to_message_id)
-            return
-
-        rows = []
-        lines = [intro]
-        for index, channel in enumerate(channels, 1):
-            title = channel.get("title") or f"کانال {index}"
-            lines.append(f"{index}. {title}")
-            rows.append({
-                "buttons": [{
-                    "id": f"forcejoin_channel_{index}",
-                    "type": "Link",
-                    "button_text": f"عضویت در {title[:28]}",
-                    "button_link": {"type": "url", "link_url": channel["link"]},
-                }]
-            })
-        inline_keypad = {"rows": rows}
-        chat_keypad = None
-        lines.append("\nپس از عضویت در همه کانال‌ها، یک پیام جدید بفرست تا عضویت خودکار بررسی شود.")
-        await self.send_message(
-            chat_id,
-            "\n".join(lines),
-            reply_to_message_id,
-            chat_keypad=chat_keypad,
-            inline_keypad=inline_keypad,
-        )
-
-    async def verify_required_membership(
-        self,
-        chat_id: str,
-        user_id: str,
-        message_id: str | None = None,
-        *,
-        group_mode: bool = False,
-    ) -> bool:
-        if not _forcejoin_enabled():
-            await self.send_message(chat_id, "ℹ️ عضویت اجباری روبیکا در حال حاضر غیرفعال است.", message_id)
-            return True
-        joined, missing, unavailable = await self.check_required_membership(user_id)
-        if joined:
-            self._membership_cache = {
-                key: value for key, value in self._membership_cache.items()
-                if key[0] != str(user_id)
-            }
-            await self.send_message(chat_id, "✅ عضویت شما در تمام کانال‌های اجباری تأیید شد. دسترسی FOXY فعال است! 🦊", message_id)
-            if not group_mode:
-                await self._private_command("/start", chat_id, user_id, "", "")
-            return True
-        await self.send_forcejoin_prompt(
-            chat_id,
-            reply_to_message_id=message_id,
-            group_mode=group_mode,
-            channels=missing or _forcejoin_channels(),
-            check_unavailable=unavailable,
-        )
-        return False
-
-    async def guard_forcejoin_access(
-        self,
-        chat_id: str,
-        user_id: str,
-        message_id: str | None = None,
-        *,
-        group_mode: bool = False,
-    ) -> bool:
-        """Block all Rubika bot features until all required channels are joined."""
-        if not _forcejoin_enabled() or _is_owner(user_id):
-            return True
-        joined, missing, unavailable = await self.check_required_membership(user_id)
-        if joined:
-            return True
-        await self.send_forcejoin_prompt(
-            chat_id,
-            reply_to_message_id=message_id,
-            group_mode=group_mode,
-            channels=missing or _forcejoin_channels(),
-            check_unavailable=unavailable,
-        )
-        return False
-
-    async def manage_forcejoin(
-        self,
-        chat_id: str,
-        user_id: str,
-        message_id: str,
-        args: str,
-    ) -> None:
-        if not _is_owner(user_id):
-            await self.send_message(
-                chat_id,
-                "⛔ این تنظیم فقط برای مالک روبیکا فعال است. ابتدا /myid را بزن و شناسه را در RUBIKA_OWNER_IDS در Render ثبت کن.",
-                message_id,
-            )
-            return
-
-        parts = (args or "").split(maxsplit=3)
-        action = parts[0].lower() if parts else "list"
-
-        if action in {"list", "status"}:
-            channels = _forcejoin_channels()
-            state = "روشن ✅" if _forcejoin_enabled() else "خاموش"
-            lines = [f"🛡 عضویت اجباری روبیکا: {state}", f"تعداد کانال‌ها: {len(channels)}"]
-            for index, channel in enumerate(channels, 1):
-                lines.append(f"{index}. {channel['title']}\nشناسه: {channel['chat_id']}\n{channel['link']}")
-            lines.append(
-                "\nدستورات مالک:\n"
-                "/forcejoin add شناسه‌کانال لینک‌عضویت نام‌کانال\n"
-                "/forcejoin remove شناسه‌کانال\n"
-                "/forcejoin on یا /forcejoin off"
-            )
-            await self._reply_long(chat_id, "\n".join(lines), message_id)
-            return
-
-        if action == "on":
-            channels = _forcejoin_channels()
-            if not channels:
-                await self.send_message(chat_id, "ابتدا حداقل یک کانال اضافه کن: /forcejoin add شناسه‌کانال لینک‌عضویت نام‌کانال", message_id)
-                return
-            set_bot_setting("rubika_forcejoin_enabled", "1")
-            self._membership_cache.clear()
-            await self.send_message(chat_id, "✅ عضویت اجباری روشن شد. همه کاربران روبیکا باید عضو تمام کانال‌های ثبت‌شده باشند.", message_id)
-            return
-
-        if action == "off":
-            set_bot_setting("rubika_forcejoin_enabled", "0")
-            self._membership_cache.clear()
-            await self.send_message(chat_id, "✅ عضویت اجباری روبیکا خاموش شد.", message_id)
-            return
-
-        if action == "add":
-            if len(parts) < 3:
-                await self.send_message(
-                    chat_id,
-                    "استفاده: /forcejoin add شناسه‌کانال لینک‌عضویت نام‌کانال\n"
-                    "نمونه: /forcejoin add c0XXXXXXXX https://rubika.ir/mychannel کانال من",
-                    message_id,
-                )
-                return
-            channel_id = parts[1].strip()
-            link = parts[2].strip()
-            requested_title = (parts[3].strip() if len(parts) > 3 else "")[:60]
-            if not re.fullmatch(r"[A-Za-z0-9_@.\-]{4,128}", channel_id):
-                await self.send_message(chat_id, "شناسه کانال معتبر نیست؛ شناسه روبیکا را بدون فاصله وارد کن.", message_id)
-                return
-            parsed = urlsplit(link)
-            if parsed.scheme != "https" or parsed.netloc.casefold() not in {"rubika.ir", "www.rubika.ir"} or not parsed.path.strip("/"):
-                await self.send_message(chat_id, "لینک باید یک آدرس HTTPS معتبر از rubika.ir باشد.", message_id)
-                return
-            try:
-                channel = await self.get_chat(channel_id)
-                chat_type = str(channel.get("chat_type") or "").casefold()
-                if chat_type and chat_type != "channel":
-                    await self.send_message(chat_id, "شناسه واردشده متعلق به کانال نیست؛ شناسه کانال را وارد کن.", message_id)
-                    return
-                if not self._bot_id:
-                    raise RuntimeError("RUBIKA_BOT_ID_UNKNOWN")
-                bot_member = await self.call(
-                    "getChatMember",
-                    chat_id=channel_id,
-                    user_id=self._bot_id,
-                )
-                member = bot_member.get("member") or bot_member.get("chat_member") or bot_member
-                status = str(member.get("status") or "").casefold() if isinstance(member, dict) else ""
-                if status not in {"administrator", "creator", "admin", "owner"}:
-                    raise RuntimeError("RUBIKA_BOT_NOT_CHANNEL_ADMIN")
-            except Exception as exc:
-                logger.warning("Force-join channel validation failed (%s)", type(exc).__name__)
-                await self.send_message(
-                    chat_id,
-                    "کانال اضافه نشد. شناسه را بررسی کن و مطمئن شو FOXY AI در همان کانال مدیر است و اجازه مشاهده اعضا دارد.",
-                    message_id,
-                )
-                return
-
-            channels = _forcejoin_channels()
-            existing = next((item for item in channels if item["chat_id"] == channel_id), None)
-            item = {
-                "chat_id": channel_id,
-                "link": link,
-                "title": requested_title or str(channel.get("title") or channel_id),
-            }
-            if existing:
-                channels = [item if entry["chat_id"] == channel_id else entry for entry in channels]
-            else:
-                if len(channels) >= _MAX_FORCEJOIN_CHANNELS:
-                    await self.send_message(chat_id, f"حداکثر {_MAX_FORCEJOIN_CHANNELS} کانال قابل ثبت است.", message_id)
-                    return
-                channels.append(item)
-            set_bot_setting("rubika_forcejoin_channels", json.dumps(channels, ensure_ascii=False))
-            set_bot_setting("rubika_forcejoin_enabled", "1")
-            self._membership_cache.clear()
-            await self.send_message(
-                chat_id,
-                f"✅ کانال «{item['title']}» اضافه شد و عضویت اجباری روشن است.\n"
-                "کاربران باید در همه کانال‌های ثبت‌شده عضو شوند.",
-                message_id,
-            )
-            return
-
-        if action == "remove":
-            if len(parts) < 2:
-                await self.send_message(chat_id, "استفاده: /forcejoin remove شناسه‌کانال", message_id)
-                return
-            channel_id = parts[1].strip()
-            channels = [item for item in _forcejoin_channels() if item["chat_id"] != channel_id]
-            if len(channels) == len(_forcejoin_channels()):
-                await self.send_message(chat_id, "این شناسه در فهرست عضویت اجباری نیست.", message_id)
-                return
-            set_bot_setting("rubika_forcejoin_channels", json.dumps(channels, ensure_ascii=False))
-            if not channels:
-                set_bot_setting("rubika_forcejoin_enabled", "0")
-            self._membership_cache.clear()
-            await self.send_message(chat_id, "✅ کانال از فهرست عضویت اجباری حذف شد.", message_id)
-            return
-
-        await self.send_message(
-            chat_id,
-            "دستور نامعتبر است. /forcejoin list، /forcejoin add، /forcejoin remove، /forcejoin on یا /forcejoin off را استفاده کن.",
-            message_id,
-        )
 
     async def edit_message(self, chat_id: str, message_id: str, text: str) -> None:
         await self.call(
@@ -1158,7 +831,7 @@ class RubikaClient:
                     "/myid — نمایش شناسه روبیکا\n"
                     "/about — درباره ربات\n"
                     "/install — راهنمای افزودن به گروه\n\n"
-                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel، /forcejoin",
+                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel",
                     message_id,
                 )
             elif command == "/about":
@@ -1899,8 +1572,6 @@ class RubikaClient:
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
                 return
             if command:
-                if not await self.guard_forcejoin_access(chat_id, sender_id, message_id, group_mode=True):
-                    return
                 await self._handle_group_command(command, chat_id, sender_id, message, args)
                 return
             if edited:
@@ -1976,8 +1647,6 @@ class RubikaClient:
                 prompt = text
             if prompt is None:
                 return
-            if not await self.guard_forcejoin_access(chat_id, sender_id, message_id, group_mode=True):
-                return
             if not prompt:
                 await self.send_message(chat_id, "جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.", message_id)
                 return
@@ -1993,19 +1662,8 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
             return
 
-        if command == "/verify":
-            await self.verify_required_membership(
-                chat_id, sender_id, message_id, group_mode=is_group
-            )
-            return
-
-        if is_private and command == "/forcejoin":
-            await self.manage_forcejoin(chat_id, sender_id, message_id, args)
-            return
         if is_private and command == "/myid":
             await self._private_command(command, chat_id, sender_id, message_id, args)
-            return
-        if is_private and not await self.guard_forcejoin_access(chat_id, sender_id, message_id):
             return
 
         if is_private and not edited and text in {"راهنما", "وضعیت", "پرسش از فاکسی", "جست‌وجو"}:
@@ -2059,9 +1717,6 @@ class RubikaClient:
         command = command.lower()
         if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             return await self._private_command(command, chat_id, sender_id, message_id, args)
-        if command == "/forcejoin":
-            await self.manage_forcejoin(chat_id, sender_id, message_id, args)
-            return True
         if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone"}:
             if command == "/ai":
                 command = "/ask"
@@ -2164,7 +1819,7 @@ class RubikaClient:
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn، /forcejoin",
+                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn",
                 str(message.get("message_id") or ""),
             )
             return
@@ -2220,8 +1875,7 @@ class RubikaClient:
         if update_type == "StartedBot":
             chat_id = str(update.get("chat_id") or "")
             if chat_id:
-                if await self.guard_forcejoin_access(chat_id, chat_id, None):
-                    await self._private_command("/start", chat_id, chat_id, "", "")
+                await self._private_command("/start", chat_id, chat_id, "", "")
             return
         if update_type == "EventData":
             chat_id = str(update.get("chat_id") or "")
