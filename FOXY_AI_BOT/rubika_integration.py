@@ -26,6 +26,10 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from search_service import search as web_search
+from community_features import (
+    create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
+    submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
+)
 from settings import (
     AI_API_KEY,
     AI_MODEL,
@@ -1031,6 +1035,22 @@ class RubikaClient:
             reply = handle_challenge(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_id, args)
             await self.send_message(chat_id, reply, message_id)
             return True
+        if command == "/idea":
+            reply = submit_group_idea(_group_key(chat_id), str(user_key), sender_id, args)
+            await self.send_message(chat_id, reply, message_id)
+            return True
+        if command == "/ideas":
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی FOXY فعال است.", message_id)
+            else:
+                await self._reply_long(chat_id, owner_ideas_text(), message_id)
+            return True
+        if command == "/ideadone":
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی FOXY فعال است.", message_id)
+            else:
+                await self.send_message(chat_id, mark_idea_done(args), message_id)
+            return True
         if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             if command == "/start":
                 owner_text = "\n\n👑 دسترسی مالک روبیکا برای این حساب فعال است." if _is_owner(sender_id) else ""
@@ -1184,6 +1204,55 @@ class RubikaClient:
     ) -> bool:
         message_id = str(message.get("message_id") or "")
         chat_key = _group_key(chat_id)
+        display_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
+        stable_user_id = str(_stable_user_id(sender_id))
+
+        if command == "/poll":
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+            await self.send_message(chat_id, create_group_poll(chat_key, stable_user_id, display_name, args), message_id)
+            return True
+        if command == "/vote":
+            await self.send_message(chat_id, vote_group_poll(chat_key, stable_user_id, args), message_id)
+            return True
+        if command == "/pollresults":
+            await self.send_message(chat_id, show_group_poll(chat_key), message_id)
+            return True
+        if command == "/pollclose":
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+            await self.send_message(chat_id, close_group_poll(chat_key), message_id)
+            return True
+        if command == "/profile":
+            target_id = _target_user_id(chat_id, message) or sender_id
+            target_name = display_name
+            if target_id != sender_id:
+                target_message = _target_message(chat_id, message) or {}
+                target_name = str(target_message.get("sender_name") or target_message.get("first_name") or target_id)
+            target_key = _stable_user_id(target_id)
+            await self.send_message(
+                chat_id,
+                member_profile(chat_key, target_key, target_name, platform_user_id=target_key),
+                message_id,
+            )
+            return True
+        if command == "/idea":
+            await self.send_message(
+                chat_id, submit_group_idea(chat_key, stable_user_id, display_name, args), message_id
+            )
+            return True
+        if command == "/ideas":
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی FOXY فعال است.", message_id)
+                return True
+            await self._reply_long(chat_id, owner_ideas_text(), message_id)
+            return True
+        if command == "/ideadone":
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی FOXY فعال است.", message_id)
+                return True
+            await self.send_message(chat_id, mark_idea_done(args), message_id)
+            return True
 
         if command in {"/help", "/commands", "/admin", "/grouphelp"}:
             if command in {"/admin", "/grouphelp"} and not await self._require_group_admin(chat_id, sender_id, message_id):
@@ -1247,6 +1316,8 @@ class RubikaClient:
             "/antispam", "/antirepeat", "/badwords", "/setrules",
             "/welcome", "/setwelcome", "/announce", "/modlog", "/groupstats",
             "/pin", "/unpin", "/invite", "/admin", "/grouphelp",
+            "/poll", "/vote", "/pollresults", "/pollclose", "/profile",
+            "/idea", "/ideas", "/ideadone",
         }:
             if not await self._require_group_admin(chat_id, sender_id, message_id):
                 return True
@@ -1835,7 +1906,7 @@ class RubikaClient:
         if command == "/forcejoin":
             await self.manage_forcejoin(chat_id, sender_id, message_id, args)
             return True
-        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge"}:
+        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge", "/idea", "/ideas", "/ideadone"}:
             if command == "/ai":
                 command = "/ask"
             return await self._private_command(command, chat_id, sender_id, message_id, args)
