@@ -41,7 +41,7 @@ jobs:
           from unittest.mock import AsyncMock
           import telegram
           from telegram import ChatPermissions
-          from telegram.constants import ChatType
+          from telegram.constants import ChatMemberStatus, ChatType
           from telegram.ext import Application, CommandHandler
           import telegram_integration as ti
           from storage import init_db, get_group_settings, set_group_setting
@@ -61,22 +61,73 @@ jobs:
           assert ChatPermissions.no_permissions().can_send_messages is False
           assert ChatPermissions.all_permissions().can_send_messages is True
 
-          async def verify_group_always_on():
+          async def verify_group_wake_word():
               ti._moderate_group_message = AsyncMock(return_value=False)
               ti._run_ai = AsyncMock()
               user = SimpleNamespace(id=42, is_bot=False)
               chat = SimpleNamespace(id=-100123456789, type=ChatType.GROUP)
-              sent_updates = []
-              for text_value, caption_value in (("سلام گروه", None), (None, "این هم کپشن عکس")):
-                  message = SimpleNamespace(text=text_value, caption=caption_value, reply_to_message=None)
-                  update = SimpleNamespace(effective_message=message, effective_user=user, effective_chat=chat)
-                  context = SimpleNamespace(bot=SimpleNamespace(username="foxyai_1bot", id=99))
-                  sent_updates.append(update)
-                  await ti.text_chat(update, context)
-              assert ti._run_ai.await_count == 2, "plain group text and media captions should both reach AI"
-              assert ti._run_ai.await_args_list[0].args == (sent_updates[0], "سلام گروه")
-              assert ti._run_ai.await_args_list[1].args == (sent_updates[1], "این هم کپشن عکس")
-              assert all(call.kwargs == {"group_mode": True} for call in ti._run_ai.await_args_list)
+              bot = SimpleNamespace(username="foxyai_1bot", id=99)
+              plain_message = SimpleNamespace(text="سلام گروه", caption=None, reply_to_message=None, reply_text=AsyncMock())
+              plain_update = SimpleNamespace(effective_message=plain_message, effective_user=user, effective_chat=chat)
+              await ti.text_chat(plain_update, SimpleNamespace(bot=bot))
+              assert ti._run_ai.await_count == 0, "ordinary group chat must not trigger AI without FOXY wake word"
+
+              wake_message = SimpleNamespace(text="فاکسی، امروز چه خبره؟", caption=None, reply_to_message=None)
+              wake_update = SimpleNamespace(effective_message=wake_message, effective_user=user, effective_chat=chat)
+              await ti.text_chat(wake_update, SimpleNamespace(bot=bot))
+              assert ti._run_ai.await_count == 1
+              assert ti._run_ai.await_args.args == (wake_update, "امروز چه خبره؟")
+              assert ti._run_ai.await_args.kwargs == {"group_mode": True}
+
+              caption_message = SimpleNamespace(text=None, caption="@foxyai_1bot این عکس چیه؟", reply_to_message=None)
+              caption_update = SimpleNamespace(effective_message=caption_message, effective_user=user, effective_chat=chat)
+              await ti.text_chat(caption_update, SimpleNamespace(bot=bot))
+              assert ti._run_ai.await_count == 2
+              assert ti._run_ai.await_args.args == (caption_update, "این عکس چیه؟")
+
+              wake_only = SimpleNamespace(text="فاکسی", caption=None, reply_to_message=None, reply_text=AsyncMock())
+              wake_only_update = SimpleNamespace(effective_message=wake_only, effective_user=user, effective_chat=chat)
+              await ti.text_chat(wake_only_update, SimpleNamespace(bot=bot))
+              wake_only.reply_text.assert_awaited_once()
+              assert ti._run_ai.await_count == 2
+
+          async def verify_natural_group_admin_commands():
+              chat = SimpleNamespace(id=-100987650001, type=ChatType.SUPERGROUP, title="FOXY admin intent test")
+              user = SimpleNamespace(id=4301, is_bot=False, full_name="Group Admin")
+              message = SimpleNamespace(
+                  text="فاکسی ضدلینک رو روشن کن",
+                  caption=None,
+                  reply_to_message=None,
+                  reply_text=AsyncMock(),
+              )
+              update = SimpleNamespace(effective_message=message, effective_user=user, effective_chat=chat)
+              bot = SimpleNamespace(
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status=ChatMemberStatus.ADMINISTRATOR)),
+              )
+              ti._moderate_group_message = AsyncMock(return_value=False)
+              await ti.text_chat(update, SimpleNamespace(bot=bot))
+              assert get_group_settings(ti._chat_key(chat.id))["antilink"] == 1
+              assert "روشن شد" in message.reply_text.await_args.args[0]
+
+              # A non-admin can ask, but cannot change a group moderation setting.
+              member_chat = SimpleNamespace(id=-100987650002, type=ChatType.SUPERGROUP, title="FOXY permission test")
+              member = SimpleNamespace(id=4302, is_bot=False, full_name="Regular member")
+              member_message = SimpleNamespace(
+                  text="فاکسی ضدلینک رو روشن کن",
+                  caption=None,
+                  reply_to_message=None,
+                  reply_text=AsyncMock(),
+              )
+              member_update = SimpleNamespace(effective_message=member_message, effective_user=member, effective_chat=member_chat)
+              member_bot = SimpleNamespace(
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status=ChatMemberStatus.MEMBER)),
+              )
+              await ti.text_chat(member_update, SimpleNamespace(bot=member_bot))
+              assert get_group_settings(ti._chat_key(member_chat.id))["antilink"] == 0
+              assert "فقط برای مدیران" in member_message.reply_text.await_args.args[0]
+
+          asyncio.run(verify_group_wake_word())
+          asyncio.run(verify_natural_group_admin_commands())
 
           async def verify_group_prompt_override():
               import ai_service as ai
@@ -318,7 +369,8 @@ jobs:
           assert "fastapi>=0.143,<1" in requirements_source
           print("python-telegram-bot:", telegram.__version__)
           print("Registered Telegram handlers:", sum(len(x) for x in ti.telegram_application.handlers.values()))
-          print("Always-on group text/caption and AI prompt override checks: passed")
+          print("Persian FOXY wake word and group text/caption activation checks: passed")
+          print("Natural-language moderation intent and admin permission checks: passed")
           print("Group database migrations and moderation permission checks: passed")
           PY
 
