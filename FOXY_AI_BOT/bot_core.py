@@ -378,7 +378,7 @@ async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str
     else:
         reason = _group_message_lock_reason(message, settings, text)
 
-    if reason is None and settings.get("antilink") and _LINK_RE.search(text or ""):
+    if reason is None and (settings.get("antilink") or settings.get("link_warn")) and _LINK_RE.search(text or ""):
         reason = "link"
 
     if reason is None and settings.get("antispam"):
@@ -1684,7 +1684,7 @@ async def group_stats_top(message) -> None:
     settings = get_group_settings(chat_id)
     total = get_group_message_count(chat_id)
     top = get_top_group_users(chat_id, 5)
-    lines = ["📊 آمار گروه FOXY", f"تعداد کل پیام‌های ثبت‌شده: {total}", "کاربران فعال:"]
+    lines = ["📊 آمار گروه FOXY", f"تعداد پیام‌های دریافت‌شده توسط FOXY: {total}", "کاربران فعال:"]
     lines.extend(
         f"{index}. شناسه {row['user_id']} — {row['message_count']} پیام"
         for index, row in enumerate(top, 1)
@@ -1905,6 +1905,7 @@ async def prayer_times_feature(message) -> None:
             if value:
                 lines.append(f"{label}: {value}")
         lines.append("روش محاسبه: مؤسسه ژئوفیزیک دانشگاه تهران (روش ۷).")
+        lines.append("ممکن است زمان‌ها با جدول رسمی مسجد یا نهاد محلی کمی تفاوت داشته باشند.")
         await message.reply("\n".join(lines))
     except Exception as exc:
         logger.warning("Prayer time lookup failed: error_type=%s", type(exc).__name__)
@@ -1957,9 +1958,9 @@ _SAADY_LINES = (
 
 
 _HADITH_ITEMS = (
-    ("إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ", "ارزش کارها به نیت‌ها بستگی دارد.", "صحیح بخاری، حدیث ۱؛ صحیح مسلم، حدیث ۱۹۰۷"),
-    ("الدِّينُ النَّصِيحَةُ", "دین، خیرخواهی و نصیحت دلسوزانه است.", "صحیح مسلم، حدیث ۵۵"),
-    ("مَنْ لَا يَرْحَمُ لَا يُرْحَمُ", "کسی که رحم نکند، مورد رحمت قرار نمی‌گیرد.", "صحیح بخاری، حدیث ۵۹۹۷؛ صحیح مسلم، حدیث ۲۳۱۸"),
+    ("إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ", "ارزش کارها به نیت‌ها بستگی دارد.", "صحیح بخاری، حدیث ۱؛ صحیح مسلم، حدیث ۱۹۰۷a"),
+    ("الدِّينُ النَّصِيحَةُ", "دین، خیرخواهی و نصیحت دلسوزانه است.", "صحیح مسلم، حدیث ۵۵a"),
+    ("مَنْ لَا يَرْحَمُ لَا يُرْحَمُ", "کسی که رحم نکند، مورد رحمت قرار نمی‌گیرد.", "صحیح بخاری، حدیث ۵۹۹۷؛ صحیح مسلم، حدیث ۲۳۱۸a"),
 )
 
 
