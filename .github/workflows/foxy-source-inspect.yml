@@ -28,6 +28,10 @@ jobs:
       - name: Compile Python source
         run: python -m compileall -q FOXY_AI_BOT
 
+      - name: Persian no-slash command router smoke test
+        working-directory: FOXY_AI_BOT
+        run: python command_router_smoke.py
+
       - name: Telegram adapter smoke test
         env:
           TELEGRAM_BOT_TOKEN: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
