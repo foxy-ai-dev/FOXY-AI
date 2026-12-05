@@ -811,16 +811,6 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = raw_text.strip()
-    if text == "چالش" or text.startswith("چالش "):
-        challenge_args = text[len("چالش"):].strip()
-        await message.reply_text(handle_challenge(
-            _chat_key(chat.id),
-            str(_telegram_user_key(user.id)),
-            user.full_name or user.username or str(user.id),
-            challenge_args,
-        ))
-        return
-
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         logger.info(
             "Telegram group text handler matched: has_text=%s has_caption=%s",
@@ -835,6 +825,16 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 return
         except Exception:
             logger.exception("Telegram group moderation check failed; continuing")
+
+        if text == "چالش" or text.startswith("چالش "):
+            challenge_args = text[len("چالش"):].strip()
+            await message.reply_text(handle_challenge(
+                _chat_key(chat.id),
+                str(_telegram_user_key(user.id)),
+                user.full_name or user.username or str(user.id),
+                challenge_args,
+            ))
+            return
 
         if text.startswith("/"):
             return
@@ -857,7 +857,16 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if chat.type == ChatType.PRIVATE:
-        await _run_ai(update, text)
+        if text == "چالش" or text.startswith("چالش "):
+            challenge_args = text[len("چالش"):].strip()
+            await message.reply_text(handle_challenge(
+                _chat_key(chat.id),
+                str(_telegram_user_key(user.id)),
+                user.full_name or user.username or str(user.id),
+                challenge_args,
+            ))
+        else:
+            await _run_ai(update, text)
 
 
 async def challenge_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
