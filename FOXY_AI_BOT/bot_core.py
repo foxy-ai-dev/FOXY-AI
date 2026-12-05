@@ -17,6 +17,7 @@ from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import new_game as new_foxy_game
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
+from persian_commands import resolve_persian_command
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
@@ -2259,6 +2260,68 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             args = rest if mode == "args" else ""
         await handler(_LocalizedMessageProxy(message, args))
         return True
+
+    # Shared resolver catches additional supported Persian aliases while
+    # preserving the same handlers and their permission checks.
+    resolved = resolve_persian_command(raw_text)
+    if resolved:
+        command, args = resolved
+        shared_handlers = {
+            "/about": about,
+            "/status": status,
+            "/ask": ask,
+            "/search": search_command,
+            "/research": research_command,
+            "/joke": joke,
+            "/myid": myid,
+            "/channels": channels_command,
+            "/verify": verify_access,
+            "/challenge": challenge_command,
+            "/remember": remember,
+            "/memory": memory,
+            "/forget": forget,
+            "/clearhistory": clearhistory,
+            "/ownerpanel": owner_panel,
+            "/teachprompt": teach_prompt,
+            "/showprompt": show_training_prompt,
+            "/teach": teach,
+            "/knowledge": knowledge,
+            "/unlearn": unlearn,
+            "/suggest": suggest,
+            "/suggestions": suggestions,
+            "/approve": approve_suggestion,
+            "/reject": reject_suggestion,
+            "/dbstatus": db_status,
+            "/admin": admin_panel,
+            "/rules": rules,
+            "/setrules": setrules,
+            "/warn": warn,
+            "/warnings": warnings,
+            "/clearwarns": clearwarns,
+            "/del": delete_replied,
+            "/pin": pin_replied,
+            "/unpin": unpin_replied,
+            "/modlog": modlog,
+            "/groupstats": group_stats_top,
+            "/profile": profile_command,
+            "/idea": idea_command,
+            "/ideas": ideas_command,
+            "/ideadone": idea_done_command,
+            "/report": report_message,
+            "/announce": announce,
+            "/badwords": badwords,
+            "/antilink": antilink,
+            "/antispam": antispam,
+            "/antirepeat": antirepeat,
+            "/poll": poll_command,
+            "/vote": vote_command,
+            "/pollresults": poll_results_command,
+            "/pollclose": poll_close_command,
+        }
+        shared_handler = shared_handlers.get(command)
+        if shared_handler is not None:
+            await shared_handler(_LocalizedMessageProxy(message, args))
+            return True
     return False
 
 
