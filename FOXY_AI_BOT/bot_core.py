@@ -59,7 +59,7 @@ UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
 ])
 MAIN_MENU_KEYBOARD = Button.keyboard_markup([
     [Button.keyboard("راهنما"), Button.keyboard("کانال‌ها")],
-    [Button.keyboard("بررسی عضویت"), Button.keyboard("🎮 بازی فاکسی")],
+    [Button.keyboard("بررسی عضویت"), Button.keyboard("بازی فاکسی")],
     [Button.keyboard("پرسش از فاکسی"), Button.keyboard("جستجو")],
     [Button.keyboard("پژوهش"), Button.keyboard("شوخی")],
     [Button.keyboard("شناسه من"), Button.keyboard("یادداشت‌ها")],
@@ -352,7 +352,7 @@ async def start(message):
         await message.reply("شناسه کاربر دریافت نشد؛ لطفاً دوباره تلاش کن.")
         return
     if not _is_private(message):
-        await message.reply("برای راه‌اندازی اولیه، ربات را در گفتگوی خصوصی باز کن و /start بفرست.")
+        await message.reply("برای راه‌اندازی اولیه، ربات را در گفتگوی خصوصی باز کن و گزینهٔ «شروع» را بزن.")
         return
 
     # First private-chat /start claims the owner slot atomically. Keep the bot
@@ -362,21 +362,18 @@ async def start(message):
     if owner_now == user_id or user_id in OWNER_IDS:
         text = (
             "سلام مدیر! 🦊\n\n"
-            "تو مالک اصلی FOXY AI هستی. برای آموزش اختصاصی از این دستورها استفاده کن:\n"
-            "/teachprompt متن — تنظیم دستورالعمل رفتاری اصلی\n"
-            "/teach متن — افزودن دانش تأییدشده\n"
-            "/suggestions — بررسی پیشنهادهای کاربران\n"
-            "/ownerpanel — پنل مالک\n\n"
-            "برای راهنما: /help"
+            "تو مالک اصلی FOXY AI هستی. از منوی فارسی می‌توانی پنل مالک را باز کنی.\n"
+            "در پنل مالک، تنظیم دستورالعمل، آموزش دانش، بررسی پیشنهادها و مدیریت دسترسی‌ها را انجام بده.\n"
+            "برای راهنما، گزینهٔ «راهنما» را بزن."
         )
     else:
         text = (
             "سلام! من 🦊 FOXY AI هستم.\n\n"
             "می‌تونم گفتگو کنم، شوخی بگم، در وب جست‌وجو کنم و در گروه‌ها به مدیران کمک کنم.\n"
-            "برای استفاده از امکانات ربات، ابتدا در کانال اصلی و فضای گفت‌وگوی FOXY AI عضو شو و سپس /verify را بفرست. "
-            "بعد از عضویت در هر دو فضا، /verify را بفرست تا ربات به‌صورت خودکار بررسی کند و در صورت تأیید، دسترسی را فعال کند.\n"
-            "پیشنهاد آموزشی خودت را نیز با /suggest متن ثبت کن؛ مالک می‌تواند آن را بررسی کند.\n\n"
-            "برای دیدن لینک کانال‌ها: /channels"
+            "برای استفاده از امکانات ربات، ابتدا در کانال اصلی و فضای گفت‌وگوی FOXY AI عضو شو. "
+            "بعد از عضویت، دکمهٔ «بررسی عضویت من» را در کارت لینک‌ها بزن تا FOXY هر دو فضا را بررسی کند.\n"
+            "برای گفتگو، «پرسش از فاکسی» را انتخاب کن؛ برای دیدن لینک‌ها، گزینهٔ «کانال‌ها» را بزن.\n\n"
+            "پیشنهاد آموزشی را هم می‌توانی با گزینهٔ «پیشنهاد دانش» ثبت کنی."
         )
     await message.reply(
         f"{text}\n\nنسخه تلگرام FOXY AI: https://t.me/foxyai_1bot\n\n{UPDATE_CHANNELS_TEXT}",
@@ -741,17 +738,18 @@ async def owner_panel(message):
         f"مالک اصلی: {get_owner_id()}\n"
         f"دانش تأییدشده: {len(knowledge)} مورد\n"
         f"پیشنهادهای در انتظار: {len(suggestions)} مورد\n\n"
-        "/teachprompt متن — تعیین شیوه پاسخ‌گویی و دستورالعمل آموزشی\n"
-        "/showprompt — نمایش دستورالعمل فعلی\n"
-        "/teach متن — افزودن دانش مشترک\n"
-        "/knowledge — فهرست دانش مشترک\n"
-        "/unlearn شناسه — حذف یک مورد دانش\n"
-        "/suggestions — بررسی پیشنهاد کاربران\n"
-        "/approve شناسه — تأیید پیشنهاد\n"
-        "/reject شناسه — رد پیشنهاد\n\n"
-        "پیشنهاد کاربران خودکار وارد حافظه نمی‌شود؛ فقط مواردی که بررسی و تأیید کنی به دانش مشترک می‌روند.\n"
-        "وضعیت ذخیره‌سازی: /dbstatus\n"
-        "مدیریت دسترسی کانال‌ها: /accesspending، /accessapprove شناسه، /accessdeny شناسه، /accessrevoke شناسه"
+        "تنظیم دستورالعمل متن — تعیین شیوه پاسخ‌گویی\n"
+        "نمایش دستورالعمل — دیدن دستورالعمل فعلی\n"
+        "آموزش متن — افزودن دانش مشترک\n"
+        "دانش — فهرست دانش مشترک\n"
+        "حذف دانش شناسه — حذف یک مورد دانش\n"
+        "پیشنهادها — بررسی پیشنهاد کاربران\n"
+        "تأیید پیشنهاد شناسه — تأیید پیشنهاد\n"
+        "رد پیشنهاد شناسه — رد پیشنهاد\n\n"
+        "پیشنهاد کاربران خودکار وارد دانش مشترک نمی‌شود؛ فقط موارد بررسی‌شده و تأییدشده ذخیره می‌شوند.\n"
+        "وضعیت پایگاه داده — بررسی ذخیره‌سازی\n"
+        "درخواست‌های عضویت — مشاهده درخواست‌ها\n"
+        "تأیید عضویت شناسه، رد عضویت شناسه یا لغو دسترسی شناسه — مدیریت دسترسی کاربران"
     )
 
 
@@ -876,20 +874,14 @@ async def admin_panel(message):
         return
     await message.reply(
         "🛡 پنل مدیریت گروه FOXY AI\n\n"
-        "/antilink on|off — حذف پیام‌های لینک‌دار\n"
-        "/antispam on|off — کنترل سرعت ارسال پیام\n"
-        "/antirepeat on|off — حذف پیام‌های تکراری\n"
-        "/badwords add|remove|list|clear — فیلتر واژه‌ها\n"
-        "/setrules متن — تنظیم قوانین گروه\n"
-        "/rules — مشاهده قوانین\n"
-        "/warn (با ریپلای) — ثبت اخطار\n"
-        "/warnings و /clearwarns (با ریپلای)\n"
-        "/del (با ریپلای) — حذف پیام\n"
-        "/pin یا /unpin (با ریپلای)\n"
-        "/modlog — گزارش اقدامات\n"
-        "/groupstats — آمار گروه\n"
-        "/announce متن — ارسال اطلاعیه مدیریتی\n"
-        "/report (با ریپلای) — گزارش پیام به مالک/مدیران\n\n"
+        "ضدلینک روشن یا ضدلینک خاموش — کنترل لینک‌ها\n"
+        "ضداسپم روشن یا ضداسپم خاموش — کنترل سرعت پیام‌ها\n"
+        "ضدتکرار روشن یا ضدتکرار خاموش — کنترل پیام‌های تکراری\n"
+        "فیلتر واژه نمایش، فیلتر واژه اضافه عبارت، فیلتر واژه حذف عبارت یا فیلتر واژه پاک\n"
+        "تنظیم قوانین متن و سپس «قوانین» برای مشاهده\n"
+        "با ریپلای: «اخطار»، «تعداد اخطار»، «پاک کردن اخطارها»، «حذف پیام»، «سنجاق پیام»، «برداشتن سنجاق» یا «گزارش»\n"
+        "اطلاعیه متن — ارسال اطلاعیه مدیریتی\n"
+        "گزارش مدیریت و آمار گروه — مشاهده گزارش‌ها\n\n"
         "برای حذف و سنجاق پیام، ربات باید مجوز مدیریت پیام داشته باشد. سروش‌پلاس در Bot API فعلی اخراج/سکوت عضو را پشتیبانی نمی‌کند."
     )
 
@@ -1328,9 +1320,36 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("ذخیره یادداشت", remember, "args"),
         ("فراموشی", forget, "none"),
         ("پاک کردن تاریخچه", clearhistory, "none"),
-        ("پنل مدیریت", group_admin_panel, "none"),
+        ("تنظیم دستورالعمل", teachprompt, "args"),
+        ("نمایش دستورالعمل", showprompt, "none"),
+        ("آموزش", teach, "args"),
+        ("حذف دانش", unlearn, "args"),
+        ("پیشنهاد دانش", suggest, "args"),
+        ("تأیید پیشنهاد", approve, "args"),
+        ("رد پیشنهاد", reject, "args"),
+        ("پیشنهادها", suggestions, "none"),
+        ("درخواست های عضویت", access_pending, "none"),
+        ("تأیید عضویت", access_approve, "args"),
+        ("رد عضویت", access_deny, "args"),
+        ("لغو دسترسی", access_revoke, "args"),
+        ("پنل مدیریت", admin_panel, "none"),
         ("قوانین", rules, "none"),
         ("تنظیم قوانین", setrules, "args"),
+        ("اخطار", warn, "none"),
+        ("تعداد اخطار", warnings, "none"),
+        ("پاک کردن اخطارها", clearwarns, "none"),
+        ("حذف پیام", delete_replied, "none"),
+        ("سنجاق پیام", pin_replied, "none"),
+        ("برداشتن سنجاق", unpin_replied, "none"),
+        ("گزارش مدیریت", modlog, "none"),
+        ("آمار گروه", groupstats, "none"),
+        ("اطلاعات گروه", groupinfo, "none"),
+        ("لینک دعوت", invite, "none"),
+        ("گزارش", report_message, "args"),
+        ("اطلاعیه", announce, "args"),
+        ("خوشامدگویی", group_welcome_toggle, "toggle"),
+        ("متن خوشامدگویی", group_setwelcome, "args"),
+        ("فیلتر واژه ها", group_badwords, "badwords"),
         ("ضدلینک", group_antilink, "toggle"),
         ("ضد لینک", group_antilink, "toggle"),
         ("ضداسپم", group_antispam, "toggle"),
@@ -1345,7 +1364,19 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         rest = text[len(alias):].strip()
         if mode == "none" and rest:
             continue
-        if mode == "toggle":
+        if mode == "badwords":
+            if rest.startswith("نمایش"):
+                args = "list"
+            elif rest.startswith("پاک"):
+                args = "clear"
+            elif rest.startswith("اضافه "):
+                args = "add " + rest[len("اضافه "):]
+            elif rest.startswith("حذف "):
+                args = "remove " + rest[len("حذف "):]
+            else:
+                await message.reply("برای فیلتر واژه بنویس: نمایش، اضافه عبارت، حذف عبارت یا پاک.")
+                return True
+        elif mode == "toggle":
             if rest in {"روشن", "فعال", "فعال کن"}:
                 args = "on"
             elif rest in {"خاموش", "غیرفعال", "غیر فعال", "خاموش کن"}:
@@ -1353,7 +1384,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             else:
                 await message.reply("برای این گزینه بنویس «روشن» یا «خاموش».")
                 return True
-        else:
+        elif mode != "badwords":
             args = rest if mode == "args" else ""
         await handler(_LocalizedMessageProxy(message, args))
         return True
