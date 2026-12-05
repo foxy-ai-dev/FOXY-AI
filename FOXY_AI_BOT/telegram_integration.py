@@ -620,6 +620,8 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
         (("خوشامدگویی", "خوش آمدگویی", "پیام خوشامد"), group_welcome_toggle, "خوشامدگویی"),
     )
     for terms, candidate, label in toggle_rules:
+        if candidate is group_welcome_toggle and "متن" in text and re.search(r"(بذار|قرار بده|تنظیم|بنویس|این باشه)", text):
+            continue
         if any(term in text for term in terms):
             if re.search(r"(خاموش|غیرفعال|غیر فعال|ببند|قطع کن)", text):
                 args = ["off"]
@@ -657,6 +659,10 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
             handler = group_unban
             user_id = re.search(r"\b(\d{5,})\b", text)
             args = [user_id.group(1)] if user_id else []
+        elif re.search(r"(حذف|پاک کن|پاکش کن)", text) and (
+            re.search(r"(پیام|این)", text) or getattr(update.effective_message, "reply_to_message", None)
+        ):
+            handler = group_delete
         elif re.search(r"(برداشتن|لغو|حذف).*(سنجاق|پین)|(سنجاق|پین).*(بردار|لغو)", text):
             handler = group_unpin
         elif re.search(r"(سنجاق|پین).*(کن|بکن|بذار)", text):
@@ -699,8 +705,8 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
             else:
                 await update.effective_message.reply_text("متن اطلاعیه را هم بنویس.")
                 return True
-        elif re.search(r"(متن خوشامد|خوشامدگویی).*(متن|بنویس|تنظیم)", text):
-            match = re.search(r"(?:متن خوشامد(?:گویی)?|خوشامدگویی)\s*(?:رو|را)?\s*(?:بذار|تنظیم کن|این باشه|:)?\s*(.+)$", text)
+        elif "خوشامد" in text and "متن" in text and re.search(r"(بذار|قرار بده|تنظیم|بنویس|این باشه)", text):
+            match = re.search(r"(?:متن خوشامد(?:گویی)?|خوشامدگویی)\s*(?:رو|را)?\s*(?:بذار|تنظیم کن|این باشه|قرار بده|:)?\s*(.+)$", text)
             if match:
                 handler, args = group_setwelcome, match.group(1).strip().split()
             else:
@@ -716,6 +722,8 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
             handler = group_info
         elif re.search(r"(لینک دعوت|لینک گروه)", text):
             handler = group_invite
+        elif re.search(r"(پنل مدیریت|مدیریت گروه|دستورات مدیریتی)", text):
+            handler = group_admin_panel
 
     if handler is None:
         return False
