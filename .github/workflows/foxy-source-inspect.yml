@@ -70,6 +70,58 @@ jobs:
           assert ChatPermissions.no_permissions().can_send_messages is False
           assert ChatPermissions.all_permissions().can_send_messages is True
 
+          async def verify_persian_menu_and_foxy_quiz():
+              # Persian menu labels dispatch to the same existing Soroush handlers.
+              channel_message = SimpleNamespace(
+                  chat=SimpleNamespace(id="private-menu", type="private"),
+                  from_user=SimpleNamespace(id=72001, is_bot=False, full_name="Menu Tester"),
+                  reply=AsyncMock(),
+              )
+              handled = await bc._dispatch_persian_menu(channel_message, "کانال‌ها")
+              assert handled is True
+              assert channel_message.reply.await_count == 2
+
+              # Start a three-round quiz and ensure another user cannot answer it.
+              game_message = SimpleNamespace(
+                  chat=SimpleNamespace(id="ci-foxy-game", type="private"),
+                  from_user=SimpleNamespace(id=72002, is_bot=False, full_name="Game Tester"),
+                  reply=AsyncMock(),
+                  edit_text=AsyncMock(),
+              )
+              await bc.foxy_game_command(game_message)
+              key = ("ci-foxy-game", 72002)
+              state = bc._FOXY_GAME_SESSIONS[key]
+              assert len(state["questions"]) == 3 and state["round"] == 0
+              first_answer = int(state["questions"][0]["answer"])
+              payload = f"foxyquiz:answer:72002:0:{first_answer}"
+
+              other_player = SimpleNamespace(
+                  from_user=SimpleNamespace(id=72003),
+                  message=game_message,
+                  data=payload,
+                  answer=AsyncMock(),
+              )
+              await bc.foxy_game_callback(other_player)
+              assert state["round"] == 0
+              other_player.answer.assert_awaited_once()
+
+              # The actual player completes all three questions successfully.
+              for round_index in range(3):
+                  choice = int(state["questions"][round_index]["answer"])
+                  callback = SimpleNamespace(
+                      from_user=SimpleNamespace(id=72002),
+                      message=game_message,
+                      data=f"foxyquiz:answer:72002:{round_index}:{choice}",
+                      answer=AsyncMock(),
+                  )
+                  await bc.foxy_game_callback(callback)
+
+              assert key not in bc._FOXY_GAME_SESSIONS
+              final_result = game_message.edit_text.await_args.args[0]
+              assert "امتیاز تو:" in final_result and "از ۳" in final_result
+
+          asyncio.run(verify_persian_menu_and_foxy_quiz())
+
           async def verify_soroush_get_chat_member_api():
               original_api_call = bc._soroush_api_call
               try:
@@ -497,6 +549,7 @@ jobs:
           print("Natural-language moderation intent and admin permission checks: passed")
           print("Group database migrations and moderation permission checks: passed")
           print("Soroush getChatMember parsing, auto-approval, fail-closed, and re-check tests: passed")
+          print("Persian no-slash menu routing and three-round FOXY quiz authorization/scoring: passed")
           PY
 
       - name: Upload source bundle
