@@ -1841,6 +1841,17 @@ async def set_group_speaker(message, enabled: bool) -> None:
     await message.reply("🗣 سخنگوی هوشمند گروه روشن شد." if enabled else "🔕 سخنگوی هوشمند گروه خاموش شد. فیلترهای مدیریتی همچنان فعال می‌مانند.")
 
 
+async def set_group_welcome(message, enabled: bool) -> None:
+    if not await _need_mod(message):
+        return
+    set_group_setting(_chat_id(message), "welcome_enabled", 1 if enabled else 0)
+    log_action(_chat_id(message), _uid(message), None, "welcome", "on" if enabled else "off")
+    await message.reply(
+        "✅ پیام خوشامدگویی اعضای جدید روشن شد."
+        if enabled else "🔕 پیام خوشامدگویی اعضای جدید خاموش شد."
+    )
+
+
 async def set_link_warning(message, enabled: bool) -> None:
     if not await _need_mod(message):
         return
@@ -2213,6 +2224,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("حذف ادمین", lambda m: manage_group_admin(m, False), "none"),
         ("هوش مصنوعی روشن", lambda m: set_group_speaker(m, True), "none"),
         ("هوش مصنوعی خاموش", lambda m: set_group_speaker(m, False), "none"),
+        ("خوشامدگویی روشن", lambda m: set_group_welcome(m, True), "none"),
+        ("خوشامدگویی خاموش", lambda m: set_group_welcome(m, False), "none"),
         ("بررسی عضویت", verify_access, "none"),
         ("نصب", install_group, "none"),
         ("ادمین کردن", lambda m: manage_group_admin(m, True), "none"),
@@ -2436,6 +2449,27 @@ async def catch_all(message):
         if resolve_persian_command(text) and resolve_persian_command(text)[0] == "/install":
             await install_group(message)
             return
+        # Welcome new members only after the group owner has explicitly installed FOXY.
+        member_list = (
+            getattr(message, "new_chat_members", None)
+            or getattr(message, "new_members", None)
+            or []
+        )
+        welcome_settings = get_group_settings(chat_id)
+        if member_list and int(welcome_settings.get("welcome_enabled") or 0):
+            template = str(welcome_settings.get("welcome_text") or "سلام {name}، به گروه {title} خوش آمدی! 🦊")
+            group_title = str(getattr(getattr(message, "chat", None), "title", None) or "گروه")
+            for member in list(member_list)[:10]:
+                if bool(getattr(member, "is_bot", False)):
+                    continue
+                member_name = str(
+                    getattr(member, "full_name", None)
+                    or getattr(member, "first_name", None)
+                    or "دوست جدید"
+                )
+                greeting = template.replace("{name}", member_name).replace("{title}", group_title)
+                await message.reply(greeting[:1000])
+
         raw_chat = getattr(message, "chat", None)
         raw_chat_type = getattr(raw_chat, "type", "unknown")
         raw_chat_type = getattr(raw_chat_type, "value", raw_chat_type)
