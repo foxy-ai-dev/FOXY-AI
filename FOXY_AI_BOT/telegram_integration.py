@@ -71,6 +71,8 @@ from storage import (
     get_modlog,
     increment_group_messages,
     record_group_user_message,
+    suggest_knowledge, get_knowledge_suggestions,
+    approve_knowledge_suggestion, reject_knowledge_suggestion,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -830,7 +832,9 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/search": search_command, "/research": research_command,
         "/remember": remember, "/memory": memory, "/forget": forget,
         "/clearhistory": clearhistory, "/myid": myid, "/verify": verify,
-        "/ownerpanel": ownerpanel, "/teachprompt": teachprompt, "/teach": teach,
+        "/ownerpanel": ownerpanel, "/teachprompt": teachprompt, "/showprompt": showprompt,
+        "/teach": teach, "/suggest": suggest, "/suggestions": suggestions,
+        "/approve": approve_suggestion, "/reject": reject_suggestion,
         "/knowledge": knowledge, "/unlearn": unlearn, "/dbstatus": dbstatus,
         "/status": status_command, "/admin": group_admin_panel, "/grouphelp": group_admin_panel,
         "/warn": group_warn, "/warnings": group_warnings, "/clearwarns": group_clearwarns,
@@ -1126,6 +1130,72 @@ async def ownerpanel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         "/knowledge — نمایش دانش مشترک\n"
         "/unlearn شناسه — حذف دانش\n"
         "/dbstatus — بررسی دیتابیس"
+    )
+
+
+
+async def showprompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    prompt = get_training_prompt()
+    await _reply_long(update.effective_message, prompt or "هنوز دستورالعمل اختصاصی مالک ثبت نشده است.")
+
+
+async def suggest(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    content = _args(context)
+    if not user or not content:
+        await update.effective_message.reply_text("مثال: پیشنهاد دانش اطلاعات درست و مفید برای FOXY")
+        return
+    if len(content) > 1200:
+        await update.effective_message.reply_text("پیشنهاد حداکثر ۱۲۰۰ نویسه باشد.")
+        return
+    item_id = suggest_knowledge(content, _telegram_user_key(user.id))
+    await update.effective_message.reply_text(
+        f"✅ پیشنهادت برای بررسی مالک ثبت شد. شناسه: {item_id}\n"
+        "تا زمان تأیید مالک وارد دانش مشترک نمی‌شود."
+    )
+
+
+async def suggestions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    items = get_knowledge_suggestions(30)
+    if not items:
+        await update.effective_message.reply_text("پیشنهاد دانشی در انتظار بررسی وجود ندارد.")
+        return
+    lines = ["📥 پیشنهادهای دانشی کاربران:"]
+    lines.extend(
+        f"\n#{item['id']} | فرستنده: {item['suggested_by']}\n{item['content']}\n"
+        f"برای تأیید: تأیید پیشنهاد {item['id']} | برای رد: رد پیشنهاد {item['id']}"
+        for item in items
+    )
+    await _reply_long(update.effective_message, "\n".join(lines))
+
+
+async def approve_suggestion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    raw = _args(context)
+    if not raw.isdigit():
+        await update.effective_message.reply_text("شناسه پیشنهاد را بنویس؛ مثال: تأیید پیشنهاد ۱۲")
+        return
+    ok = approve_knowledge_suggestion(int(raw), int(update.effective_user.id))
+    await update.effective_message.reply_text(
+        "✅ پیشنهاد تأیید شد و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است."
+    )
+
+
+async def reject_suggestion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    raw = _args(context)
+    if not raw.isdigit():
+        await update.effective_message.reply_text("شناسه پیشنهاد را بنویس؛ مثال: رد پیشنهاد ۱۲")
+        return
+    ok = reject_knowledge_suggestion(int(raw))
+    await update.effective_message.reply_text(
+        "پیشنهاد رد شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است."
     )
 
 
@@ -1796,7 +1866,12 @@ def build_telegram_application() -> Application | None:
         ("myid", myid),
         ("ownerpanel", ownerpanel),
         ("teachprompt", teachprompt),
+        ("showprompt", showprompt),
         ("teach", teach),
+        ("suggest", suggest),
+        ("suggestions", suggestions),
+        ("approve", approve_suggestion),
+        ("reject", reject_suggestion),
         ("knowledge", knowledge),
         ("unlearn", unlearn),
         ("dbstatus", dbstatus),
