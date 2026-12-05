@@ -644,7 +644,7 @@ async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_
             handler = group_warn
         elif re.search(r"(رفع سکوت|آنمیوت|از سکوت خارج|ساکتش رو بردار)", text):
             handler = group_unmute
-        elif re.search(r"(ساکت|میوت|بی صدا|محدود)", text) and re.search(r"(کن|بکن|برای)", text):
+        elif re.search(r"(ساکت|میوت|بی صدا|محدودیت پیام)", text) and re.search(r"(کن|بکن|برای)", text):
             handler = group_mute
             duration = re.search(r"(\d{1,5})\s*(دقیقه|ساعت)", text)
             minutes = 60
