@@ -58,14 +58,17 @@ def _track_soroush_task(task: asyncio.Task) -> None:
     _SOROUSH_UPDATE_TASKS.add(task)
     task.add_done_callback(_SOROUSH_UPDATE_TASKS.discard)
 
-PRE_APPROVAL_COMMANDS = {"/start", "/channels", "/updates", "/myid", "/verify"}
+PRE_APPROVAL_COMMANDS = {
+    "/start", "/channels", "/updates", "/myid", "/verify",
+    "شروع", "کانال", "کانال‌ها", "بررسی", "شناسه",
+}
 REQUIRED_CHANNELS_NOTICE = (
-    "🔒 دسترسی FOXY AI قفل است و عضویت در هر دو فضای رسمی اجباری است.\n\n"
-    "📢 کانال اصلی: https://splus.ir/FOXY_AI\n"
-    "💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\n\n"
-    "بعد از عضویت در هر دو، در گفتگوی خصوصی ربات /verify را بفرست. "
-    "ربات عضویت را خودکار بررسی می‌کند و فقط در صورت تأیید هر دو فضا، دسترسی را فعال می‌کند.\n"
-    "اگر سرویس بررسی سروش‌پلاس پاسخ ندهد، دسترسی تا زمان تأیید واقعی قفل می‌ماند."
+    "🔒 دسترسی FOXY AI قفل است و عضویت در هر دو فضای رسمی اجباری است.\\n\\n"
+    "📢 کانال اصلی: https://splus.ir/FOXY_AI\\n"
+    "💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\\n\\n"
+    "بعد از عضویت در هر دو فضا، دکمهٔ «بررسی عضویت من» را در کارت لینک‌ها بزن. "
+    "FOXY عضویت را خودکار بررسی می‌کند و فقط پس از تأیید واقعی هر دو فضا دسترسی را فعال می‌کند.\\n"
+    "اگر سرویس بررسی پاسخ قابل‌اعتماد ندهد، دسترسی قفل می‌ماند."
 )
 
 
