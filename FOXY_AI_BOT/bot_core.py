@@ -1535,6 +1535,430 @@ def _normalize_menu_text(value: str) -> str:
     return value
 
 
+async def _set_user_group_flag(message: Any, setting_key: str, enabled: bool, success_text: str) -> None:
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای این کار روی پیام کاربر موردنظر پاسخ بده.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    values = _group_user_list(settings, setting_key)
+    if enabled:
+        values.add(target_id)
+    else:
+        values.discard(target_id)
+    _save_json_setting(_chat_id(message), setting_key, sorted(values))
+    log_action(_chat_id(message), _uid(message), target_id, setting_key, "enabled" if enabled else "disabled")
+    await message.reply(success_text)
+
+
+async def add_special_user(message):
+    if not _is_group(message) or not _is_owner(_uid(message)):
+        await message.reply("فقط مالک اصلی FOXY می‌تواند کاربر ویژه تعیین کند.")
+        return
+    await _set_user_group_flag(message, "special_users", True, "⭐ کاربر به فهرست ویژهٔ همین گروه اضافه شد.")
+
+
+async def remove_special_user(message):
+    if not _is_group(message) or not _is_owner(_uid(message)):
+        await message.reply("فقط مالک اصلی FOXY می‌تواند دسترسی ویژه را حذف کند.")
+        return
+    await _set_user_group_flag(message, "special_users", False, "دسترسی ویژهٔ کاربر در این گروه حذف شد.")
+
+
+async def add_exempt_user(message):
+    await _set_user_group_flag(message, "exempt_users", True, "✅ کاربر از فیلترهای ضداسپم، ضدلینک و قفل‌های نرم این گروه معاف شد.")
+
+
+async def remove_exempt_user(message):
+    await _set_user_group_flag(message, "exempt_users", False, "معافیت کاربر از فیلترهای این گروه برداشته شد.")
+
+
+async def soft_mute_user(message):
+    await _set_user_group_flag(message, "soft_muted_users", True, "🔇 سکوت داخلی برای کاربر ثبت شد؛ پیام‌های بعدی او توسط FOXY حذف می‌شوند، مشروط به مجوز حذف پیام.")
+
+
+async def soft_unmute_user(message):
+    await _set_user_group_flag(message, "soft_muted_users", False, "🔊 سکوت داخلی کاربر برداشته شد.")
+
+
+async def _set_group_profile_value(message, key: str, value: str, label: str) -> None:
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای تنظیم این مورد، روی پیام کاربر ریپلای کن.")
+        return
+    if not value.strip() or len(value) > 80:
+        await message.reply("متن باید بین ۱ تا ۸۰ نویسه باشد.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    mapping = _group_user_map(settings, key)
+    mapping[str(target_id)] = value.strip()
+    _save_json_setting(_chat_id(message), key, mapping)
+    log_action(_chat_id(message), _uid(message), target_id, key, "updated")
+    await message.reply(f"✅ {label} کاربر در همین گروه ثبت شد.")
+
+
+async def set_group_nickname(message):
+    await _set_group_profile_value(message, "nicknames", _args(message), "لقب")
+
+
+async def set_group_original(message):
+    await _set_group_profile_value(message, "originals", _args(message), "اصل")
+
+
+async def _remove_group_profile_value(message, key: str, label: str) -> None:
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای حذف این مورد، روی پیام کاربر ریپلای کن.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    mapping = _group_user_map(settings, key)
+    mapping.pop(str(target_id), None)
+    _save_json_setting(_chat_id(message), key, mapping)
+    log_action(_chat_id(message), _uid(message), target_id, key, "removed")
+    await message.reply(f"✅ {label} کاربر از پروفایل گروه حذف شد.")
+
+
+async def remove_group_nickname(message):
+    await _remove_group_profile_value(message, "nicknames", "لقب")
+
+
+async def remove_group_original(message):
+    await _remove_group_profile_value(message, "originals", "اصل")
+
+
+async def show_group_profile(message, key: str, label: str) -> None:
+    user_id = _target_id(message) or _uid(message)
+    if user_id is None:
+        return
+    settings = get_group_settings(_chat_id(message))
+    value = _group_user_map(settings, key).get(str(user_id))
+    await message.reply(f"{label}: {value}" if value else f"برای این کاربر هنوز {label} در این گروه ثبت نشده است.")
+
+
+async def group_stats_person(message) -> None:
+    user_id = _target_id(message) or _uid(message)
+    if user_id is None:
+        return
+    chat_id = _chat_id(message)
+    stats = get_group_user_stats(chat_id, user_id)
+    if not stats:
+        await message.reply("هنوز آماری برای این کاربر در این گروه ثبت نشده است.")
+        return
+    warnings_count = get_warnings(chat_id, user_id)
+    settings = get_group_settings(chat_id)
+    nickname = _group_user_map(settings, "nicknames").get(str(user_id), "ثبت نشده")
+    await message.reply(
+        "📊 آمار کاربر در این گروه\n"
+        f"شناسه: {user_id}\n"
+        f"تعداد پیام‌های ثبت‌شده: {stats['message_count']}\n"
+        f"اخطارها: {warnings_count}/{WARNING_LIMIT}\n"
+        f"لقب گروهی: {nickname}\n"
+        f"اولین پیام ثبت‌شده: {stats['first_seen']}"
+    )
+
+
+async def group_stats_top(message) -> None:
+    if not _is_group(message):
+        await message.reply("این آمار فقط داخل گروه قابل مشاهده است.")
+        return
+    chat_id = _chat_id(message)
+    settings = get_group_settings(chat_id)
+    total = increment_group_messages(chat_id)
+    top = get_top_group_users(chat_id, 5)
+    lines = ["📊 آمار گروه FOXY", f"تعداد کل پیام‌های ثبت‌شده: {total}", "کاربران فعال:"]
+    lines.extend(
+        f"{index}. شناسه {row['user_id']} — {row['message_count']} پیام"
+        for index, row in enumerate(top, 1)
+    )
+    if not top:
+        lines.append("هنوز آمار کاربری ثبت نشده است.")
+    locked = _load_json_setting(settings, "locked_types", list)
+    lines.append(f"قفل‌های فعال: {len(locked)}")
+    await message.reply("\n".join(lines))
+
+
+async def clear_group_rules(message):
+    if not await _need_mod(message):
+        return
+    set_group_setting(_chat_id(message), "rules", "")
+    log_action(_chat_id(message), _uid(message), None, "rules", "cleared")
+    await message.reply("قوانین گروه پاک شد.")
+
+
+async def set_group_speaker(message, enabled: bool) -> None:
+    if not await _need_mod(message):
+        return
+    set_group_setting(_chat_id(message), "speaker_enabled", 1 if enabled else 0)
+    log_action(_chat_id(message), _uid(message), None, "speaker", "on" if enabled else "off")
+    await message.reply("🗣 سخنگوی هوشمند گروه روشن شد." if enabled else "🔕 سخنگوی هوشمند گروه خاموش شد. فیلترهای مدیریتی همچنان فعال می‌مانند.")
+
+
+async def set_link_warning(message, enabled: bool) -> None:
+    if not await _need_mod(message):
+        return
+    set_group_setting(_chat_id(message), "link_warn", 1 if enabled else 0)
+    await message.reply("برای پیام لینک‌دار، علاوه بر حذف، اخطار هم ثبت می‌شود." if enabled else "ثبت اخطار خودکار برای لینک خاموش شد.")
+
+
+async def group_lock_control(message, action: str, lock_key: str) -> None:
+    if not await _need_mod(message):
+        return
+    if lock_key not in _LOCK_LABELS:
+        await message.reply("نوع قفل شناخته نشد.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    locks = set(str(x) for x in _load_json_setting(settings, "locked_types", list))
+    if action == "lock":
+        locks.add(lock_key)
+    else:
+        locks.discard(lock_key)
+    _save_json_setting(_chat_id(message), "locked_types", sorted(locks))
+    log_action(_chat_id(message), _uid(message), None, "lock", f"{action}:{lock_key}")
+    label = _LOCK_LABELS[lock_key]
+    await message.reply(f"🔒 قفل نرم «{label}» فعال شد." if action == "lock" else f"🔓 قفل نرم «{label}» برداشته شد.")
+
+
+async def show_group_locks(message) -> None:
+    settings = get_group_settings(_chat_id(message))
+    locks = [str(x) for x in _load_json_setting(settings, "locked_types", list)]
+    if not locks:
+        await message.reply("هیچ قفل محتوایی فعالی وجود ندارد.")
+        return
+    await message.reply("🔒 قفل‌های نرم فعال:\n" + "\n".join(f"• {_LOCK_LABELS.get(key, key)}" for key in locks))
+
+
+async def transfer_group_owner(message) -> None:
+    """Start a two-person, expiring confirmation for global FOXY ownership transfer."""
+    current_owner = _uid(message)
+    if current_owner is None or not _is_owner(current_owner):
+        await message.reply("فقط مالک اصلی FOXY می‌تواند انتقال مالکیت را شروع کند.")
+        return
+    target_id = _target_id(message)
+    if target_id is None or target_id == current_owner:
+        await message.reply("برای انتقال مالکیت، روی پیام حساب کاربری جدید ریپلای کن.")
+        return
+    token = secrets.token_urlsafe(7).replace("-", "").replace("_", "")[:10]
+    _PENDING_OWNER_TRANSFERS[token] = (int(current_owner), int(target_id), time.monotonic() + 300)
+    buttons = Button.inline_markup([[
+        Button.inline("✅ قبول انتقال مالکیت", f"ownertransfer:{token}")
+    ]])
+    await message.reply(
+        f"درخواست انتقال مالکیت برای شناسهٔ {target_id} ساخته شد. "
+        "انتقال فقط وقتی انجام می‌شود که همان کاربر دکمهٔ زیر را بزند؛ این درخواست ۵ دقیقه اعتبار دارد.",
+        reply_markup=buttons,
+    )
+
+
+@bot.on_callback_query(data="ownertransfer:*")
+async def owner_transfer_callback(callback):
+    user = getattr(callback, "from_user", None)
+    user_id = getattr(user, "id", None) if user else None
+    data = str(getattr(callback, "data", "") or "")
+    token = data.split(":", 1)[1] if ":" in data else ""
+    pending = _PENDING_OWNER_TRANSFERS.get(token)
+    if not pending:
+        await callback.answer("درخواست انتقال منقضی یا نامعتبر است.", show_alert=True)
+        return
+    old_owner, new_owner, expires_at = pending
+    if time.monotonic() > expires_at:
+        _PENDING_OWNER_TRANSFERS.pop(token, None)
+        await callback.answer("مهلت این درخواست تمام شده است.", show_alert=True)
+        return
+    if user_id is None or int(user_id) != new_owner:
+        await callback.answer("فقط حسابی که مالک فعلی انتخاب کرده می‌تواند این انتقال را بپذیرد.", show_alert=True)
+        return
+    if not transfer_owner(old_owner, new_owner):
+        _PENDING_OWNER_TRANSFERS.pop(token, None)
+        await callback.answer("مالکیت تغییر نکرد؛ مالک فعلی دیگر معتبر نیست.", show_alert=True)
+        return
+    _PENDING_OWNER_TRANSFERS.pop(token, None)
+    await callback.answer("مالکیت FOXY منتقل شد.")
+    try:
+        await callback.message.edit_text(
+            f"👑 انتقال مالکیت تأیید شد. مالک جدید FOXY AI با شناسهٔ {new_owner} است."
+        )
+    except Exception:
+        pass
+    logger.info("FOXY ownership transferred after target acceptance")
+
+
+async def generate_ai_feature(message, instruction: str) -> None:
+    user_id = _uid(message)
+    if user_id is None:
+        return
+    try:
+        result = await ai_answer(
+            _chat_id(message),
+            user_id,
+            instruction,
+            group_mode=_is_group(message),
+        )
+        await message.reply((result or "پاسخی آماده نشد.")[:3800])
+    except RuntimeError as exc:
+        if str(exc) == "AI_NOT_CONFIGURED":
+            await message.reply("سرویس هوش مصنوعی هنوز برای این قابلیت تنظیم نشده است.")
+        else:
+            await message.reply("سرویس هوش مصنوعی فعلاً پاسخ نداد؛ دوباره امتحان کن.")
+    except Exception as exc:
+        logger.warning("FOXY content feature failed: error_type=%s", type(exc).__name__)
+        await message.reply("این قابلیت فعلاً در دسترس نیست؛ کمی بعد دوباره امتحان کن.")
+
+
+async def story_feature(message) -> None:
+    topic = _args(message) or "یک ماجرای کوتاه، بامزه و مناسب همهٔ سنین"
+    await generate_ai_feature(message, f"یک داستان کوتاه فارسی و تازه دربارهٔ این موضوع بنویس: {topic}. مناسب نوجوانان و بدون محتوای ترسناک یا خطرناک.")
+
+
+async def dialogue_feature(message) -> None:
+    topic = _args(message) or "گفتگوی طنز بین دو دوست"
+    await generate_ai_feature(message, f"یک گفتگوی کوتاه و طبیعی فارسی دربارهٔ {topic} بنویس. مناسب همهٔ سنین باشد.")
+
+
+async def fact_feature(message) -> None:
+    topic = _args(message) or "یک دانستنی علمی کوتاه و قابل‌اعتماد"
+    await generate_ai_feature(message, f"یک دانستنی دقیق و کوتاه فارسی دربارهٔ {topic} بگو. واقعیت را از حدس جدا کن و اگر مطمئن نیستی، ادعای قطعی نساز.")
+
+
+async def fortune_feature(message) -> None:
+    await generate_ai_feature(message, "یک فال کاملاً سرگرمی و خیالی، مثبت و کوتاه به فارسی بساز. صریح بگو صرفاً برای سرگرمی است و پیش‌بینی واقعی آینده نیست.")
+
+
+async def bio_feature(message) -> None:
+    topic = _args(message)
+    if not topic:
+        await message.reply("مثال: بیو یک برنامه‌نویس علاقه‌مند به بازی‌سازی")
+        return
+    await generate_ai_feature(message, f"یک بیوی کوتاه، خلاقانه و محترمانه به فارسی برای این توصیف بنویس: {topic}. اطلاعات شخصی جدیدی اختراع نکن.")
+
+
+async def market_feature(message, kind: str) -> None:
+    query_by_kind = {
+        "currency": "نرخ روز ارز دلار و یورو در بازار ایران همراه منبع",
+        "gold": "قیمت روز طلای ۱۸ عیار و سکه در بازار ایران همراه منبع",
+        "stocks": "آخرین شاخص کل و وضعیت بورس تهران امروز همراه منبع",
+    }
+    query = query_by_kind[kind]
+    try:
+        results = await web_search(query)
+    except Exception as exc:
+        logger.warning("FOXY market lookup failed: error_type=%s", type(exc).__name__)
+        await message.reply("دریافت اطلاعات بازار فعلاً ممکن نشد.")
+        return
+    if not results:
+        await message.reply("منبع به‌روز قابل‌استفاده‌ای پیدا نشد؛ بعداً دوباره امتحان کن.")
+        return
+    labels = {"currency": "ارز", "gold": "طلا و سکه", "stocks": "بورس"}
+    lines = [f"📈 اطلاعات عمومی بازار — {labels[kind]}", "این نتایج صرفاً اطلاع‌رسانی‌اند و توصیهٔ خرید یا فروش نیستند."]
+    for index, item in enumerate(results[:4], 1):
+        title = str(item.get("title", "نتیجه"))[:180]
+        body = str(item.get("body", ""))[:350]
+        url = str(item.get("url", ""))[:500]
+        lines.append(f"\n{index}. {title}\n{body}\n{url}")
+    await message.reply("\n".join(lines)[:3900])
+
+
+async def prayer_times_feature(message) -> None:
+    city = _args(message).strip()
+    if not city:
+        await message.reply("نام شهر را هم بنویس؛ مثال: اوقات شرعی تهران")
+        return
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=7.0)) as client:
+            response = await client.get(
+                "https://api.aladhan.com/v1/timingsByCity",
+                params={"city": city, "country": "Iran", "method": 7},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        data = payload.get("data", {})
+        timings = data.get("timings", {})
+        if payload.get("code") != 200 or not timings:
+            raise ValueError("No prayer-time data")
+        readable = data.get("date", {}).get("readable", "")
+        labels = [
+            ("Fajr", "اذان صبح"), ("Sunrise", "طلوع آفتاب"),
+            ("Dhuhr", "اذان ظهر"), ("Asr", "عصر"),
+            ("Maghrib", "اذان مغرب"), ("Isha", "عشا"),
+        ]
+        lines = [f"🕌 اوقات شرعی {city}", f"تاریخ: {readable}"]
+        for key, label in labels:
+            value = str(timings.get(key, "")).split(" ")[0]
+            if value:
+                lines.append(f"{label}: {value}")
+        lines.append("روش محاسبه: مؤسسه ژئوفیزیک دانشگاه تهران (روش ۷).")
+        await message.reply("\n".join(lines))
+    except Exception as exc:
+        logger.warning("Prayer time lookup failed: error_type=%s", type(exc).__name__)
+        await message.reply("اوقات شرعی این شهر از سرویس زمان‌بندی دریافت نشد؛ نام شهر را دقیق‌تر بنویس.")
+
+
+async def font_persian_feature(message) -> None:
+    value = _args(message)
+    if not value:
+        await message.reply("مثال: فونت فارسی سلام دنیا")
+        return
+    await message.reply(
+        "چند مدل نمایشی برای متن فارسی:\n"
+        f"『 {value} 』\n"
+        f"𓆩 {value} 𓆪\n"
+        f"✦ {value} ✦\n"
+        f"꧁ {value} ꧂\n"
+        "نکته: حروف فارسی در این پیام‌رسان فونت یونیکد جداگانهٔ یکسانی برای همهٔ دستگاه‌ها ندارند؛ این‌ها قالب‌های تزئینی‌اند."
+    )
+
+
+def _bold_english_unicode(value: str) -> str:
+    output = []
+    for char in value:
+        code = ord(char)
+        if 65 <= code <= 90:
+            output.append(chr(0x1D400 + code - 65))
+        elif 97 <= code <= 122:
+            output.append(chr(0x1D41A + code - 97))
+        elif 48 <= code <= 57:
+            output.append(chr(0x1D7CE + code - 48))
+        else:
+            output.append(char)
+    return "".join(output)
+
+
+async def font_english_feature(message) -> None:
+    value = _args(message)
+    if not value:
+        await message.reply("مثال: فونت انگلیسی Foxy AI")
+        return
+    await message.reply(_bold_english_unicode(value))
+
+
+_SAADY_LINES = (
+    "بنی‌آدم اعضای یکدیگرند / که در آفرینش ز یک گوهرند",
+    "تو نیکی می‌کن و در دجله انداز / که ایزد در بیابانت دهد باز",
+    "به جهان خرم از آنم که جهان خرم از اوست / عاشقم بر همه عالم که همه عالم از اوست",
+)
+
+
+_HADITH_ITEMS = (
+    ("إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ", "ارزش کارها به نیت‌ها بستگی دارد.", "صحیح بخاری، حدیث ۱؛ صحیح مسلم، حدیث ۱۹۰۷"),
+    ("الدِّينُ النَّصِيحَةُ", "دین، خیرخواهی و نصیحت دلسوزانه است.", "صحیح مسلم، حدیث ۵۵"),
+    ("مَنْ لَا يَرْحَمُ لَا يُرْحَمُ", "کسی که رحم نکند، مورد رحمت قرار نمی‌گیرد.", "صحیح بخاری، حدیث ۵۹۹۷؛ صحیح مسلم، حدیث ۲۳۱۸"),
+)
+
+
+async def saady_feature(message) -> None:
+    await message.reply(random.choice(_SAADY_LINES) + "\n— سعدی")
+
+
+async def hadith_feature(message) -> None:
+    arabic, translation, source = random.choice(_HADITH_ITEMS)
+    await message.reply(f"📜 حدیث کوتاه\n{arabic}\n\nترجمه: {translation}\nمنبع: {source}")
+
+
 async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     """Route visible Persian menu labels to the existing, permission-checked handlers."""
     text = _normalize_menu_text(raw_text)
