@@ -158,6 +158,20 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL,
                 approved_by BIGINT
             )""",
+            """CREATE TABLE IF NOT EXISTS challenge_rounds (
+                chat_id TEXT PRIMARY KEY,
+                challenge_date TEXT NOT NULL,
+                challenge_id TEXT NOT NULL,
+                solved_by TEXT NOT NULL DEFAULT '',
+                solved_name TEXT NOT NULL DEFAULT ''
+            )""",
+            """CREATE TABLE IF NOT EXISTS challenge_scores (
+                chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                points INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
+            )""",
         ]
         with _connect() as db:
             for statement in statements:
@@ -259,6 +273,20 @@ def init_db() -> None:
                 requested_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 approved_by INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS challenge_rounds (
+                chat_id TEXT PRIMARY KEY,
+                challenge_date TEXT NOT NULL,
+                challenge_id TEXT NOT NULL,
+                solved_by TEXT NOT NULL DEFAULT '',
+                solved_name TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS challenge_scores (
+                chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                points INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
             );
             """
         )
@@ -756,3 +784,77 @@ def revoke_access_user(user_id: int) -> bool:
             (now, int(user_id)),
         )
         return cur.rowcount > 0
+
+
+
+# --- Daily challenge game ----------------------------------------------------
+def get_or_create_challenge_round(chat_id: str, challenge_date: str, challenge_id: str) -> dict[str, Any]:
+    """Get today's round or atomically replace an older round for this chat."""
+    chat_id = str(chat_id)
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO challenge_rounds(chat_id,challenge_date,challenge_id,solved_by,solved_name) "
+            "VALUES(?,?,?,'','') ON CONFLICT(chat_id) DO NOTHING",
+            (chat_id, str(challenge_date), str(challenge_id)),
+        )
+        row = _execute(
+            db,
+            "SELECT chat_id,challenge_date,challenge_id,solved_by,solved_name "
+            "FROM challenge_rounds WHERE chat_id=?",
+            (chat_id,),
+        ).fetchone()
+        if row and str(row["challenge_date"]) != str(challenge_date):
+            _execute(
+                db,
+                "UPDATE challenge_rounds SET challenge_date=?,challenge_id=?,solved_by='',solved_name='' "
+                "WHERE chat_id=?",
+                (str(challenge_date), str(challenge_id), chat_id),
+            )
+            row = _execute(
+                db,
+                "SELECT chat_id,challenge_date,challenge_id,solved_by,solved_name "
+                "FROM challenge_rounds WHERE chat_id=?",
+                (chat_id,),
+            ).fetchone()
+    return dict(row) if row else {
+        "chat_id": chat_id,
+        "challenge_date": str(challenge_date),
+        "challenge_id": str(challenge_id),
+        "solved_by": "",
+        "solved_name": "",
+    }
+
+
+def mark_challenge_solved(chat_id: str, challenge_date: str, user_id: str, display_name: str) -> bool:
+    """Atomically award only the first correct answer for a daily chat challenge."""
+    with _connect() as db:
+        cur = _execute(
+            db,
+            "UPDATE challenge_rounds SET solved_by=?,solved_name=? "
+            "WHERE chat_id=? AND challenge_date=? AND solved_by=''",
+            (str(user_id), str(display_name)[:80], str(chat_id), str(challenge_date)),
+        )
+        return cur.rowcount > 0
+
+
+def add_challenge_score(chat_id: str, user_id: str, display_name: str, points: int = 1) -> None:
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO challenge_scores(chat_id,user_id,display_name,points) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id,user_id) DO UPDATE SET "
+            "display_name=excluded.display_name,points=challenge_scores.points+excluded.points",
+            (str(chat_id), str(user_id), str(display_name)[:80], max(0, int(points))),
+        )
+
+
+def get_challenge_leaderboard(chat_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT user_id,display_name,points FROM challenge_scores "
+            "WHERE chat_id=? ORDER BY points DESC,display_name ASC LIMIT ?",
+            (str(chat_id), max(1, min(20, int(limit)))),
+        ).fetchall()
+    return [dict(row) for row in rows]
