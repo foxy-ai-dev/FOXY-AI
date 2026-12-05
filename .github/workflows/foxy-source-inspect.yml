@@ -141,7 +141,7 @@ jobs:
               assert result == "پاسخ آزمایشی"
               assert any(m["role"] == "system" and "بیدارباش فارسی" in m["content"] for m in messages)
 
-          asyncio.run(verify_group_always_on())
+          asyncio.run(verify_natural_group_admin_commands())
           async def verify_group_download():
               download_handlers = [
                   handler
