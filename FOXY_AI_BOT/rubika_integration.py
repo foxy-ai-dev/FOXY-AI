@@ -23,6 +23,7 @@ import httpx
 
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
+from challenge_game import handle_challenge
 from search_service import search as web_search
 from settings import (
     AI_API_KEY,
@@ -261,6 +262,7 @@ class RubikaClient:
                     {"command": "search", "description": "جست‌وجوی وب"},
                     {"command": "research", "description": "پژوهش و خلاصه‌سازی"},
                     {"command": "joke", "description": "یک شوخی"},
+                    {"command": "challenge", "description": "چالش روز و جدول امتیازها"},
                     {"command": "status", "description": "وضعیت ربات"},
                     {"command": "myid", "description": "نمایش شناسه روبیکا"},
                     {"command": "remember", "description": "ذخیره یادداشت"},
@@ -1024,6 +1026,10 @@ class RubikaClient:
         args: str,
     ) -> bool:
         user_key = _stable_user_id(sender_id)
+        if command == "/challenge":
+            reply = handle_challenge(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_id, args)
+            await self.send_message(chat_id, reply, message_id)
+            return True
         if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             if command == "/start":
                 owner_text = "\n\n👑 دسترسی مالک روبیکا برای این حساب فعال است." if _is_owner(sender_id) else ""
@@ -1051,6 +1057,7 @@ class RubikaClient:
                     "🦊 راهنمای FOXY AI در روبیکا\n\n"
                     "/status — وضعیت ربات، هوش مصنوعی و پایگاه داده\n"
                     "/ask سؤال — گفتگو با هوش مصنوعی\n"
+                "/challenge — چالش روز؛ /challenge جواب پاسخ؛ /challenge رتبه\n"
                     "در چت خصوصی، ارسال متن عادی هم به فاکسی می‌رسد.\n"
                     "/search موضوع — جست‌وجوی وب\n"
                     "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
@@ -1720,6 +1727,9 @@ class RubikaClient:
 
         text = str(message.get("text") or message.get("caption") or "").strip()
         command, args = _parse_command(text)
+        if not command and (text == "چالش" or text.startswith("چالش ")):
+            command = "/challenge"
+            args = text[len("چالش"):].strip()
 
         if is_group:
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
@@ -1813,7 +1823,7 @@ class RubikaClient:
         if command == "/forcejoin":
             await self.manage_forcejoin(chat_id, sender_id, message_id, args)
             return True
-        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory"}:
+        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge"}:
             if command == "/ai":
                 command = "/ask"
             return await self._private_command(command, chat_id, sender_id, message_id, args)
@@ -1838,6 +1848,11 @@ class RubikaClient:
         message: dict[str, Any],
         args: str,
     ) -> None:
+        if command == "/challenge":
+            sender_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
+            reply = handle_challenge(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, args)
+            await self.send_message(chat_id, reply, str(message.get("message_id") or ""))
+            return
         if command in {"/start", "/install", "/installgroup"}:
             await self._group_setup(chat_id, str(message.get("message_id") or ""))
             return
@@ -1846,6 +1861,7 @@ class RubikaClient:
                 chat_id,
                 "🦊 FOXY AI در روبیکا\n"
                 "گفتگو: فاکسی متن یا /ask متن\n"
+                "چالش روز: /challenge، پاسخ: /challenge جواب پاسخ، جدول: /challenge رتبه\n"
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
