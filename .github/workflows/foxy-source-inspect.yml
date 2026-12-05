@@ -46,7 +46,11 @@ jobs:
           from telegram.ext import Application, CommandHandler
           import telegram_integration as ti
           import bot_core as bc
-          from storage import init_db, get_group_settings, set_group_setting, get_access_status
+          from storage import (
+              init_db, get_group_settings, set_group_setting, get_access_status,
+              claim_first_owner, transfer_owner, get_owner_id, record_group_user_message,
+              get_group_user_stats, get_top_group_users, get_group_message_count,
+          )
 
           assert telegram.__version__.startswith("22.")
           assert isinstance(ti.telegram_application, Application)
@@ -63,7 +67,11 @@ jobs:
           init_db()
           group_id = "telegram:ci_group"
           defaults = get_group_settings(group_id)
-          for key in ("antirepeat", "welcome_enabled", "welcome_text", "bad_words", "previous_permissions"):
+          for key in (
+              "antirepeat", "welcome_enabled", "welcome_text", "bad_words", "previous_permissions",
+              "speaker_enabled", "locked_types", "special_users", "exempt_users",
+              "soft_muted_users", "nicknames", "originals", "link_warn",
+          ):
               assert key in defaults, f"missing group setting: {key}"
           set_group_setting(group_id, "welcome_enabled", 1)
           assert get_group_settings(group_id)["welcome_enabled"] == 1
@@ -173,6 +181,99 @@ jobs:
 
           asyncio.run(verify_soroush_get_chat_member_api())
           asyncio.run(verify_automatic_membership_approval())
+
+          async def verify_soroush_group_feature_layer():
+              group_id = "soroush:group-feature-ci"
+              # Per-member and group-level statistics must be stored separately.
+              first = record_group_user_message(group_id, 91001)
+              second = record_group_user_message(group_id, 91001)
+              assert first["message_count"] == 1
+              assert second["message_count"] == 2
+              assert get_group_user_stats(group_id, 91001)["message_count"] == 2
+              assert get_top_group_users(group_id, 1)[0]["user_id"] == 91001
+              assert get_group_message_count(group_id) == 0
+
+              # Global ownership transfer is atomic and only succeeds for the current owner.
+              assert claim_first_owner(88001)
+              assert get_owner_id() == 88001
+              assert transfer_owner(88001, 88002) is True
+              assert transfer_owner(88001, 88003) is False
+              assert get_owner_id() == 88002
+              assert transfer_owner(88002, 88002) is False
+
+              # Owner can assign a group-local special role; it grants FOXY moderation only.
+              chat = SimpleNamespace(id=group_id, type="group")
+              target = SimpleNamespace(from_user=SimpleNamespace(id=92001, full_name="Special Member"))
+              special_message = SimpleNamespace(
+                  chat=chat,
+                  from_user=SimpleNamespace(id=88002, is_bot=False, full_name="Owner"),
+                  reply_to_message=target,
+                  reply=AsyncMock(),
+              )
+              await bc.add_special_user(special_message)
+              assert bc._is_group_privileged(group_id, 92001)
+              assert 92001 in bc._group_user_list(get_group_settings(group_id), "special_users")
+
+              # Exemption skips content deletion, while a photo lock removes a non-exempt member's post.
+              set_group_setting(group_id, "locked_types", '["photo"]')
+              photo_message = SimpleNamespace(
+                  chat=chat,
+                  from_user=SimpleNamespace(id=93001, is_bot=False, full_name="Member"),
+                  photo={"file_id": "test-photo"},
+                  text=None,
+                  caption=None,
+                  to_dict=lambda: {"photo": [{"file_id": "test-photo"}]},
+                  delete=AsyncMock(),
+              )
+              assert bc._group_message_lock_reason(photo_message, get_group_settings(group_id), "") == "photo"
+              removed = await bc._enforce_soroush_group_filters(photo_message, get_group_settings(group_id), "")
+              assert removed is True
+              photo_message.delete.assert_awaited_once()
+
+              set_group_setting(group_id, "exempt_users", '[93002]')
+              exempt_message = SimpleNamespace(
+                  chat=chat,
+                  from_user=SimpleNamespace(id=93002, is_bot=False, full_name="Exempt Member"),
+                  photo={"file_id": "test-photo"},
+                  text=None,
+                  caption=None,
+                  to_dict=lambda: {"photo": [{"file_id": "test-photo"}]},
+                  delete=AsyncMock(),
+              )
+              exempt_removed = await bc._enforce_soroush_group_filters(exempt_message, get_group_settings(group_id), "")
+              assert exempt_removed is False
+              exempt_message.delete.assert_not_awaited()
+
+              # The newly accepted owner must be able to transfer ownership only to
+              # the exact user named in the replied-to message.
+              transfer_message = SimpleNamespace(
+                  chat=chat,
+                  from_user=SimpleNamespace(id=88002, is_bot=False, full_name="Owner"),
+                  reply_to_message=SimpleNamespace(from_user=SimpleNamespace(id=88004, full_name="New Owner")),
+                  reply=AsyncMock(),
+              )
+              await bc.transfer_group_owner(transfer_message)
+              token = next(iter(bc._PENDING_OWNER_TRANSFERS))
+              callback_message = SimpleNamespace(edit_text=AsyncMock())
+              wrong_user = SimpleNamespace(
+                  from_user=SimpleNamespace(id=88005),
+                  data=f"ownertransfer:{token}",
+                  message=callback_message,
+                  answer=AsyncMock(),
+              )
+              await bc.owner_transfer_callback(wrong_user)
+              assert get_owner_id() == 88002
+              correct_user = SimpleNamespace(
+                  from_user=SimpleNamespace(id=88004),
+                  data=f"ownertransfer:{token}",
+                  message=callback_message,
+                  answer=AsyncMock(),
+              )
+              await bc.owner_transfer_callback(correct_user)
+              assert get_owner_id() == 88004
+              callback_message.edit_text.assert_awaited_once()
+
+          asyncio.run(verify_soroush_group_feature_layer())
 
           async def verify_group_wake_word():
               ti._moderate_group_message = AsyncMock(return_value=False)
@@ -551,6 +652,7 @@ jobs:
           print("Group database migrations and moderation permission checks: passed")
           print("Soroush getChatMember parsing, auto-approval, fail-closed, and re-check tests: passed")
           print("Persian no-slash menu routing and three-round FOXY quiz authorization/scoring: passed")
+          print("Soroush per-user stats, group roles, soft locks, exemptions, and accepted owner transfer: passed")
           PY
 
       - name: Upload source bundle
