@@ -99,6 +99,7 @@ def init_db() -> None:
                 special_users TEXT NOT NULL DEFAULT '[]',
                 exempt_users TEXT NOT NULL DEFAULT '[]',
                 soft_muted_users TEXT NOT NULL DEFAULT '[]',
+                soft_mutes TEXT NOT NULL DEFAULT '{}',
                 nicknames TEXT NOT NULL DEFAULT '{}',
                 originals TEXT NOT NULL DEFAULT '{}',
                 link_warn INTEGER NOT NULL DEFAULT 0
@@ -172,6 +173,7 @@ def init_db() -> None:
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS special_users TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS exempt_users TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS soft_muted_users TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS soft_mutes TEXT NOT NULL DEFAULT '{}'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS nicknames TEXT NOT NULL DEFAULT '{}'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS originals TEXT NOT NULL DEFAULT '{}'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS link_warn INTEGER NOT NULL DEFAULT 0",
@@ -272,6 +274,7 @@ def init_db() -> None:
             "special_users": "TEXT NOT NULL DEFAULT '[]'",
             "exempt_users": "TEXT NOT NULL DEFAULT '[]'",
             "soft_muted_users": "TEXT NOT NULL DEFAULT '[]'",
+            "soft_mutes": "TEXT NOT NULL DEFAULT '{}'",
             "nicknames": "TEXT NOT NULL DEFAULT '{}'",
             "originals": "TEXT NOT NULL DEFAULT '{}'",
             "link_warn": "INTEGER NOT NULL DEFAULT 0",
@@ -366,7 +369,7 @@ def set_group_setting(chat_id: str, key: str, value: Any) -> None:
     if key not in {
         "antilink", "antispam", "antirepeat", "welcome_enabled", "welcome_text",
         "bad_words", "previous_permissions", "rules", "speaker_enabled",
-        "locked_types", "special_users", "exempt_users", "soft_muted_users",
+        "locked_types", "special_users", "exempt_users", "soft_muted_users", "soft_mutes",
         "nicknames", "originals", "link_warn",
     }:
         raise ValueError("Invalid group setting")
