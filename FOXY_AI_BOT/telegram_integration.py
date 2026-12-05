@@ -32,6 +32,7 @@ from telegram.ext import (
 
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
+from challenge_game import handle_challenge
 from search_service import search as web_search
 from settings import (
     AI_API_KEY,
@@ -541,6 +542,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/search موضوع — جست‌وجوی وب\n"
         "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
         "/joke — یک شوخی\n"
+        "/challenge — چالش روز، پاسخ‌دادن، راهنما و جدول امتیازها\n"
         "/download — دانلود فایل با ریپلای به پیام رسانه‌ای در گروه (حداکثر ۲۰ مگابایت)\n"
         "/install — افزودن FOXY AI به یک گروه\n"
         "/installgroup — دریافت لینک افزودن ربات به گروه\n"
@@ -809,6 +811,16 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = raw_text.strip()
+    if text == "چالش" or text.startswith("چالش "):
+        challenge_args = text[len("چالش"):].strip()
+        await message.reply_text(handle_challenge(
+            _chat_key(chat.id),
+            str(_telegram_user_key(user.id)),
+            user.full_name or user.username or str(user.id),
+            challenge_args,
+        ))
+        return
+
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         logger.info(
             "Telegram group text handler matched: has_text=%s has_caption=%s",
@@ -846,6 +858,21 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if chat.type == ChatType.PRIVATE:
         await _run_ai(update, text)
+
+
+async def challenge_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not user or not chat:
+        return
+    reply = handle_challenge(
+        _chat_key(chat.id),
+        str(_telegram_user_key(user.id)),
+        user.full_name or user.username or str(user.id),
+        _args(context),
+    )
+    await message.reply_text(reply)
 
 
 async def joke(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1615,6 +1642,7 @@ def build_telegram_application() -> Application | None:
         ("ask", ask),
         ("ai", ask),
         ("joke", joke),
+        ("challenge", challenge_command),
         ("download", download_command),
         ("install", installgroup_command),
         ("installgroup", installgroup_command),
