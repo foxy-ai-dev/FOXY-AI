@@ -1060,7 +1060,6 @@ class RubikaClient:
                     "/forget — پاک‌کردن یادداشت‌ها\n"
                     "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
                     "/myid — نمایش شناسه روبیکا\n"
-"
                     "/about — درباره ربات\n"
                     "/install — راهنمای افزودن به گروه\n\n"
                     "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel، /forcejoin",
@@ -1850,7 +1849,6 @@ class RubikaClient:
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-"
                 "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn، /forcejoin",
                 str(message.get("message_id") or ""),
             )
