@@ -21,6 +21,7 @@ from mini_game import (
 )
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
+from response_router import route_message
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
@@ -157,6 +158,13 @@ def _is_group(message: Any) -> bool:
 
 async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
     if not prompt:
+        return
+    route, prepared = route_message(prompt)
+    if route == "ignore":
+        return
+    if route == "ready" and prepared:
+        await message.reply(prepared)
+        logger.info("Soroush fast reply selected: mode=prepared")
         return
     started_at = time.monotonic()
     status_message = None
@@ -2523,6 +2531,12 @@ async def catch_all(message):
         sender = getattr(message, "from_user", None)
         display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
         await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
+        return
+    route, prepared = route_message(text)
+    if route == "ignore":
+        return
+    if route == "ready" and prepared:
+        await message.reply(prepared)
         return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.
