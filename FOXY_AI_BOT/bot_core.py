@@ -1962,6 +1962,37 @@ async def hadith_feature(message) -> None:
 async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     """Route visible Persian menu labels to the existing, permission-checked handlers."""
     text = _normalize_menu_text(raw_text)
+
+    # Content locks use the same labels as the Soroush group-management menu.
+    for label, lock_key in sorted(_LOCK_ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
+        if text == f"{label} قفل":
+            await group_lock_control(message, "lock", lock_key)
+            return True
+        if text == f"{label} باز":
+            await group_lock_control(message, "unlock", lock_key)
+            return True
+    if text == "لیست قفل":
+        await show_group_locks(message)
+        return True
+    if text == "بن لینک قفل":
+        await group_lock_control(message, "lock", "link")
+        return True
+    if text == "بن لینک باز":
+        await group_lock_control(message, "unlock", "link")
+        return True
+    if text == "سخنگو روشن":
+        await set_group_speaker(message, True)
+        return True
+    if text == "سخنگو خاموش":
+        await set_group_speaker(message, False)
+        return True
+    if text == "اخطار لینک روشن":
+        await set_link_warning(message, True)
+        return True
+    if text == "اخطار لینک خاموش":
+        await set_link_warning(message, False)
+        return True
+
     aliases = [
         ("بررسی عضویت", verify_access, "none"),
         ("بازی فاکسی", foxy_game_command, "none"),
@@ -2005,7 +2036,38 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("سنجاق پیام", pin_replied, "none"),
         ("برداشتن سنجاق", unpin_replied, "none"),
         ("گزارش مدیریت", modlog, "none"),
-        ("آمار گروه", groupstats, "none"),
+        ("آمار گروه", group_stats_top, "none"),
+        ("آمار گپ", group_stats_top, "none"),
+        ("آمارم", group_stats_person, "none"),
+        ("آمار", group_stats_person, "none"),
+        ("لقبم", lambda m: show_group_profile(m, "nicknames", "لقب"), "none"),
+        ("اصلم", lambda m: show_group_profile(m, "originals", "اصل"), "none"),
+        ("انتقال مالکیت", transfer_group_owner, "none"),
+        ("ویژه", add_special_user, "none"),
+        ("حذف ویژه", remove_special_user, "none"),
+        ("معاف", add_exempt_user, "none"),
+        ("حذف معاف", remove_exempt_user, "none"),
+        ("سکوت", soft_mute_user, "none"),
+        ("حذف سکوت", soft_unmute_user, "none"),
+        ("تنظیم لقب", set_group_nickname, "args"),
+        ("تنظیم اصل", set_group_original, "args"),
+        ("حذف لقب", remove_group_nickname, "none"),
+        ("حذف اصل", remove_group_original, "none"),
+        ("حذف قوانین", clear_group_rules, "none"),
+        ("داستان", story_feature, "args"),
+        ("دیالوگ", dialogue_feature, "args"),
+        ("دانستنی", fact_feature, "args"),
+        ("فال", fortune_feature, "none"),
+        ("بیو", bio_feature, "args"),
+        ("ارز طلا", lambda m: market_feature(m, "gold"), "none"),
+        ("ارز", lambda m: market_feature(m, "currency"), "none"),
+        ("بورس", lambda m: market_feature(m, "stocks"), "none"),
+        ("اوقات شرعی", prayer_times_feature, "args"),
+        ("فونت فارسی", font_persian_feature, "args"),
+        ("فونت انگلیسی", font_english_feature, "args"),
+        ("سعدی", saady_feature, "none"),
+        ("حدیث", hadith_feature, "none"),
+        ("چالش", foxy_game_command, "none"),
         ("گزارش", report_message, "args"),
         ("اطلاعیه", announce, "args"),
         ("فیلتر واژه", badwords, "badwords"),
