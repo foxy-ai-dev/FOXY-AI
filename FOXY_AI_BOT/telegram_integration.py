@@ -33,6 +33,7 @@ from telegram.ext import (
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
+from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
 from search_service import search as web_search
 from community_features import (
@@ -73,6 +74,7 @@ from storage import (
     record_group_user_message,
     suggest_knowledge, get_knowledge_suggestions,
     approve_knowledge_suggestion, reject_knowledge_suggestion,
+    claim_group_install, is_group_manager, set_group_admin,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -254,12 +256,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     chat = update.effective_chat
     if chat and chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        await _setup_group_chat(
-            context.bot,
-            chat,
-            message=message,
-            download_help=bool(context.args and context.args[0].strip().lower() == "download"),
-        )
+        # Merely adding the bot does not activate it or send a group message.
+        await _setup_group_chat(context.bot, chat)
         return
 
     owner_text = "\n\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
@@ -460,6 +458,11 @@ async def _setup_group_chat(
     except TelegramError as exc:
         logger.info("Could not inspect FOXY AI group permissions (error=%s)", type(exc).__name__)
 
+    # Adding the bot only prepares the private command menu. The group remains
+    # silent and inactive until a member explicitly sends «نصب».
+    if message is None:
+        return
+
     # Telegram may send both my_chat_member and /start when a bot is added
     # through a startgroup link. Avoid sending duplicate setup cards.
     now = time.monotonic()
@@ -529,7 +532,33 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
     if not message or not chat:
         return
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        await _setup_group_chat(context.bot, chat, message=message)
+        user = update.effective_user
+        if not user:
+            return
+        installed, owner_id = claim_group_install(_chat_key(chat.id), user.id)
+        if not installed:
+            if str(owner_id) == str(user.id):
+                await message.reply_text("✅ FOXY قبلاً در این گروه نصب شده و مدیریت اصلی همین‌جا برای تو محفوظ است.")
+            return
+        set_group_setting(_chat_key(chat.id), "speaker_enabled", 1)
+        set_group_setting(_chat_key(chat.id), "welcome_enabled", 1)
+        await _setup_group_chat(context.bot, chat)
+        welcome = (
+            f"🦊 FOXY AI در گروه «{chat.title or 'گروه شما'}» نصب شد!\n\n"
+            "👑 تو به‌عنوان مالک اصلی FOXY در این گروه ثبت شدی؛ این نقش فقط برای همین گروه است.\n"
+            "🛡 برای مدیرکردن یک نفر، روی پیام او ریپلای کن و «ادمین کردن» را بفرست؛ برای لغو، «حذف ادمین» را بفرست.\n"
+            "🤖 هوش مصنوعی گروه روشن است و به پیام‌های عادی پاسخ می‌دهد. برای کنترلش بنویس «هوش مصنوعی خاموش» یا «هوش مصنوعی روشن».\n"
+            "🎮 بازی‌های تازه: «بازی حدس عدد» و «بازی کلمات».\n"
+            "برای راهنما بنویس «راهنما»."
+        )
+        gif_id = str(get_group_settings(_chat_key(chat.id)).get("welcome_gif_id") or "")
+        if gif_id:
+            try:
+                await context.bot.send_animation(chat_id=chat.id, animation=gif_id, caption=welcome[:900])
+            except TelegramError:
+                await message.reply_text(welcome)
+        else:
+            await message.reply_text(welcome)
         return
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton("➕ افزودن FOXY AI به گروه", url="https://t.me/foxyai_1bot?startgroup=download")
@@ -831,6 +860,8 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/start": start, "/help": help_command, "/about": about, "/ask": ask,
         "/joke": joke, "/challenge": challenge_command, "/download": download_command,
         "/install": installgroup_command, "/installgroup": installgroup_command,
+        "/numbergame": group_number_game, "/wordgame": group_word_game,
+        "/groupadmin": group_admin_role, "/speaker": group_speaker,
         "/search": search_command, "/research": research_command,
         "/remember": remember, "/memory": memory, "/forget": forget,
         "/clearhistory": clearhistory, "/myid": myid, "/verify": verify,
@@ -872,6 +903,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     text = raw_text.strip()
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        # Before explicit «نصب», the bot must not answer, moderate, or expose commands.
+        group_settings = get_group_settings(_chat_key(chat.id))
+        if not int(group_settings.get("group_installed") or 0):
+            resolved = resolve_persian_command(text)
+            if resolved and resolved[0] in {"/install", "/installgroup"}:
+                await installgroup_command(update, context)
+            return
         logger.info(
             "Telegram group text handler matched: has_text=%s has_caption=%s",
             bool(message.text), bool(message.caption),
@@ -891,8 +929,11 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         if text.startswith("/"):
             return
-        prompt = _extract_foxy_wake_prompt(text, message, context)
-        if prompt is None and has_pending_challenge(_chat_key(chat.id)):
+        # Installed group AI is proactive: every ordinary message is a prompt
+        # unless a group manager turns the speaker off.
+        wake_prompt = _extract_foxy_wake_prompt(text, message, context)
+        prompt = text if wake_prompt is None else wake_prompt
+        if wake_prompt is None and has_pending_challenge(_chat_key(chat.id)):
             await message.reply_text(handle_challenge_answer(
                 _chat_key(chat.id), str(_telegram_user_key(user.id)),
                 user.full_name or user.username or str(user.id), text
@@ -900,6 +941,13 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         if prompt is None:
             return
+        if has_active_group_game(_chat_key(chat.id)):
+            game_reply = answer_group_game(
+                _chat_key(chat.id), user.id, user.full_name or user.username or str(user.id), text
+            )
+            if game_reply:
+                await message.reply_text(game_reply)
+                return
         if not prompt:
             await message.reply_text("جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.")
             return
@@ -1307,7 +1355,7 @@ async def _is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user = update.effective_user
     if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP} or not user:
         return False
-    if _is_owner(user.id):
+    if _is_owner(user.id) or is_group_manager(_chat_key(chat.id), user.id):
         return True
     key = (chat.id, user.id)
     now = time.monotonic()
@@ -1330,7 +1378,7 @@ async def _require_group_admin(update: Update, context: ContextTypes.DEFAULT_TYP
         await message.reply_text("این دستور فقط داخل گروه قابل استفاده است.")
         return False
     if not await _is_group_admin(update, context):
-        await message.reply_text("این فرمان فقط برای مدیران واقعی گروه فعال است.")
+        await message.reply_text("این فرمان فقط برای مدیران گروه یا مدیرهای ثبت‌شدهٔ FOXY فعال است.")
         return False
     return True
 
@@ -1362,6 +1410,83 @@ async def _safe_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except TelegramError:
         pass
     return target
+
+
+
+async def group_admin_role(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not actor or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    if str(settings.get("group_owner_id") or "") != str(actor.id):
+        await message.reply_text("فقط اولین نفری که «نصب» را در این گروه فرستاده می‌تواند مدیرهای FOXY را تعیین کند.")
+        return
+    target = _reply_target(update)
+    if not target:
+        await message.reply_text("برای مدیرکردن یا حذف مدیر، روی پیام عضو موردنظر ریپلای کن.")
+        return
+    enabled = bool(context.args and context.args[0].lower() == "add")
+    ok, reason = set_group_admin(_chat_key(chat.id), actor.id, target.id, enabled)
+    if ok:
+        await message.reply_text(
+            f"✅ دسترسی مدیر FOXY برای {target.full_name} " +
+            ("فعال شد." if enabled else "برداشته شد.")
+        )
+    elif reason == "unchanged":
+        await message.reply_text("وضعیت این عضو از قبل همین‌طور است.")
+    else:
+        await message.reply_text("تغییر نقش انجام نشد.")
+
+
+async def group_speaker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    value = (context.args or [""])[0].lower()
+    if value not in {"on", "off"}:
+        await update.effective_message.reply_text("بنویس «هوش مصنوعی روشن» یا «هوش مصنوعی خاموش».")
+        return
+    enabled = value == "on"
+    set_group_setting(_chat_key(update.effective_chat.id), "speaker_enabled", 1 if enabled else 0)
+    await update.effective_message.reply_text(
+        "🤖 پاسخ‌گویی هوشمند گروه روشن شد." if enabled else
+        "🔕 پاسخ‌گویی هوشمند گروه خاموش شد؛ فرمان‌های مدیریتی همچنان در دسترس‌اند."
+    )
+
+
+async def group_number_game(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await update.effective_message.reply_text("بازی حدس عدد را داخل گروه اجرا کن.")
+        return
+    await update.effective_message.reply_text(start_group_number_game(_chat_key(chat.id)))
+
+
+async def group_word_game(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await update.effective_message.reply_text("بازی کلمات را داخل گروه اجرا کن.")
+        return
+    await update.effective_message.reply_text(start_group_word_game(_chat_key(chat.id)))
+
+
+async def capture_welcome_gif(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        return
+    caption = (message.caption or "").strip().casefold()
+    if caption not in {"ثبت گیفت", "تنظیم گیفت", "گیفت خوشامدگویی"}:
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    if str(settings.get("group_owner_id") or "") != str(user.id):
+        await message.reply_text("فقط مالک اصلی FOXY در این گروه می‌تواند گیفت خوشامدگویی را تغییر دهد.")
+        return
+    animation = getattr(message, "animation", None)
+    file_id = getattr(animation, "file_id", None)
+    if not file_id:
+        await message.reply_text("فایل گیف دریافت نشد؛ یک GIF همراه کپشن «ثبت گیفت» بفرست.")
+        return
+    set_group_setting(_chat_key(chat.id), "welcome_gif_id", str(file_id))
+    await message.reply_text("✅ گیفت خوشامدگویی ذخیره شد؛ هنگام ورود اعضای جدید استفاده می‌شود.")
 
 
 async def group_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1694,10 +1819,17 @@ async def group_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     members = getattr(message, "new_chat_members", []) or []
     template = settings.get("welcome_text") or "سلام {name}، به گروه {title} خوش آمدی! 🦊"
+    gif_id = str(settings.get("welcome_gif_id") or "")
     for member in members[:10]:
         if member.is_bot:
             continue
         greeting = template.replace("{name}", member.full_name).replace("{title}", chat.title or "گروه")
+        if gif_id:
+            try:
+                await context.bot.send_animation(chat_id=chat.id, animation=gif_id, caption=greeting[:900])
+                continue
+            except TelegramError:
+                logger.warning("Telegram welcome GIF send failed; using text fallback")
         await message.reply_text(greeting[:1000])
 
 
@@ -1920,6 +2052,7 @@ def build_telegram_application() -> Application | None:
         application.add_handler(CommandHandler(name, handler))
     application.add_handler(ChatMemberHandler(group_bot_membership, ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, group_welcome))
+    application.add_handler(MessageHandler(filters.ANIMATION, capture_welcome_gif))
     application.add_handler(MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, text_chat))
 
     async def _handle_telegram_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
