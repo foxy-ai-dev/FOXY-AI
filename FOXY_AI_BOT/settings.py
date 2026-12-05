@@ -14,6 +14,8 @@ def _ids(name: str) -> set[int]:
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+RUBIKA_BOT_TOKEN = os.getenv("RUBIKA_BOT_TOKEN", "").strip()
+RUBIKA_WEBHOOK_SECRET = os.getenv("RUBIKA_WEBHOOK_SECRET", "").strip()
 TELEGRAM_OWNER_IDS = _ids("TELEGRAM_OWNER_IDS")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
 TELEGRAM_REQUIRED_CHANNELS = [x.strip() for x in os.getenv("TELEGRAM_REQUIRED_CHANNELS", "").split(",") if x.strip()]
