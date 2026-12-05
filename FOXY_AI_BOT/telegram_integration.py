@@ -32,7 +32,7 @@ from telegram.ext import (
 
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
-from challenge_game import handle_challenge
+from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from search_service import search as web_search
 from settings import (
     AI_API_KEY,
@@ -838,6 +838,12 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         if text.startswith("/"):
             return
+        if has_pending_challenge(_chat_key(chat.id)):
+            await message.reply_text(handle_challenge_answer(
+                _chat_key(chat.id), str(_telegram_user_key(user.id)),
+                user.full_name or user.username or str(user.id), text
+            ))
+            return
         prompt = _extract_foxy_wake_prompt(text, message, context)
         if prompt is None:
             return
@@ -864,6 +870,11 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 str(_telegram_user_key(user.id)),
                 user.full_name or user.username or str(user.id),
                 challenge_args,
+            ))
+        elif has_pending_challenge(_chat_key(chat.id)):
+            await message.reply_text(handle_challenge_answer(
+                _chat_key(chat.id), str(_telegram_user_key(user.id)),
+                user.full_name or user.username or str(user.id), text
             ))
         else:
             await _run_ai(update, text)
