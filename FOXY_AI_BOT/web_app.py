@@ -219,6 +219,7 @@ async def lifespan(app: FastAPI):
                     await telegram_application.bot.set_my_commands([
                         BotCommand("start", "شروع ربات"),
                         BotCommand("help", "راهنمای دستورات"),
+                        BotCommand("grouphelp", "راهنمای امکانات گروه"),
                         BotCommand("ask", "گفتگو با هوش مصنوعی"),
                         BotCommand("search", "جست‌وجوی وب"),
                         BotCommand("research", "جست‌وجو و خلاصه‌سازی"),
@@ -268,7 +269,7 @@ async def lifespan(app: FastAPI):
                 await telegram_application.bot.set_webhook(
                     url=telegram_webhook_url,
                     secret_token=TELEGRAM_WEBHOOK_SECRET,
-                    allowed_updates=["message"],
+                    allowed_updates=["message", "my_chat_member"],
                     drop_pending_updates=False,
                 )
                 # Verify Telegram's actual webhook state without logging its
