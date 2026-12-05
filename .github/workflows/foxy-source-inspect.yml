@@ -44,7 +44,7 @@ jobs:
           from telegram.constants import ChatMemberStatus, ChatType
           from telegram.ext import Application, CommandHandler
           import telegram_integration as ti
-          from storage import init_db, get_group_settings, set_group_setting
+          from storage import init_db, get_group_settings, set_group_setting, get_access_status
 
           assert telegram.__version__.startswith("22.")
           assert isinstance(ti.telegram_application, Application)
@@ -67,6 +67,58 @@ jobs:
           assert get_group_settings(group_id)["welcome_enabled"] == 1
           assert ChatPermissions.no_permissions().can_send_messages is False
           assert ChatPermissions.all_permissions().can_send_messages is True
+
+          async def verify_soroush_get_chat_member_api():
+              original_api_call = ti._soroush_api_call
+              try:
+                  ti._soroush_api_call = AsyncMock(side_effect=[
+                      {"id": 101}, {"status": "member", "is_member": True},
+                      {"id": 202}, {"status": "left", "is_member": False},
+                  ])
+                  missing = await ti._get_missing_required_channels(70001)
+                  assert missing == ["💬 فضای گفت‌وگوی FOXY AI"]
+                  assert ti._soroush_api_call.await_count == 4
+              finally:
+                  ti._soroush_api_call = original_api_call
+
+          async def verify_automatic_membership_approval():
+              original_check = ti._get_missing_required_channels
+              try:
+                  def private_message(user_id):
+                      return SimpleNamespace(
+                          chat=SimpleNamespace(type="private"),
+                          from_user=SimpleNamespace(id=user_id, username=None, full_name="Test User"),
+                          reply=AsyncMock(),
+                      )
+
+                  joined_message = private_message(71001)
+                  ti._get_missing_required_channels = AsyncMock(return_value=[])
+                  await ti.verify_access(joined_message)
+                  assert get_access_status(71001) == "approved"
+                  assert "به‌صورت خودکار فعال شد" in joined_message.reply.await_args.args[0]
+
+                  missing_message = private_message(71002)
+                  ti._get_missing_required_channels = AsyncMock(return_value=["📢 کانال اصلی FOXY AI"])
+                  await ti.verify_access(missing_message)
+                  assert get_access_status(71002) == "pending"
+                  assert "کانال اصلی FOXY AI" in missing_message.reply.await_args.args[0]
+
+                  # A previously approved user who is no longer a member is
+                  # returned to pending when they explicitly re-run /verify.
+                  ti._get_missing_required_channels = AsyncMock(return_value=["💬 فضای گفت‌وگوی FOXY AI"])
+                  await ti.verify_access(joined_message)
+                  assert get_access_status(71001) == "pending"
+
+                  unavailable_message = private_message(71003)
+                  ti._get_missing_required_channels = AsyncMock(side_effect=RuntimeError("test API failure"))
+                  await ti.verify_access(unavailable_message)
+                  assert get_access_status(71003) is None
+                  assert "هیچ دسترسی‌ای فعال نشد" in unavailable_message.reply.await_args.args[0]
+              finally:
+                  ti._get_missing_required_channels = original_check
+
+          asyncio.run(verify_soroush_get_chat_member_api())
+          asyncio.run(verify_automatic_membership_approval())
 
           async def verify_group_wake_word():
               ti._moderate_group_message = AsyncMock(return_value=False)
@@ -442,6 +494,7 @@ jobs:
           print("Persian FOXY wake word and group text/caption activation checks: passed")
           print("Natural-language moderation intent and admin permission checks: passed")
           print("Group database migrations and moderation permission checks: passed")
+          print("Soroush getChatMember parsing, auto-approval, fail-closed, and re-check tests: passed")
           PY
 
       - name: Upload source bundle
