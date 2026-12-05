@@ -26,6 +26,9 @@ for phrase, expected in CASES.items():
 
 # Matching is anchored to the beginning: ordinary conversation must not be
 # swallowed merely because it contains a command word later in the sentence.
+assert resolve_persian_command("فاکسی") is None
+assert resolve_persian_command("فاکسی جان") is None
+
 for phrase in (
     "لطفاً درباره جستجو و پژوهش توضیح بده",
     "امروز در گروه درباره ضدلینک صحبت کردیم",
