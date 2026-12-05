@@ -165,16 +165,12 @@ async def lifespan(app: FastAPI):
 
         me = await bot.get_me()
         try:
-            await bot.set_my_commands([
-                ("start", "شروع ربات"), ("help", "راهنما"), ("channels", "کانال‌های اطلاع‌رسانی"), ("telegram", "نسخه تلگرام FOXY AI"), ("verify", "بررسی خودکار عضویت کانال‌ها"), ("ask", "گفتگو با هوش مصنوعی"),
-                ("search", "جست‌وجوی وب"), ("research", "جست‌وجو و خلاصه‌سازی"), ("joke", "شوخی"),
-                ("myid", "شناسه من"), ("dbstatus", "وضعیت پایگاه داده (مالک)"), ("suggest", "پیشنهاد دانش برای ربات"), ("admin", "پنل مدیریت گروه"),
-                ("antilink", "تنظیم ضدلینک"), ("antispam", "تنظیم ضداسپم"), ("antirepeat", "تنظیم ضدتکرار"), ("badwords", "فیلتر واژه‌ها"), ("setrules", "تنظیم قوانین"), ("rules", "مشاهده قوانین"), ("warn", "ثبت اخطار با ریپلای"), ("warnings", "مشاهده اخطار"), ("clearwarns", "پاک‌کردن اخطار"), ("del", "حذف پیام با ریپلای"), ("pin", "سنجاق پیام"), ("unpin", "برداشتن سنجاق"), ("report", "گزارش پیام با ریپلای"), ("announce", "ارسال اطلاعیه"), ("modlog", "گزارش مدیریت"), ("groupstats", "آمار گروه"),
-                ("ownerpanel", "پنل مالک و آموزش ربات"), ("teach", "آموزش دانش مشترک"), ("accesspending", "درخواست‌های عضویت (مالک)"),
-                ("teachprompt", "تنظیم پرامپت آموزشی مالک"),
-            ])
+            # Soroush users now use the Persian reply keyboard and inline buttons.
+            # Clear the legacy slash-command picker without deleting command handlers.
+            await bot.delete_my_commands()
+            logger.info("Soroush slash-command menu cleared; Persian menu is active")
         except Exception as exc:
-            logger.warning("Could not register Soroush command menu: %r", exc)
+            logger.warning("Could not clear legacy Soroush command menu: %s", type(exc).__name__)
         webhook_url = f"{RENDER_EXTERNAL_URL}/hook/{WEBHOOK_SECRET}"
         await bot.set_webhook(webhook_url, drop_pending_updates=False)
         logger.info("FOXY AI Soroush webhook active. Bot identity verified: %s", bool(me))
