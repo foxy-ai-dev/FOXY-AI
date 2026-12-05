@@ -1,6 +1,8 @@
 import logging
 import re
 import time
+
+import httpx
 from collections import defaultdict, deque
 from typing import Any
 
@@ -18,7 +20,7 @@ from storage import (
     suggest_knowledge, get_knowledge_suggestions, approve_knowledge_suggestion,
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
     get_access_status, request_access, get_pending_access_users,
-    approve_access_user, reject_access_user, revoke_access_user,
+    approve_access_user, auto_approve_access_user, reject_access_user, revoke_access_user,
 )
 
 if not BOT_TOKEN:
@@ -44,15 +46,63 @@ UPDATE_CHANNELS_TEXT = (
     "برای استفاده از امکانات ربات، باید در هر دو فضای رسمی زیر عضو باشی:\n"
     "۱) کانال اصلی FOXY AI\n"
     "۲) فضای گفت‌وگوی FOXY AI\n\n"
-    "بعد از عضویت در هر دو، دستور /verify را بفرست. درخواستت برای مالک ارسال می‌شود "
-    "و پس از بررسی دستی عضویت در هر دو فضا، دسترسی فعال خواهد شد.\n"
-    "تا قبل از تأیید مالک، همهٔ دستورها و امکانات ربات قفل هستند.\n\n"
+    "بعد از عضویت در هر دو، دستور /verify را بفرست تا ربات عضویتت را به‌صورت خودکار بررسی کند.\n"
+    "اگر عضویت در هر دو فضا تأیید شود، دسترسی بلافاصله فعال خواهد شد؛ در غیر این صورت امکانات قفل می‌مانند.\n\n"
     "از همراهی‌ات ممنونیم! 🦊"
 )
 UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
     [Button.inline(UPDATE_CHANNELS[0][0], url=UPDATE_CHANNELS[0][1])],
     [Button.inline(UPDATE_CHANNELS[1][0], url=UPDATE_CHANNELS[1][1])],
 ])
+
+
+
+
+async def _soroush_api_call(client: httpx.AsyncClient, method: str, **payload):
+    """Call one Soroush Plus Bot API method without logging token-bearing URLs."""
+    url = f"https://api.splus.ir/bot{BOT_TOKEN}/{method}"
+    response = await client.post(url, json=payload)
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict) or data.get("ok") is False or "result" not in data:
+        raise RuntimeError(f"SOROUSH_{method.upper()}_FAILED")
+    return data["result"]
+
+
+async def _get_missing_required_channels(user_id: int) -> list[str]:
+    """Return required spaces the user has not joined; raise on unverifiable API errors."""
+    missing: list[str] = []
+    timeout = httpx.Timeout(15.0, connect=7.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for label, public_url in UPDATE_CHANNELS:
+            handle = public_url.rstrip("/").rsplit("/", 1)[-1]
+            if not handle:
+                raise RuntimeError("SOROUSH_CHAT_HANDLE_MISSING")
+
+            chat = await _soroush_api_call(client, "getChat", chat_id=f"@{handle}")
+            if not isinstance(chat, dict):
+                raise RuntimeError("SOROUSH_GETCHAT_INVALID_RESPONSE")
+            chat_id = chat.get("id")
+            if chat_id is None:
+                raise RuntimeError("SOROUSH_GETCHAT_MISSING_ID")
+
+            member = await _soroush_api_call(
+                client,
+                "getChatMember",
+                chat_id=chat_id,
+                user_id=int(user_id),
+            )
+            if not isinstance(member, dict):
+                raise RuntimeError("SOROUSH_GETCHATMEMBER_INVALID_RESPONSE")
+
+            raw_status = member.get("status", "")
+            status = str(getattr(raw_status, "value", raw_status)).casefold().split(".")[-1]
+            is_member = member.get("is_member") is True
+            if is_member or status in {"member", "administrator", "creator"}:
+                continue
+            missing.append(label)
+
+    return missing
 
 
 def _uid(message: Any) -> int | None:
@@ -309,7 +359,7 @@ async def start(message):
             "سلام! من 🦊 FOXY AI هستم.\n\n"
             "می‌تونم گفتگو کنم، شوخی بگم، در وب جست‌وجو کنم و در گروه‌ها به مدیران کمک کنم.\n"
             "برای استفاده از امکانات ربات، ابتدا در کانال اصلی و فضای گفت‌وگوی FOXY AI عضو شو و سپس /verify را بفرست. "
-            "تا زمان بررسی دستی و تأیید مالک، همهٔ امکانات ربات قفل می‌مانند.\n"
+            "بعد از عضویت در هر دو فضا، /verify را بفرست تا ربات به‌صورت خودکار بررسی کند و در صورت تأیید، دسترسی را فعال کند.\n"
             "پیشنهاد آموزشی خودت را نیز با /suggest متن ثبت کن؛ مالک می‌تواند آن را بررسی کند.\n\n"
             "برای دیدن لینک کانال‌ها: /channels"
         )
@@ -331,52 +381,53 @@ async def telegram_link(message):
 
 @bot.on_message(commands=["verify"])
 async def verify_access(message):
-    """Submit a manual membership-verification request to the owner."""
+    """Automatically verify membership in both required Soroush Plus spaces."""
     if not _is_private(message):
-        await message.reply("برای ثبت درخواست عضویت، در گفتگوی خصوصی ربات دستور /verify را بفرست.")
+        await message.reply("برای بررسی عضویت، در گفتگوی خصوصی ربات دستور /verify را بفرست.")
         return
     user_id = _uid(message)
     if user_id is None:
         await message.reply("شناسه کاربری دریافت نشد؛ دوباره تلاش کن.")
         return
-    if _is_owner(user_id) or get_access_status(user_id) == "approved":
-        await message.reply("✅ دسترسی شما از قبل فعال است.")
+    if _is_owner(user_id):
+        await message.reply("✅ دسترسی مالک همیشه فعال است.")
         return
 
-    status = request_access(user_id)
-    if status == "approved":
-        await message.reply("✅ دسترسی شما از قبل فعال است.")
+    try:
+        missing = await _get_missing_required_channels(user_id)
+    except Exception as exc:
+        # Fail closed: API errors must never grant access.
+        logger.warning(
+            "Automatic Soroush membership verification unavailable: error_type=%s",
+            type(exc).__name__,
+        )
+        await message.reply(
+            "⚠️ نتوانستم عضویتت را از سروش‌پلاس بررسی کنم؛ هیچ دسترسی‌ای فعال نشد.\n"
+            "مطمئن شو FOXY AI در هر دو فضای موردنیاز حضور دارد و دوباره /verify را بفرست. "
+            "اگر خطا ادامه داشت، مالک باید دسترسی ربات به اطلاعات اعضا را بررسی کند."
+        )
         return
 
-    owner_id = get_owner_id()
-    if owner_id is None and OWNER_IDS:
-        owner_id = sorted(OWNER_IDS)[0]
-
-    user = getattr(message, "from_user", None)
-    username = getattr(user, "username", None) if user else None
-    display_name = getattr(user, "full_name", None) if user else None
-    requester_info = f"نام: {display_name or 'نامشخص'}\nشناسه: {user_id}"
-    if username:
-        requester_info += f"\nنام کاربری: @{username}"
-
-    notified = False
-    if owner_id is not None and owner_id != user_id:
-        try:
-            await bot.send_message(
-                owner_id,
-                "📥 درخواست بررسی عضویت اجباری FOXY AI\n\n"
-                + requester_info
-                + f"\n\nپس از بررسی عضویت کاربر در کانال اصلی و فضای گفت‌وگو، برای تأیید بفرست: /accessapprove {user_id}"
-                + f"\nبرای رد درخواست: /accessdeny {user_id}",
+    current_status = get_access_status(user_id)
+    if not missing:
+        if current_status != "approved":
+            auto_approve_access_user(user_id)
+            await message.reply(
+                "✅ عضویتت در هر دو فضای رسمی تأیید شد و دسترسی FOXY AI به‌صورت خودکار فعال شد. خوش آمدی! 🦊"
             )
-            notified = True
-        except Exception as exc:
-            logger.warning("Could not notify owner about access request %s: %r", user_id, exc)
+        else:
+            await message.reply("✅ عضویتت در هر دو فضا تأیید شد؛ دسترسی FOXY AI فعال است. 🦊")
+        return
 
-    if notified:
-        await message.reply("📨 درخواستت ثبت شد و برای مالک ارسال شد. پس از بررسی عضویتت در کانال اصلی و فضای گفت‌وگو، دسترسی فعال می‌شود.\n\nتا آن زمان امکانات ربات قفل می‌ماند.")
-    else:
-        await message.reply("📨 درخواستت ثبت شد، اما پیام به مالک ارسال نشد. مالک باید دستور /accesspending را بررسی کند.")
+    if current_status == "approved":
+        revoke_access_user(user_id)
+    request_access(user_id)
+    missing_text = "\n".join(f"• {name}" for name in missing)
+    await message.reply(
+        "❌ هنوز عضویتت در همهٔ فضاهای موردنیاز تأیید نشده است.\n\n"
+        f"فضاهای باقی‌مانده:\n{missing_text}\n\n"
+        "از دکمه‌های /channels برای عضویت استفاده کن؛ بعد از عضویت در هر دو فضا، دوباره /verify را بفرست."
+    )
 
 
 @bot.on_message(commands=["accesspending"])
@@ -460,7 +511,7 @@ async def help_command(message):
         "/myid — نمایش شناسه عددی شما\n"
         "/dbstatus — بررسی وضعیت پایگاه داده (فقط مالک)\n"
         "/channels — لینک کانال‌های اطلاع‌رسانی و آپدیت‌ها\n"
-        "/verify — درخواست بررسی عضویت اجباری در دو فضای رسمی\n"
+        "/verify — بررسی خودکار عضویت در دو فضای رسمی و فعال‌سازی دسترسی\n"
         "/remember متن — ذخیره یادداشت اختیاری\n"
         "/memory — نمایش یادداشت‌ها\n"
         "/forget — پاک‌کردن یادداشت‌ها\n"
