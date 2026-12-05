@@ -353,6 +353,54 @@ jobs:
               assert "راه‌اندازی شد" in install_message.reply_text.await_args.args[0]
 
           asyncio.run(verify_automatic_group_installation())
+          async def verify_ai_admin_intent_classifier():
+              import ai_service as ai
+              ai.AI_API_KEY = "test-key"
+              ai.AI_MODEL = "test-model"
+              ai._chat_completion = AsyncMock(
+                  return_value='{"action":"mute","text":"","duration_minutes":15,"enabled":true}'
+              )
+              result = await ai.classify_group_admin_request("این عضو رو پانزده دقیقه ساکت کن")
+              assert result == {
+                  "action": "mute",
+                  "text": "",
+                  "duration_minutes": 15,
+                  "enabled": True,
+              }
+
+              ai._chat_completion = AsyncMock(return_value='{"action":"delete_everything"}')
+              invalid = await ai.classify_group_admin_request("هر کاری خواستی بکن")
+              assert invalid is None, "classifier must reject actions outside its allow-list"
+
+          async def verify_ai_fallback_executes_guarded_handler():
+              ti._moderate_group_message = AsyncMock(return_value=False)
+              ti.classify_group_admin_request = AsyncMock(
+                  return_value={
+                      "action": "toggle_antilink",
+                      "text": "",
+                      "duration_minutes": 60,
+                      "enabled": True,
+                  }
+              )
+              chat = SimpleNamespace(id=-100987650003, type=ChatType.SUPERGROUP, title="FOXY AI fallback test")
+              user = SimpleNamespace(id=4303, is_bot=False, full_name="Group Admin")
+              message = SimpleNamespace(
+                  text="فاکسی لینک‌های تبلیغاتی رو محدود کن",
+                  caption=None,
+                  reply_to_message=None,
+                  reply_text=AsyncMock(),
+              )
+              update = SimpleNamespace(effective_message=message, effective_user=user, effective_chat=chat)
+              bot = SimpleNamespace(
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status=ChatMemberStatus.ADMINISTRATOR)),
+              )
+              await ti.text_chat(update, SimpleNamespace(bot=bot))
+              ti.classify_group_admin_request.assert_awaited_once()
+              assert get_group_settings(ti._chat_key(chat.id))["antilink"] == 1
+              assert "روشن شد" in message.reply_text.await_args.args[0]
+
+          asyncio.run(verify_ai_admin_intent_classifier())
+          asyncio.run(verify_ai_fallback_executes_guarded_handler())
           asyncio.run(verify_group_prompt_override())
           soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
           web_source = Path("web_app.py").read_text(encoding="utf-8")
@@ -363,6 +411,7 @@ jobs:
           assert "asyncio.create_task(" in web_source and "_dispatch_soroush_update" in web_source
           assert "telegram_application.update_queue.put_nowait(update)" in web_source
           assert "can_read_all_group_messages" in web_source
+          assert "classify_group_admin_request" in Path("telegram_integration.py").read_text(encoding="utf-8")
           assert "can_join_groups" in web_source
           assert 'allowed_updates=["message", "my_chat_member"]' in web_source
           assert 'telemetry={"tracing": False, "metrics": False, "logs": False}' in web_source
