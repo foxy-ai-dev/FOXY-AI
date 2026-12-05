@@ -269,7 +269,6 @@ class RubikaClient:
                     {"command": "clearhistory", "description": "پاک‌کردن تاریخچه"},
                     {"command": "download", "description": "دریافت فایل پیام ریپلای‌شده"},
                     {"command": "install", "description": "راهنمای نصب گروه"},
-                    {"command": "verify", "description": "بررسی عضویت کانال‌ها"},
                     {"command": "forcejoin", "description": "مدیریت عضویت اجباری (مالک)"},
                     {"command": "admin", "description": "راهنمای مدیریت گروه"},
                 ],
@@ -409,7 +408,7 @@ class RubikaClient:
             intro = (
                 "🔒 **عضویت اجباری FOXY AI**\n\n"
                 "برای استفاده از امکانات FOXY، ابتدا باید در همه کانال‌های زیر عضو شوی. "
-                "بعد از عضویت، دکمهٔ «بررسی عضویت» یا دستور /verify را بزن.\n\n"
+                "بعد از عضویت در کانال‌ها، یک پیام جدید برای فاکسی بفرست؛ عضویت خودکار بررسی می‌شود.\n\n"
             )
         if not channels:
             intro += "هنوز کانال عضویت در تنظیمات ثبت نشده است. لطفاً بعداً دوباره امتحان کن."
@@ -443,9 +442,9 @@ class RubikaClient:
                 "resize_keyboard": True,
                 "one_time_keyboard": False,
             }
-            lines.append("\nپس از عضویت در همه کانال‌ها، «✅ بررسی عضویت» را بزن.")
+            lines.append("\nپس از عضویت در همه کانال‌ها، یک پیام جدید بفرست تا عضویت خودکار بررسی شود.")
         else:
-            lines.append("\nپس از عضویت، دستور /verify را در همین گروه بفرست.")
+            lines.append("\nپس از عضویت، یک پیام جدید در گروه بفرست تا عضویت خودکار بررسی شود.")
         await self.send_message(
             chat_id,
             "\n".join(lines),
@@ -1039,7 +1038,7 @@ class RubikaClient:
         args: str,
     ) -> bool:
         user_key = _stable_user_id(sender_id)
-        if command in {"/start", "/help", "/commands", "/about", "/verify", "/myid", "/status", "/joke"}:
+        if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             if command == "/start":
                 owner_text = "\n\n👑 دسترسی مالک روبیکا برای این حساب فعال است." if _is_owner(sender_id) else ""
                 keypad = {
@@ -1075,7 +1074,7 @@ class RubikaClient:
                     "/forget — پاک‌کردن یادداشت‌ها\n"
                     "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
                     "/myid — نمایش شناسه روبیکا\n"
-                    "/verify — بررسی عضویت کانال‌های اجباری\n"
+"
                     "/about — درباره ربات\n"
                     "/install — راهنمای افزودن به گروه\n\n"
                     "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel، /forcejoin",
@@ -1089,8 +1088,6 @@ class RubikaClient:
                     "موتور هوش مصنوعی و دانش مشترک میان روبیکا، تلگرام و سروش مشترک است.",
                     message_id,
                 )
-            elif command == "/verify":
-                await self.verify_required_membership(chat_id, sender_id, message_id)
             elif command == "/myid":
                 state = "دسترسی مالک روبیکا فعال است." if _is_owner(sender_id) else (
                     "برای فعال‌کردن دسترسی مالک، این شناسه را در RUBIKA_OWNER_IDS در Environment رندر قرار بده."
@@ -1743,9 +1740,6 @@ class RubikaClient:
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
                 return
             if command:
-                if command == "/verify":
-                    await self.verify_required_membership(chat_id, sender_id, message_id, group_mode=True)
-                    return
                 if not await self.guard_forcejoin_access(chat_id, sender_id, message_id, group_mode=True):
                     return
                 await self._handle_group_command(command, chat_id, sender_id, message, args)
@@ -1783,15 +1777,8 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
             return
 
-        if is_private and not edited and text in {"بررسی عضویت", "✅ بررسی عضویت", "✅ بررسی عضویت من"}:
-            await self.verify_required_membership(chat_id, sender_id, message_id)
-            return
-
         if is_private and command == "/forcejoin":
             await self.manage_forcejoin(chat_id, sender_id, message_id, args)
-            return
-        if is_private and command == "/verify":
-            await self.verify_required_membership(chat_id, sender_id, message_id)
             return
         if is_private and command == "/myid":
             await self._private_command(command, chat_id, sender_id, message_id, args)
@@ -1877,17 +1864,9 @@ class RubikaClient:
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-                "بررسی عضویت اجباری: /verify\n"
+"
                 "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn، /forcejoin",
                 str(message.get("message_id") or ""),
-            )
-            return
-        if command == "/verify":
-            await self.verify_required_membership(
-                chat_id,
-                sender_id,
-                str(message.get("message_id") or ""),
-                group_mode=True,
             )
             return
         if command == "/status":
