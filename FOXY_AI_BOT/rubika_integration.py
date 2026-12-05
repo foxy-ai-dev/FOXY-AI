@@ -6,6 +6,7 @@ Only documented Rubika Bot API operations are used for native moderation.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -547,7 +548,7 @@ class RubikaClient:
             f"هوش مصنوعی: {'✅ تنظیم شده' if AI_API_KEY and AI_MODEL else '⚠️ تنظیم نشده'}",
         ]
         try:
-            backend = await __import__("asyncio").to_thread(
+            backend = await asyncio.to_thread(
                 lambda: (check_storage_connection(), get_storage_backend())[1]
             )
             lines.append(f"پایگاه داده: ✅ متصل ({backend})")
@@ -675,7 +676,7 @@ class RubikaClient:
             return True
         if command == "/dbstatus":
             try:
-                await __import__("asyncio").to_thread(check_storage_connection)
+                await asyncio.to_thread(check_storage_connection)
                 reply = f"✅ پایگاه داده متصل است. نوع ذخیره‌سازی: {get_storage_backend()}."
             except Exception as exc:
                 logger.warning("Rubika database check failed (%s)", type(exc).__name__)
@@ -910,6 +911,16 @@ class RubikaClient:
             await self.send_message(chat_id, text, message_id)
             return True
 
+        if command in {
+            "/warn", "/warnings", "/clearwarns", "/ban", "/kick", "/unban",
+            "/mute", "/unmute", "/del", "/lock", "/unlock", "/antilink",
+            "/antispam", "/antirepeat", "/badwords", "/setrules",
+            "/welcome", "/setwelcome", "/announce", "/modlog", "/groupstats",
+            "/pin", "/unpin", "/invite", "/admin", "/grouphelp",
+        }:
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+
         if command in {"/pin", "/unpin"}:
             await self.send_message(chat_id, "این عملیات در فهرست متدهای رسمی فعلی Bot API روبیکا موجود نیست؛ پیام را می‌توان با قابلیت‌های خود روبیکا سنجاق کرد.", message_id)
             return True
@@ -917,15 +928,6 @@ class RubikaClient:
         if command == "/invite":
             await self.send_message(chat_id, "ساخت لینک دعوت گروه از طریق Bot API رسمی در دسترس نیست. لینک را از تنظیمات خود گروه کپی کن.", message_id)
             return True
-
-        if command in {
-            "/warn", "/warnings", "/clearwarns", "/ban", "/kick", "/unban",
-            "/mute", "/unmute", "/del", "/lock", "/unlock", "/antilink",
-            "/antispam", "/antirepeat", "/badwords", "/setrules",
-            "/welcome", "/setwelcome", "/announce", "/modlog", "/groupstats",
-        }:
-            if not await self._require_group_admin(chat_id, sender_id, message_id):
-                return True
 
         if command == "/warn":
             target = await self._get_target_for_action(chat_id, message, args)
@@ -1187,7 +1189,7 @@ class RubikaClient:
         *,
         record_stats: bool = True,
     ) -> bool:
-        if not sender_id or _is_admin(sender_id):
+        if not sender_id:
             return False
         chat_key = _group_key(chat_id)
         if record_stats:
@@ -1196,6 +1198,8 @@ class RubikaClient:
                 record_group_user_message(chat_key, _stable_user_id(sender_id))
             except Exception as exc:
                 logger.warning("Rubika group stats update failed (%s)", type(exc).__name__)
+        if _is_admin(sender_id):
+            return False
         settings = _safe_json_settings(chat_key)
         if sender_id in {str(item) for item in settings.get("exempt_users", [])}:
             return False
@@ -1208,13 +1212,17 @@ class RubikaClient:
             media_type = "sticker"
         elif file_obj:
             file_name = str(file_obj.get("file_name") or "").lower()
+            file_type = str(file_obj.get("type") or file_obj.get("file_type") or "").casefold()
+            mime_type = str(file_obj.get("mime_type") or "").casefold()
             ext = Path(file_name).suffix
-            if ext in {".jpg", ".jpeg", ".png", ".webp"}:
+            if file_type in {"photo", "image"} or mime_type.startswith("image/") or ext in {".jpg", ".jpeg", ".png", ".webp"}:
                 media_type = "photo"
-            elif ext in {".mp4", ".mov", ".m4v"}:
+            elif file_type in {"video", "gif"} or mime_type.startswith("video/") or ext in {".mp4", ".mov", ".m4v"}:
                 media_type = "video"
-            elif ext in {".mp3", ".wav", ".ogg", ".m4a"}:
-                media_type = "audio"
+            elif file_type in {"voice", "audio", "music"} or mime_type.startswith("audio/") or ext in {".mp3", ".wav", ".ogg", ".m4a"}:
+                media_type = "voice" if file_type == "voice" else "audio"
+            elif file_type == "gif" or ext == ".gif":
+                media_type = "gif"
             else:
                 media_type = "file"
 
@@ -1237,10 +1245,33 @@ class RubikaClient:
                 soft_mutes.pop(sender_id, None)
                 set_group_setting(chat_key, "soft_mutes", json.dumps(soft_mutes, ensure_ascii=False))
 
-        if not reason and "all" in {str(item) for item in settings.get("locked_types", [])}:
+        locked_types = {str(item) for item in settings.get("locked_types", [])}
+        if not reason and locked_types.intersection({"all", "group"}):
             reason = "soft_group_lock"
-        if not reason and media_type and media_type in {str(item) for item in settings.get("locked_types", [])}:
+        if not reason and "text" in locked_types and raw_text:
+            reason = "lock_text"
+        if not reason and media_type and media_type in locked_types:
             reason = f"lock_{media_type}"
+        if not reason and "link" in locked_types and _GROUP_LINK_RE.search(raw_text):
+            reason = "lock_link"
+        if not reason and "english" in locked_types and _ENGLISH_RE.search(raw_text):
+            reason = "lock_english"
+        if not reason and "phone" in locked_types and _PHONE_RE.search(raw_text):
+            reason = "lock_phone"
+        if not reason and "hashtag" in locked_types and "#" in raw_text:
+            reason = "lock_hashtag"
+        if not reason and "numbers" in locked_types and re.search(r"(?<!\\w)\\d+(?!\\w)", raw_text):
+            reason = "lock_numbers"
+        if not reason and "forward" in locked_types and message.get("forwarded_from"):
+            reason = "lock_forward"
+        if not reason and "reply" in locked_types and message.get("reply_to_message_id"):
+            reason = "lock_reply"
+        if not reason and "poll" in locked_types and message.get("poll"):
+            reason = "lock_poll"
+        if not reason and "code" in locked_types and ("```" in raw_text or "`" in raw_text):
+            reason = "lock_code"
+        if not reason and "emoji" in locked_types and re.search(r"[\\U0001F300-\\U0001FAFF]", raw_text):
+            reason = "lock_emoji"
         if not reason and settings.get("antilink") and _GROUP_LINK_RE.search(raw_text):
             reason = "antilink"
         if not reason and settings.get("antispam"):
@@ -1493,6 +1524,12 @@ class RubikaClient:
             "/modlog", "/groupstats", "/groupinfo", "/invite",
         }:
             await self._group_command(command, chat_id, sender_id, message, args)
+            return
+        if command in {"/remember", "/memory", "/forget", "/clearhistory"}:
+            await self._private_command(command, chat_id, sender_id, str(message.get("message_id") or ""), args)
+            return
+        if command in {"/ownerpanel", "/teachprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus"}:
+            await self._owner_command(command, chat_id, sender_id, str(message.get("message_id") or ""), args)
             return
         if command == "/myid":
             state = "دسترسی مالک روبیکا فعال است." if _is_owner(sender_id) else (
