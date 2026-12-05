@@ -2292,12 +2292,12 @@ async def catch_all(message):
         sender = getattr(message, "from_user", None)
         if user_id is None or bool(getattr(sender, "is_bot", False)):
             return
-        if text and not text.startswith("/") and not text.startswith("چالش") and has_pending_challenge(chat_id):
-            await message.reply(handle_challenge_answer(chat_id, str(user_id), str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id), text))
-            return
         if not text.startswith("/"):
             if text and await _dispatch_persian_menu(message, text):
                 return
+        if text and not text.startswith("/") and not text.startswith("چالش") and has_pending_challenge(chat_id):
+            await message.reply(handle_challenge_answer(chat_id, str(user_id), str(getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or user_id), text))
+            return
         if text.startswith("/") or not text:
             return
         if not bool(settings.get("speaker_enabled", 1)):
@@ -2308,12 +2308,13 @@ async def catch_all(message):
     # remain as compatibility aliases but are no longer needed by users.
     if user_id is None or text.startswith("/"):
         return
+    if await _dispatch_persian_menu(message, text):
+        return
     if text and not text.startswith("چالش") and has_pending_challenge(chat_id):
         sender = getattr(message, "from_user", None)
         display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
         await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
         return
-    if await _dispatch_persian_menu(message, text):
         return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.
