@@ -220,6 +220,69 @@ jobs:
               large_command.reply_text.assert_awaited_once()
 
           asyncio.run(verify_group_download())
+
+          async def verify_automatic_group_installation():
+              # Telegram must send my_chat_member updates when the bot joins a group.
+              membership_handlers = [
+                  handler
+                  for handlers in ti.telegram_application.handlers.values()
+                  for handler in handlers
+                  if isinstance(handler, ti.ChatMemberHandler)
+              ]
+              assert membership_handlers, "FOXY AI must handle MY_CHAT_MEMBER updates"
+
+              chat = SimpleNamespace(
+                  id=-1009876543210,
+                  type=ChatType.SUPERGROUP,
+                  title="FOXY setup test",
+              )
+              fake_bot = SimpleNamespace(
+                  get_me=AsyncMock(return_value=SimpleNamespace(id=999, is_bot=True)),
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status="administrator")),
+                  set_my_commands=AsyncMock(),
+                  send_message=AsyncMock(),
+              )
+              membership = SimpleNamespace(
+                  chat=chat,
+                  new_chat_member=SimpleNamespace(
+                      user=SimpleNamespace(id=999, is_bot=True),
+                      status="member",
+                  ),
+              )
+              update = SimpleNamespace(my_chat_member=membership)
+              await ti.group_bot_membership(update, SimpleNamespace(bot=fake_bot))
+
+              fake_bot.set_my_commands.assert_awaited_once()
+              scope = fake_bot.set_my_commands.await_args.kwargs["scope"]
+              assert scope.chat_id == chat.id
+              fake_bot.send_message.assert_awaited_once()
+              setup_text = fake_bot.send_message.await_args.kwargs["text"]
+              assert "راه‌اندازی شد" in setup_text
+              assert "/grouphelp" in setup_text
+              assert get_group_settings(ti._chat_key(chat.id))["rules"] == ""
+
+              # /install inside an existing group must run setup, not only say that the bot is present.
+              install_chat = SimpleNamespace(
+                  id=-1009876543211,
+                  type=ChatType.GROUP,
+                  title="FOXY command setup",
+              )
+              install_message = SimpleNamespace(reply_text=AsyncMock())
+              install_update = SimpleNamespace(
+                  effective_message=install_message,
+                  effective_chat=install_chat,
+              )
+              install_bot = SimpleNamespace(
+                  get_me=AsyncMock(return_value=SimpleNamespace(id=999)),
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+                  set_my_commands=AsyncMock(),
+              )
+              await ti.installgroup_command(install_update, SimpleNamespace(bot=install_bot))
+              install_bot.set_my_commands.assert_awaited_once()
+              install_message.reply_text.assert_awaited_once()
+              assert "راه‌اندازی شد" in install_message.reply_text.await_args.args[0]
+
+          asyncio.run(verify_automatic_group_installation())
           asyncio.run(verify_group_prompt_override())
           soroush_source = Path("bot_core.py").read_text(encoding="utf-8")
           web_source = Path("web_app.py").read_text(encoding="utf-8")
@@ -231,6 +294,7 @@ jobs:
           assert "telegram_application.update_queue.put_nowait(update)" in web_source
           assert "can_read_all_group_messages" in web_source
           assert "can_join_groups" in web_source
+          assert 'allowed_updates=["message", "my_chat_member"]' in web_source
           assert 'telemetry={"tracing": False, "metrics": False, "logs": False}' in web_source
           assert "fastapi>=0.143,<1" in requirements_source
           print("python-telegram-bot:", telegram.__version__)
