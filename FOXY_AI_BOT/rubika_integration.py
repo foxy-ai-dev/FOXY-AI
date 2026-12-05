@@ -24,6 +24,7 @@ import httpx
 from ai_service import answer as ai_answer, classify_group_admin_request
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
+from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
 from search_service import search as web_search
 from community_features import (
@@ -69,6 +70,7 @@ from storage import (
     approve_knowledge_suggestion,
     reject_knowledge_suggestion,
     set_bot_setting,
+    claim_group_install, is_group_manager, set_group_admin,
 )
 
 logger = logging.getLogger("foxy_ai.rubika")
@@ -856,22 +858,35 @@ class RubikaClient:
         )
 
     async def _group_setup(self, chat_id: str, message_id: str | None = None) -> None:
+        """Prepare per-group storage silently; explicit «نصب» activates the bot."""
         try:
             get_group_settings(_group_key(chat_id))
         except Exception as exc:
             logger.exception("Rubika group settings initialization failed (%s)", type(exc).__name__)
-        setup = (
-            "🦊 FOXY AI به گروه اضافه شد.\n\n"
-            "✅ تنظیمات این گروه جدا از گروه‌های دیگر ذخیره می‌شود.\n"
-            "برای فرمان‌ها می‌توانی عبارت فارسی را مستقیم و بدون اسلش بنویسی؛ مثل «راهنما» یا «جستجو فناوری».\n"
-            "💬 برای پاسخ هوش مصنوعی بنویس: فاکسی متن سؤال\n"
-            "یا از /ask متن سؤال استفاده کن.\n\n"
-            "🛡 برای ابزارهای مدیریتی، شناسه مدیران مجاز را در RUBIKA_OWNER_IDS یا "
-            "RUBIKA_MODERATOR_IDS در Render وارد کن و به خود ربات مجوز مدیریت لازم بده.\n\n"
-            "⚠️ برای دریافت پیام‌های معمولی گروه، گزینه «دریافت همه پیام‌های گروه و کانال» "
-            "را در تنظیمات BotFather روبیکا فعال کن."
+
+    async def _activate_group(self, chat_id: str, sender_id: str, message_id: str) -> None:
+        installed, owner_id = claim_group_install(_group_key(chat_id), sender_id)
+        if not installed:
+            if str(owner_id) == str(sender_id):
+                await self.send_message(
+                    chat_id,
+                    "✅ FOXY قبلاً در این گروه نصب شده و مدیریت اصلی همین‌جا برای تو محفوظ است.",
+                    message_id,
+                )
+            return
+        set_group_setting(_group_key(chat_id), "speaker_enabled", 1)
+        set_group_setting(_group_key(chat_id), "welcome_enabled", 1)
+        await self.send_message(
+            chat_id,
+            "🦊 FOXY AI با موفقیت در این گروه نصب شد!\n\n"
+            "👑 تو به‌عنوان مالک اصلی FOXY در این گروه ثبت شدی؛ این نقش فقط برای همین گروه است.\n"
+            "🛡 برای مدیرکردن یک نفر، روی پیام او ریپلای کن و «ادمین کردن» را بفرست؛ برای لغو، «حذف ادمین» را بفرست.\n"
+            "🤖 هوش مصنوعی گروه روشن است و به پیام‌های عادی پاسخ می‌دهد. برای کنترلش بنویس «هوش مصنوعی خاموش» یا «هوش مصنوعی روشن».\n"
+            "🎮 بازی‌های گروهی: «بازی حدس عدد» و «بازی کلمات».\n"
+            "برای راهنما بنویس «راهنما»."
+            " برای دریافت پیام‌های همه اعضا، گزینه دریافت همه پیام‌های گروه را در تنظیمات BotFather روبیکا فعال کن.",
+            message_id,
         )
-        await self.send_message(chat_id, setup, message_id)
 
     async def _report_to_owners(self, report: str) -> int:
         delivered = 0
@@ -1203,11 +1218,14 @@ class RubikaClient:
         return False
 
     async def _require_group_admin(self, chat_id: str, sender_id: str, message_id: str) -> bool:
-        if _is_admin(sender_id):
+        # Internal FOXY group managers are allowed to use the bot's guarded
+        # moderation commands; the Rubika Bot API still enforces the bot's own
+        # platform permissions for each native operation.
+        if _is_admin(sender_id) or is_group_manager(_group_key(chat_id), sender_id):
             return True
         await self.send_message(
             chat_id,
-            "این دستور فقط برای شناسه‌های ثبت‌شده در RUBIKA_OWNER_IDS یا RUBIKA_MODERATOR_IDS فعال است.",
+            "این دستور فقط برای مدیرهای ثبت‌شدهٔ FOXY یا مدیران سراسری ربات فعال است.",
             message_id,
         )
         return False
@@ -1867,6 +1885,16 @@ class RubikaClient:
                 command, args = resolved
 
         if is_group:
+            group_settings = get_group_settings(_group_key(chat_id))
+            # The bot remains completely silent in this group until someone
+            # explicitly types «نصب»; joining alone never activates it.
+            if not int(group_settings.get("group_installed") or 0):
+                if command in {"/install", "/installgroup"}:
+                    await self._activate_group(chat_id, sender_id, message_id)
+                return
+            if command in {"/install", "/installgroup"}:
+                await self._activate_group(chat_id, sender_id, message_id)
+                return
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
                 return
             if command:
@@ -1889,9 +1917,19 @@ class RubikaClient:
                 await self.send_message(chat_id, reply, message_id)
                 return
             settings = _safe_json_settings(_group_key(chat_id))
+            if has_active_group_game(_group_key(chat_id)):
+                game_reply = answer_group_game(
+                    _group_key(chat_id),
+                    str(_stable_user_id(sender_id)),
+                    str(message.get("sender_name") or message.get("first_name") or sender_id),
+                    text,
+                )
+                if game_reply:
+                    await self.send_message(chat_id, game_reply, message_id)
+                    return
             if not settings.get("speaker_enabled", 1):
                 return
-            prompt = ""
+            prompt = text
             normal = _normalise_text(text)
             foxy_prefix = re.match(r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])\s*[,،:؛.!؟-]*", normal)
             if foxy_prefix:
@@ -1904,10 +1942,6 @@ class RubikaClient:
             if not prompt and reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set()):
                 prompt = text
             if prompt is None:
-                return
-            if not foxy_prefix and not (self._bot_username and "@" + self._bot_username in text) and not (
-                reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set())
-            ):
                 return
             if not await self.guard_forcejoin_access(chat_id, sender_id, message_id, group_mode=True):
                 return
@@ -2011,8 +2045,67 @@ class RubikaClient:
             reply = handle_challenge(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, args)
             await self.send_message(chat_id, reply, str(message.get("message_id") or ""))
             return
+        if command in {"/numbergame", "/wordgame"}:
+            reply = (
+                start_group_number_game(_group_key(chat_id))
+                if command == "/numbergame"
+                else start_group_word_game(_group_key(chat_id))
+            )
+            await self.send_message(chat_id, reply, str(message.get("message_id") or ""))
+            return
+        if command == "/speaker":
+            if await self._require_group_admin(chat_id, sender_id, str(message.get("message_id") or "")):
+                value = args.strip().lower()
+                if value not in {"on", "off", "روشن", "خاموش"}:
+                    await self.send_message(chat_id, "بنویس «هوش مصنوعی روشن» یا «هوش مصنوعی خاموش».", str(message.get("message_id") or ""))
+                else:
+                    enabled = value in {"on", "روشن"}
+                    set_group_setting(_group_key(chat_id), "speaker_enabled", 1 if enabled else 0)
+                    await self.send_message(
+                        chat_id,
+                        "🤖 پاسخ‌گویی هوشمند گروه روشن شد." if enabled else "🔕 پاسخ‌گویی هوشمند گروه خاموش شد.",
+                        str(message.get("message_id") or ""),
+                    )
+            return
+        if command == "/welcome":
+            if await self._require_group_admin(chat_id, sender_id, str(message.get("message_id") or "")):
+                value = args.strip().lower()
+                if value not in {"on", "off", "روشن", "خاموش"}:
+                    await self.send_message(chat_id, "بنویس «خوشامدگویی روشن» یا «خوشامدگویی خاموش».", str(message.get("message_id") or ""))
+                else:
+                    enabled = value in {"on", "روشن"}
+                    set_group_setting(_group_key(chat_id), "welcome_enabled", 1 if enabled else 0)
+                    await self.send_message(
+                        chat_id,
+                        "✅ خوشامدگویی روشن شد." if enabled else "خوشامدگویی خاموش شد.",
+                        str(message.get("message_id") or ""),
+                    )
+            return
+        if command == "/groupadmin":
+            settings = get_group_settings(_group_key(chat_id))
+            if str(settings.get("group_owner_id") or "") != str(sender_id):
+                await self.send_message(chat_id, "فقط مالک اصلی گروه می‌تواند مدیرهای FOXY را تعیین کند.", str(message.get("message_id") or ""))
+                return
+            target_id = _target_user_id(chat_id, message)
+            if not target_id:
+                await self.send_message(chat_id, "برای تغییر مدیر، روی پیام عضو موردنظر ریپلای کن.", str(message.get("message_id") or ""))
+                return
+            enabled = args.strip().lower().startswith("add")
+            ok, reason = set_group_admin(_group_key(chat_id), sender_id, target_id, enabled)
+            if ok:
+                await self.send_message(
+                    chat_id,
+                    f"✅ دسترسی مدیر FOXY برای {target_id} " + ("فعال شد." if enabled else "برداشته شد."),
+                    str(message.get("message_id") or ""),
+                )
+            elif reason == "unchanged":
+                await self.send_message(chat_id, "وضعیت این عضو از قبل همین‌طور است.", str(message.get("message_id") or ""))
+            else:
+                await self.send_message(chat_id, "تغییر نقش انجام نشد.", str(message.get("message_id") or ""))
+            return
         if command in {"/start", "/install", "/installgroup"}:
-            await self._group_setup(chat_id, str(message.get("message_id") or ""))
+            if command in {"/install", "/installgroup"}:
+                await self._activate_group(chat_id, sender_id, str(message.get("message_id") or ""))
             return
         if command in {"/help", "/commands", "/about"}:
             await self.send_message(
