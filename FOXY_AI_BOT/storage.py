@@ -172,6 +172,35 @@ def init_db() -> None:
                 points INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(chat_id,user_id)
             )""",
+            """CREATE TABLE IF NOT EXISTS polls (
+                id BIGSERIAL PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                creator_id TEXT NOT NULL,
+                creator_name TEXT NOT NULL DEFAULT '',
+                question TEXT NOT NULL,
+                options TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','closed')),
+                created_at TEXT NOT NULL,
+                closed_at TEXT NOT NULL DEFAULT ''
+            )""",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_polls_one_active_per_chat ON polls(chat_id) WHERE status='active'",
+            """CREATE TABLE IF NOT EXISTS poll_votes (
+                poll_id BIGINT NOT NULL,
+                user_id TEXT NOT NULL,
+                option_index INTEGER NOT NULL,
+                voted_at TEXT NOT NULL,
+                PRIMARY KEY(poll_id,user_id)
+            )""",
+            """CREATE TABLE IF NOT EXISTS community_ideas (
+                id BIGSERIAL PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done')),
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT NOT NULL DEFAULT ''
+            )""",
         ]
         with _connect() as db:
             for statement in statements:
@@ -287,6 +316,35 @@ def init_db() -> None:
                 display_name TEXT NOT NULL DEFAULT '',
                 points INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(chat_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS polls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id TEXT NOT NULL,
+                creator_id TEXT NOT NULL,
+                creator_name TEXT NOT NULL DEFAULT '',
+                question TEXT NOT NULL,
+                options TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','closed')),
+                created_at TEXT NOT NULL,
+                closed_at TEXT NOT NULL DEFAULT ''
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_polls_one_active_per_chat ON polls(chat_id) WHERE status='active';
+            CREATE TABLE IF NOT EXISTS poll_votes (
+                poll_id INTEGER NOT NULL,
+                user_id TEXT NOT NULL,
+                option_index INTEGER NOT NULL,
+                voted_at TEXT NOT NULL,
+                PRIMARY KEY(poll_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS community_ideas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done')),
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT NOT NULL DEFAULT ''
             );
             """
         )
@@ -858,3 +916,162 @@ def get_challenge_leaderboard(chat_id: str, limit: int = 10) -> list[dict[str, A
             (str(chat_id), max(1, min(20, int(limit)))),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+
+# --- Community features: polls, suggestions, and member profiles ------------
+def create_poll(
+    chat_id: str,
+    creator_id: str,
+    creator_name: str,
+    question: str,
+    options_json: str,
+) -> int:
+    """Replace the current active poll in a chat and return the new poll ID."""
+    now = _now()
+    with _connect() as db:
+        _execute(
+            db,
+            "UPDATE polls SET status='closed',closed_at=? WHERE chat_id=? AND status='active'",
+            (now, str(chat_id)),
+        )
+        return _insert_id(
+            db,
+            "INSERT INTO polls(chat_id,creator_id,creator_name,question,options,status,created_at,closed_at) "
+            "VALUES(?,?,?,?,?,'active',?,'')",
+            (str(chat_id), str(creator_id), str(creator_name)[:80], str(question)[:220], str(options_json), now),
+        )
+
+
+def get_active_poll(chat_id: str) -> dict[str, Any] | None:
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT id,chat_id,creator_id,creator_name,question,options,status,created_at,closed_at "
+            "FROM polls WHERE chat_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+            (str(chat_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_latest_poll(chat_id: str) -> dict[str, Any] | None:
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT id,chat_id,creator_id,creator_name,question,options,status,created_at,closed_at "
+            "FROM polls WHERE chat_id=? ORDER BY id DESC LIMIT 1",
+            (str(chat_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def cast_poll_vote(poll_id: int, user_id: str, option_index: int) -> bool:
+    """Cast or change one member's vote while the poll remains open."""
+    now = _now()
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT status FROM polls WHERE id=?",
+            (int(poll_id),),
+        ).fetchone()
+        if not row or str(row["status"]) != "active":
+            return False
+        _execute(
+            db,
+            "INSERT INTO poll_votes(poll_id,user_id,option_index,voted_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(poll_id,user_id) DO UPDATE SET "
+            "option_index=excluded.option_index,voted_at=excluded.voted_at",
+            (int(poll_id), str(user_id), int(option_index), now),
+        )
+        return True
+
+
+def get_poll_vote_counts(poll_id: int) -> dict[int, int]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT option_index,COUNT(*) AS votes FROM poll_votes WHERE poll_id=? GROUP BY option_index",
+            (int(poll_id),),
+        ).fetchall()
+    return {int(row["option_index"]): int(row["votes"]) for row in rows}
+
+
+def close_poll(poll_id: int) -> bool:
+    now = _now()
+    with _connect() as db:
+        cur = _execute(
+            db,
+            "UPDATE polls SET status='closed',closed_at=? WHERE id=? AND status='active'",
+            (now, int(poll_id)),
+        )
+        return cur.rowcount > 0
+
+
+def submit_community_idea(
+    chat_id: str,
+    user_id: str,
+    display_name: str,
+    content: str,
+) -> int:
+    """Save a suggestion privately for the bot owner to review."""
+    with _connect() as db:
+        pending = _execute(
+            db,
+            "SELECT COUNT(*) AS count FROM community_ideas "
+            "WHERE chat_id=? AND user_id=? AND status='pending'",
+            (str(chat_id), str(user_id)),
+        ).fetchone()
+        if int(pending["count"] if pending else 0) >= 5:
+            raise ValueError("TOO_MANY_PENDING_IDEAS")
+        return _insert_id(
+            db,
+            "INSERT INTO community_ideas(chat_id,user_id,display_name,content,status,created_at,reviewed_at) "
+            "VALUES(?,?,?,?,'pending',?,'')",
+            (str(chat_id), str(user_id), str(display_name)[:80], str(content)[:600], _now()),
+        )
+
+
+def list_community_ideas(limit: int = 20) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT id,chat_id,user_id,display_name,content,created_at "
+            "FROM community_ideas WHERE status='pending' ORDER BY id ASC LIMIT ?",
+            (max(1, min(30, int(limit))),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def resolve_community_idea(idea_id: int) -> bool:
+    with _connect() as db:
+        cur = _execute(
+            db,
+            "UPDATE community_ideas SET status='done',reviewed_at=? WHERE id=? AND status='pending'",
+            (_now(), int(idea_id)),
+        )
+        return cur.rowcount > 0
+
+
+def get_challenge_points(chat_id: str, user_id: str | int) -> int:
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT points FROM challenge_scores WHERE chat_id=? AND user_id=?",
+            (str(chat_id), str(user_id)),
+        ).fetchone()
+    return int(row["points"]) if row else 0
+
+
+def get_group_user_rank(chat_id: str, user_id: int) -> int:
+    stats = get_group_user_stats(str(chat_id), int(user_id))
+    if not stats:
+        return 0
+    count = int(stats["message_count"])
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT COUNT(*) AS ahead FROM user_group_stats "
+            "WHERE chat_id=? AND (message_count>? OR (message_count=? AND user_id<?))",
+            (str(chat_id), count, count, int(user_id)),
+        ).fetchone()
+    return int(row["ahead"] if row else 0) + 1
