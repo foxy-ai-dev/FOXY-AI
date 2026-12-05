@@ -18,8 +18,6 @@ RUBIKA_BOT_TOKEN = os.getenv("RUBIKA_BOT_TOKEN", "").strip()
 RUBIKA_WEBHOOK_SECRET = os.getenv("RUBIKA_WEBHOOK_SECRET", "").strip()
 TELEGRAM_OWNER_IDS = _ids("TELEGRAM_OWNER_IDS")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
-TELEGRAM_REQUIRED_CHANNELS = [x.strip() for x in os.getenv("TELEGRAM_REQUIRED_CHANNELS", "").split(",") if x.strip()]
-TELEGRAM_REQUIRED_CHANNEL_LINKS = [x.strip() for x in os.getenv("TELEGRAM_REQUIRED_CHANNEL_LINKS", "").split(",") if x.strip()]
 
 
 def _string_ids(name: str) -> set[str]:
