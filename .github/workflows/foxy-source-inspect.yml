@@ -491,11 +491,12 @@ jobs:
                   get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
               )
               await ti.start(group_start_update, SimpleNamespace(args=["download"], bot=group_start_bot))
-              assert "/download" in group_start_message.reply_text.await_args.args[0]
+              assert group_start_message.reply_text.await_count == 0, "group start must remain silent until «نصب»"
 
               group_install_message = SimpleNamespace(reply_text=AsyncMock())
               group_install_update = SimpleNamespace(
                   effective_message=group_install_message,
+                  effective_user=SimpleNamespace(id=43, full_name="First Installer"),
                   effective_chat=SimpleNamespace(
                       id=-100123456790,
                       type=ChatType.GROUP,
