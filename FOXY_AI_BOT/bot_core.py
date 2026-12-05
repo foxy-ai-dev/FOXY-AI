@@ -16,6 +16,7 @@ from jokes import get_joke
 from search_service import search as web_search
 from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import new_game as new_foxy_game
+from challenge_game import handle_challenge
 from storage import (
     init_db, add_memory, get_memories, clear_memories, clear_history,
     get_group_settings, set_group_setting, add_warning, get_warnings,
@@ -63,7 +64,7 @@ UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
 ])
 MAIN_MENU_KEYBOARD = Button.keyboard_markup([
     [Button.keyboard("راهنما"), Button.keyboard("کانال‌ها")],
-    [Button.keyboard("بررسی عضویت"), Button.keyboard("بازی فاکسی")],
+    [Button.keyboard("بررسی عضویت"), Button.keyboard("بازی فاکسی"), Button.keyboard("چالش")],
     [Button.keyboard("پرسش از فاکسی"), Button.keyboard("جستجو")],
     [Button.keyboard("پژوهش"), Button.keyboard("شوخی")],
     [Button.keyboard("شناسه من"), Button.keyboard("یادداشت‌ها")],
@@ -792,7 +793,8 @@ async def help_command(message):
         "🦊 راهنمای FOXY AI\n\n"
         "عمومی:\n"
         "🎛 منوی فارسی FOXY\n\n"
-        "🎮 بازی فاکسی — چالش سه‌مرحله‌ای معما\n"
+        "🎮 بازی فاکسی — بازی سه‌مرحله‌ای معما\n"
+        "🧩 چالش روز — معمای گروهی، پاسخ و جدول امتیازها\n"
         "پرسش از فاکسی — گفتگوی هوشمند\n"
         "جستجو — جست‌وجوی وب\n"
         "پژوهش — جست‌وجو و خلاصه‌سازی\n"
@@ -840,6 +842,23 @@ async def db_status(message):
 @bot.on_message(commands=["joke"])
 async def joke(message):
     await message.reply(get_joke())
+
+
+@bot.on_message(commands=["challenge"])
+async def challenge_command(message):
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربر دریافت نشد.")
+        return
+    sender = getattr(message, "from_user", None)
+    display_name = (
+        getattr(sender, "full_name", None)
+        or getattr(sender, "first_name", None)
+        or getattr(sender, "username", None)
+        or str(user_id)
+    )
+    reply = handle_challenge(_chat_id(message), str(user_id), str(display_name), _args(message))
+    await message.reply(reply)
 
 
 @bot.on_message(commands=["ask", "ai"])
@@ -2108,7 +2127,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("فونت انگلیسی", font_english_feature, "args"),
         ("سعدی", saady_feature, "none"),
         ("حدیث", hadith_feature, "none"),
-        ("چالش", foxy_game_command, "none"),
+        ("چالش", challenge_command, "args"),
         ("گزارش", report_message, "args"),
         ("اطلاعیه", announce, "args"),
         ("فیلتر واژه", badwords, "badwords"),
