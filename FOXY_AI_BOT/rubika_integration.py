@@ -1260,7 +1260,7 @@ class RubikaClient:
             reason = "lock_phone"
         if not reason and "hashtag" in locked_types and "#" in raw_text:
             reason = "lock_hashtag"
-        if not reason and "numbers" in locked_types and re.search(r"(?<!\\w)\\d+(?!\\w)", raw_text):
+        if not reason and "numbers" in locked_types and re.search(r"(?<!\w)\d+(?!\w)", raw_text):
             reason = "lock_numbers"
         if not reason and "forward" in locked_types and message.get("forwarded_from"):
             reason = "lock_forward"
