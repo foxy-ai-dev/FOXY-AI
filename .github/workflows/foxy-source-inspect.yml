@@ -796,7 +796,7 @@ jobs:
               assert client.call.await_args_list[1].args[0] == "updateBotEndpoints"
               assert client.call.await_args_list[2].args[0] == "setCommands"
 
-              # Private text, /ask, /search and personal memory reach their matching handlers.
+              # Nontrivial private text reaches AI; predictable small talk uses the fast path.
               client.chat_type = AsyncMock(return_value="User")
               client.send_message = AsyncMock(return_value="foxy-progress")
               client._run_ai = AsyncMock()
@@ -805,12 +805,27 @@ jobs:
                       "type": "NewMessage", "chat_id": "rubika-private-1",
                       "new_message": {
                           "message_id": "private-1", "sender_id": "user-1",
-                          "sender_type": "User", "text": "سلام فاکسی",
+                          "sender_type": "User", "text": "چرا آسمان آبی است؟",
                       },
                   },
               })
               client._run_ai.assert_awaited_once()
-              assert client._run_ai.await_args.args[3] == "سلام فاکسی"
+              assert client._run_ai.await_args.args[3] == "چرا آسمان آبی است؟"
+
+              client._run_ai.reset_mock()
+              client.send_message.reset_mock()
+              await client.process_update({
+                  "update": {
+                      "type": "NewMessage", "chat_id": "rubika-private-1",
+                      "new_message": {
+                          "message_id": "private-greeting", "sender_id": "user-1",
+                          "sender_type": "User", "text": "سلام فاکسی",
+                      },
+                  },
+              })
+              client._run_ai.assert_not_awaited()
+              client.send_message.assert_awaited_once()
+              assert "سلام" in client.send_message.await_args.args[1]
 
               await client.process_update({
                   "update": {
