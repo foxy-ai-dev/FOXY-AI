@@ -93,7 +93,15 @@ def init_db() -> None:
                 welcome_text TEXT NOT NULL DEFAULT '',
                 bad_words TEXT NOT NULL DEFAULT '',
                 previous_permissions TEXT NOT NULL DEFAULT '',
-                rules TEXT NOT NULL DEFAULT ''
+                rules TEXT NOT NULL DEFAULT '',
+                speaker_enabled INTEGER NOT NULL DEFAULT 1,
+                locked_types TEXT NOT NULL DEFAULT '[]',
+                special_users TEXT NOT NULL DEFAULT '[]',
+                exempt_users TEXT NOT NULL DEFAULT '[]',
+                soft_muted_users TEXT NOT NULL DEFAULT '[]',
+                nicknames TEXT NOT NULL DEFAULT '{}',
+                originals TEXT NOT NULL DEFAULT '{}',
+                link_warn INTEGER NOT NULL DEFAULT 0
             )""",
             """CREATE TABLE IF NOT EXISTS warnings (
                 chat_id TEXT NOT NULL,
@@ -113,6 +121,14 @@ def init_db() -> None:
             """CREATE TABLE IF NOT EXISTS group_stats (
                 chat_id TEXT PRIMARY KEY,
                 message_count BIGINT NOT NULL DEFAULT 0
+            )""",
+            """CREATE TABLE IF NOT EXISTS user_group_stats (
+                chat_id TEXT NOT NULL,
+                user_id BIGINT NOT NULL,
+                message_count BIGINT NOT NULL DEFAULT 0,
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                PRIMARY KEY(chat_id,user_id)
             )""",
             """CREATE TABLE IF NOT EXISTS bot_config (
                 key TEXT PRIMARY KEY,
@@ -151,6 +167,14 @@ def init_db() -> None:
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_text TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS bad_words TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS previous_permissions TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS speaker_enabled INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS locked_types TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS special_users TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS exempt_users TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS soft_muted_users TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS nicknames TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS originals TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS link_warn INTEGER NOT NULL DEFAULT 0",
             ):
                 db.execute(statement)
         return
@@ -199,6 +223,14 @@ def init_db() -> None:
                 chat_id TEXT PRIMARY KEY,
                 message_count INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS user_group_stats (
+                chat_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                message_count INTEGER NOT NULL DEFAULT 0,
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                PRIMARY KEY(chat_id,user_id)
+            );
             CREATE TABLE IF NOT EXISTS bot_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -235,6 +267,14 @@ def init_db() -> None:
             "welcome_text": "TEXT NOT NULL DEFAULT ''",
             "bad_words": "TEXT NOT NULL DEFAULT ''",
             "previous_permissions": "TEXT NOT NULL DEFAULT ''",
+            "speaker_enabled": "INTEGER NOT NULL DEFAULT 1",
+            "locked_types": "TEXT NOT NULL DEFAULT '[]'",
+            "special_users": "TEXT NOT NULL DEFAULT '[]'",
+            "exempt_users": "TEXT NOT NULL DEFAULT '[]'",
+            "soft_muted_users": "TEXT NOT NULL DEFAULT '[]'",
+            "nicknames": "TEXT NOT NULL DEFAULT '{}'",
+            "originals": "TEXT NOT NULL DEFAULT '{}'",
+            "link_warn": "INTEGER NOT NULL DEFAULT 0",
         }
         for column, definition in migrations.items():
             if column not in existing_columns:
@@ -323,7 +363,12 @@ def get_group_settings(chat_id: str) -> dict[str, Any]:
 
 
 def set_group_setting(chat_id: str, key: str, value: Any) -> None:
-    if key not in {"antilink", "antispam", "antirepeat", "welcome_enabled", "welcome_text", "bad_words", "previous_permissions", "rules"}:
+    if key not in {
+        "antilink", "antispam", "antirepeat", "welcome_enabled", "welcome_text",
+        "bad_words", "previous_permissions", "rules", "speaker_enabled",
+        "locked_types", "special_users", "exempt_users", "soft_muted_users",
+        "nicknames", "originals", "link_warn",
+    }:
         raise ValueError("Invalid group setting")
     with _connect() as db:
         _ensure_group(db, chat_id)
@@ -385,6 +430,47 @@ def increment_group_messages(chat_id: str) -> int:
     return int(row["message_count"])
 
 
+def record_group_user_message(chat_id: str, user_id: int) -> dict[str, Any]:
+    """Record a member message and return their current group statistics."""
+    now = _now()
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO user_group_stats(chat_id,user_id,message_count,first_seen,last_seen) "
+            "VALUES(?,?,1,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET "
+            "message_count=user_group_stats.message_count+1,last_seen=excluded.last_seen",
+            (str(chat_id), int(user_id), now, now),
+        )
+        row = _execute(
+            db,
+            "SELECT message_count,first_seen,last_seen FROM user_group_stats WHERE chat_id=? AND user_id=?",
+            (str(chat_id), int(user_id)),
+        ).fetchone()
+    return dict(row) if row else {"message_count": 0, "first_seen": now, "last_seen": now}
+
+
+def get_group_user_stats(chat_id: str, user_id: int) -> dict[str, Any] | None:
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT message_count,first_seen,last_seen FROM user_group_stats WHERE chat_id=? AND user_id=?",
+            (str(chat_id), int(user_id)),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_top_group_users(chat_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    limit = max(1, min(20, int(limit)))
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT user_id,message_count FROM user_group_stats WHERE chat_id=? "
+            "ORDER BY message_count DESC,user_id ASC LIMIT ?",
+            (str(chat_id), limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 # --- First-start ownership and moderated shared learning --------------------
 def get_owner_id() -> int | None:
     with _connect() as db:
@@ -412,6 +498,21 @@ def claim_first_owner(user_id: int, fallback_owner_ids: set[int] | None = None) 
         return bool(row and int(row["value"]) == int(user_id))
     except (TypeError, ValueError):
         return False
+
+
+def transfer_owner(current_owner_id: int, new_owner_id: int) -> bool:
+    """Atomically transfer global bot ownership only if the caller is still owner."""
+    current_owner_id = int(current_owner_id)
+    new_owner_id = int(new_owner_id)
+    if current_owner_id == new_owner_id:
+        return False
+    with _connect() as db:
+        result = _execute(
+            db,
+            "UPDATE bot_config SET value=? WHERE key='owner_id' AND value=?",
+            (str(new_owner_id), str(current_owner_id)),
+        )
+    return bool(getattr(result, "rowcount", 0))
 
 
 def set_training_prompt(prompt: str) -> None:
