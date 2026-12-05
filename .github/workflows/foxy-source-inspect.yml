@@ -130,7 +130,12 @@ jobs:
                   effective_user=SimpleNamespace(id=42),
                   effective_chat=SimpleNamespace(type=ChatType.SUPERGROUP),
               )
-              await ti.start(group_start_update, SimpleNamespace(args=["download"]))
+              group_start_bot = SimpleNamespace(
+                  set_my_commands=AsyncMock(),
+                  get_me=AsyncMock(return_value=SimpleNamespace(id=99)),
+                  get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+              )
+              await ti.start(group_start_update, SimpleNamespace(args=["download"], bot=group_start_bot))
               assert "/download" in group_start_message.reply_text.await_args.args[0]
 
               group_install_message = SimpleNamespace(reply_text=AsyncMock())
