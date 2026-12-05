@@ -1379,8 +1379,7 @@ class RubikaClient:
             "/welcome", "/setwelcome", "/announce", "/modlog", "/groupstats",
             "/pin", "/unpin", "/invite", "/admin", "/grouphelp",
             "/poll", "/vote", "/pollresults", "/pollclose", "/profile",
-            "/suggest", "/suggestions", "/approve", "/reject", "/showprompt",
-            "/idea", "/ideas", "/ideadone",
+            "/suggest", "/idea",
         }:
             if not await self._require_group_admin(chat_id, sender_id, message_id):
                 return True
