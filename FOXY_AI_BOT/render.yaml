@@ -16,6 +16,10 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: RUBIKA_BOT_TOKEN
+        sync: false
+      - key: RUBIKA_WEBHOOK_SECRET
+        sync: false
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
       - key: TELEGRAM_OWNER_IDS
