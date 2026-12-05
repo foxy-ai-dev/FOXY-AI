@@ -15,12 +15,13 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from telegram import BotCommand, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, BotCommandScopeChat, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     ApplicationBuilder,
+    ChatMemberHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -242,17 +243,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     chat = update.effective_chat
     if chat and chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        if context.args and context.args[0].strip().lower() == "download":
-            await message.reply_text(
-                "✅ FOXY AI به این گروه اضافه شد.\n\n"
-                "برای دانلود یک فایل، روی پیام حاوی عکس، ویدئو، صدا یا فایل ریپلای کن "
-                "و دستور /download را بفرست. سقف دریافت فعلی ۲۰ مگابایت است."
-            )
-        else:
-            await message.reply_text(
-                "🦊 سلام! FOXY AI به گروه اضافه شد. برای راهنما /grouphelp و "
-                "برای دانلود فایل با ریپلای /download را بفرست."
-            )
+        await _setup_group_chat(
+            context.bot,
+            chat,
+            message=message,
+            download_help=bool(context.args and context.args[0].strip().lower() == "download"),
+        )
         return
 
     owner_text = "\n\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
@@ -398,20 +394,136 @@ async def download_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         else:
             await message.reply_text(notice)
 
+_GROUP_SETUP_NOTICE_LAST: dict[int, float] = {}
+
+async def _setup_group_chat(
+    bot,
+    chat,
+    *,
+    message=None,
+    download_help: bool = False,
+) -> None:
+    """Persist group defaults, install a group-scoped command menu, and announce setup."""
+    if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        return
+
+    chat_id = _chat_key(chat.id)
+    settings_ready = False
+    try:
+        # This creates the per-group settings row on first install and keeps
+        # moderation/rules state isolated from every other group.
+        get_group_settings(chat_id)
+        settings_ready = True
+    except Exception:
+        logger.exception("Telegram group settings initialization failed")
+
+    menu_ready = False
+    try:
+        await bot.set_my_commands(
+            [
+                BotCommand("start", "معرفی و راه‌اندازی گروه"),
+                BotCommand("grouphelp", "راهنمای امکانات گروه"),
+                BotCommand("admin", "پنل مدیریت گروه"),
+                BotCommand("ask", "پرسش از هوش مصنوعی"),
+                BotCommand("search", "جست‌وجوی وب"),
+                BotCommand("research", "پژوهش و خلاصه‌سازی"),
+                BotCommand("rules", "قوانین گروه"),
+                BotCommand("groupinfo", "اطلاعات گروه"),
+                BotCommand("download", "دانلود فایل با ریپلای"),
+                BotCommand("install", "نصب و نمایش راهنمای گروه"),
+            ],
+            scope=BotCommandScopeChat(chat_id=chat.id),
+        )
+        menu_ready = True
+    except Exception as exc:
+        logger.warning("Could not install Telegram group command menu (error=%s)", type(exc).__name__)
+
+    bot_admin = False
+    try:
+        me = await bot.get_me()
+        member = await bot.get_chat_member(chat.id, me.id)
+        status = getattr(member.status, "value", member.status)
+        bot_admin = status in {"administrator", "creator"}
+    except TelegramError as exc:
+        logger.info("Could not inspect FOXY AI group permissions (error=%s)", type(exc).__name__)
+
+    # Telegram may send both my_chat_member and /start when a bot is added
+    # through a startgroup link. Avoid sending duplicate setup cards.
+    now = time.monotonic()
+    previous = _GROUP_SETUP_NOTICE_LAST.get(int(chat.id), 0.0)
+    if now - previous < 12:
+        return
+    _GROUP_SETUP_NOTICE_LAST[int(chat.id)] = now
+
+    lines = [
+        f"🦊 FOXY AI روی گروه «{chat.title or 'گروه شما'}» راه‌اندازی شد.",
+        "✅ تنظیمات اختصاصی این گروه آماده شد؛ قوانین و تنظیمات مدیریتی گروه‌های دیگر جدا هستند.",
+    ]
+    if menu_ready:
+        lines.append("✅ فهرست دستورات اختصاصی گروه هم نصب شد؛ از منوی دستورات کنار کادر پیام استفاده کن.")
+    else:
+        lines.append("ℹ️ منوی اختصاصی نصب نشد؛ دستور /grouphelp را دستی بفرست.")
+    if settings_ready:
+        lines.append("✅ اطلاعات پایه و محل ذخیره تنظیمات گروه ثبت شد.")
+    if bot_admin:
+        lines.append("🛡 ربات مدیر گروه است و می‌تواند امکانات مدیریتی مجاز را اجرا کند.")
+    else:
+        lines.append("ℹ️ برای قابلیت‌هایی مثل حذف پیام، سنجاق و مدیریت اعضا، ربات را از تنظیمات گروه مدیر کن و فقط مجوزهای لازم را بده.")
+    lines.append("💬 برای گفتگو با هوش مصنوعی، پیام عادی بنویس یا /ask سؤال را بفرست.")
+    lines.append("📚 راهنمای کامل: /grouphelp")
+    if download_help:
+        lines.append("📥 برای دانلود، روی پیام دارای فایل ریپلای کن و /download را بفرست (حداکثر ۲۰ مگابایت).")
+    lines.append("برای راه‌اندازی دوباره و نمایش این راهنما: /install")
+
+    text = "\n".join(lines)
+    try:
+        if message is not None:
+            await message.reply_text(text, disable_web_page_preview=True)
+        else:
+            await bot.send_message(chat_id=chat.id, text=text, disable_web_page_preview=True)
+        logger.info(
+            "Telegram group setup completed: chat_id=%s settings=%s command_menu=%s bot_admin=%s",
+            chat.id, settings_ready, menu_ready, bot_admin,
+        )
+    except TelegramError as exc:
+        _GROUP_SETUP_NOTICE_LAST.pop(int(chat.id), None)
+        logger.warning("Telegram group setup notice could not be sent (error=%s)", type(exc).__name__)
+
+
+async def group_bot_membership(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Automatically initialize a group when Telegram reports that FOXY AI joined."""
+    membership_update = getattr(update, "my_chat_member", None)
+    if membership_update is None:
+        return
+    chat = membership_update.chat
+    if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        return
+    new_member = membership_update.new_chat_member
+    new_user = getattr(new_member, "user", None)
+    status = getattr(getattr(new_member, "status", None), "value", getattr(new_member, "status", None))
+    if not new_user or not getattr(new_user, "is_bot", False):
+        return
+    if status not in {"member", "administrator", "creator"}:
+        logger.info("FOXY AI is no longer a member of Telegram group %s (status=%s)", chat.id, status)
+        return
+    await _setup_group_chat(context.bot, chat)
+
+
 async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Give the user Telegram's official group-add link for FOXY AI."""
+    """Give the official add link in private chat or initialize the current group."""
     message = update.effective_message
     chat = update.effective_chat
     if not message or not chat:
         return
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        await message.reply_text("🦊 من همین حالا عضو این گروه هستم. برای دانلود فایل از دستور /download استفاده کن.")
+        await _setup_group_chat(context.bot, chat, message=message)
         return
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton("➕ افزودن FOXY AI به گروه", url="https://t.me/foxyai_1bot?startgroup=download")
     ]])
     await message.reply_text(
-        "برای افزودن FOXY AI، دکمهٔ زیر را بزن و گروه موردنظرت را انتخاب کن. افزودن نهایی باید توسط خودت یا مدیر گروه تأیید شود.",
+        "برای نصب FOXY AI در گروه، دکمهٔ زیر را بزن، گروه را انتخاب کن و افزودن ربات را تأیید کن. "
+        "بعد از اضافه‌شدن، ربات خودش پیام راه‌اندازی و فهرست دستورات همان گروه را می‌فرستد.",
         reply_markup=keyboard,
     )
 
@@ -1263,6 +1375,7 @@ def build_telegram_application() -> Application | None:
     ]
     for name, handler in commands:
         application.add_handler(CommandHandler(name, handler))
+    application.add_handler(ChatMemberHandler(group_bot_membership, ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, group_welcome))
     application.add_handler(MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, text_chat))
 
