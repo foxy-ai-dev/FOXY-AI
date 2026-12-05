@@ -1877,7 +1877,14 @@ class RubikaClient:
                 return
             if edited:
                 return
-            if text and has_pending_challenge(_group_key(chat_id)):
+            foxy_addressed = bool(re.match(
+                r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])",
+                _normalise_text(text),
+            )) or bool(self._bot_username and "@" + self._bot_username in text)
+            reply_to_id = _reply_target_id(message)
+            if reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set()):
+                foxy_addressed = True
+            if text and not foxy_addressed and has_pending_challenge(_group_key(chat_id)):
                 sender_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
                 reply = handle_challenge_answer(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, text)
                 await self.send_message(chat_id, reply, message_id)
