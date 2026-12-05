@@ -97,8 +97,11 @@ async def _get_missing_required_channels(user_id: int) -> list[str]:
 
             raw_status = member.get("status", "")
             status = str(getattr(raw_status, "value", raw_status)).casefold().split(".")[-1]
-            is_member = member.get("is_member") is True
-            if is_member or status in {"member", "administrator", "creator"}:
+            member_flag = member.get("is_member")
+            if member_flag is False:
+                missing.append(label)
+                continue
+            if member_flag is True or status in {"member", "administrator", "creator"}:
                 continue
             missing.append(label)
 
