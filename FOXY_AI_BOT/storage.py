@@ -884,6 +884,20 @@ def get_or_create_challenge_round(chat_id: str, challenge_date: str, challenge_i
     }
 
 
+
+def get_existing_challenge_round(chat_id: str, challenge_date: str) -> dict[str, Any] | None:
+    """Read an existing daily challenge without creating a new round."""
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT chat_id,challenge_date,challenge_id,solved_by,solved_name "
+            "FROM challenge_rounds WHERE chat_id=? AND challenge_date=?",
+            (str(chat_id), str(challenge_date)),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+
 def mark_challenge_solved(chat_id: str, challenge_date: str, user_id: str, display_name: str) -> bool:
     """Atomically award only the first correct answer for a daily chat challenge."""
     with _connect() as db:
