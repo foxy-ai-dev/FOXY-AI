@@ -166,7 +166,8 @@ def resolve_persian_command(value: str) -> tuple[str, str] | None:
     """Return (slash-style internal command, arguments), or None for normal text."""
     raw = str(value or "").strip()
     normalized = normalize_command_text(raw)
-    if not normalized:
+    if not normalized or normalized in {"فاکسی", "فاکسی جان"}:
+        # The bare wake word is a conversational trigger, not a command with arguments.
         return None
 
     for alias, command, fixed_args in _ALIASES:
@@ -183,7 +184,6 @@ def resolve_persian_command(value: str) -> tuple[str, str] | None:
             continue
 
         # Preserve the user's original argument spelling and punctuation.
-        raw_normalized = normalize_command_text(raw)
         cut = len(alias)
         remainder = raw[cut:].lstrip(" \t\r\n:،؛")
         if fixed_args:
