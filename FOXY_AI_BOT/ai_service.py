@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from settings import AI_API_KEY, AI_API_URL, AI_MODEL, AI_TIMEOUT, SYSTEM_PROMPT, FOXY_IDENTITY_PROMPT
-from storage import get_history, get_memories, add_history, get_training_prompt, get_shared_knowledge, search_learning_documents
+from storage import get_history, get_memories, add_history_exchange, get_training_prompt, get_shared_knowledge, search_learning_documents
 
 # Keep AI calls bounded so one busy group cannot stall all other chats.
 try:
@@ -294,8 +294,19 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
 
 
 def _save_exchange(chat_id: str, user_id: int, prompt: str, reply: str) -> None:
-    add_history(chat_id, user_id, "user", prompt)
-    add_history(chat_id, user_id, "assistant", reply)
+    add_history_exchange(chat_id, user_id, prompt, reply)
+
+
+async def _get_learning_documents(prompt: str) -> list[dict[str, str]]:
+    """Run optional RAG retrieval concurrently without blocking the AI event loop."""
+    try:
+        return await asyncio.to_thread(search_learning_documents, prompt, 5)
+    except Exception as exc:
+        import logging
+        logging.getLogger("foxy_ai").warning(
+            "Learning RAG lookup failed (%s)", type(exc).__name__
+        )
+        return []
 
 
 _GROUP_ADMIN_ACTIONS = {
@@ -401,18 +412,13 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
 
     # Database operations are blocking, so run them off the event loop and
     # fetch independent pieces of context concurrently.
-    memories, history, shared_context = await asyncio.gather(
+    memories, history, shared_context, rag_documents = await asyncio.gather(
         asyncio.to_thread(get_memories, user_id),
         asyncio.to_thread(get_history, chat_id, user_id),
         asyncio.to_thread(_get_shared_context_cached),
+        _get_learning_documents(prompt),
     )
     owner_prompt, learned = shared_context
-    try:
-        rag_documents = await asyncio.to_thread(search_learning_documents, prompt, 5)
-    except Exception as exc:
-        import logging
-        logging.getLogger("foxy_ai").warning("Learning RAG lookup failed (%s)", type(exc).__name__)
-        rag_documents = []
 
     memory_text = "\\n".join(f"- {item}" for item in memories) if memories else "(یادداشت ذخیره‌شده‌ای نیست)"
     system = SYSTEM_PROMPT + "\\nیادداشت‌های اختیاری این کاربر (فقط برای شخصی‌سازی پاسخ):\\n" + memory_text
