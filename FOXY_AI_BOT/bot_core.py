@@ -12,7 +12,7 @@ import httpx
 from collections import defaultdict, deque
 from typing import Any
 
-from ai_service import answer as ai_answer, allow_ai_request
+from ai_service import answer as ai_answer, allow_ai_request, invalidate_training_context_cache
 from jokes import get_joke
 from search_service import search as web_search
 from settings import OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
@@ -993,6 +993,7 @@ async def teach_prompt(message):
         await message.reply("متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه.")
         return
     set_training_prompt(prompt)
+    invalidate_training_context_cache()
     await message.reply("✅ دستورالعمل آموزشی مالک ذخیره شد و از گفتگوی بعدی در پاسخ‌های AI اعمال می‌شود. این دستورالعمل نمی‌تواند قوانین ایمنی یا محرمانگی را لغو کند.")
 
 
@@ -1038,6 +1039,7 @@ async def teach(message):
         await message.reply("هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد.")
         return
     item_id = add_shared_knowledge(content, _uid(message))
+    invalidate_training_context_cache()
     await message.reply(f"✅ این مورد به دانش مشترک اضافه شد. شناسه: {item_id}")
 
 
@@ -1063,6 +1065,8 @@ async def unlearn(message):
         await message.reply("برای حذف دانش بنویس: حذف دانش شناسه")
         return
     ok = delete_shared_knowledge(int(raw))
+    if ok:
+        invalidate_training_context_cache()
     await message.reply("مورد دانش حذف شد. ✅" if ok else "چنین شناسه‌ای پیدا نشد.")
 
 
@@ -1106,6 +1110,8 @@ async def approve_suggestion(message):
         await message.reply("برای تأیید پیشنهاد بنویس: تأیید پیشنهاد شناسه")
         return
     ok = approve_knowledge_suggestion(int(raw), _uid(message))
+    if ok:
+        invalidate_training_context_cache()
     await message.reply("✅ پیشنهاد تأیید و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
 
 
