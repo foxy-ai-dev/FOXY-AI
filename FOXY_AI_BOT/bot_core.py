@@ -2243,6 +2243,11 @@ async def transfer_group_owner(message) -> None:
     ):
         await message.reply("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند انتقال مالکیت را شروع کند.")
         return
+    # When the global owner starts the first local transfer, establish the
+    # local owner first so the recipient's later confirmation can be verified.
+    if not recorded_owner and _is_owner(current_owner):
+        set_group_setting(chat_id, "group_owner_id", str(current_owner))
+        recorded_owner = str(current_owner)
     target_id = _target_id_with_argument(message)
     if target_id is None or int(target_id) == int(current_owner):
         await message.reply("برای انتقال مالکیت، روی پیام عضو مقصد ریپلای کن.")
