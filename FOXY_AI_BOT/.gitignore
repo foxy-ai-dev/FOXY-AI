@@ -6,3 +6,8 @@ __pycache__/
 .venv/
 venv/
 *.pyc
+*.session
+*.session-journal
+*.session-shm
+*.session-wal
+data/
