@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from settings import DATABASE_URL, RENDER_EXTERNAL_URL, OWNER_IDS
-from storage import list_installed_group_chat_ids
+from storage import list_installed_group_chat_ids, record_platform_event
 from update_notifications import notify_release_targets, notify_update_in_progress_targets
 from soroush_userbot import DATA_DIR, SESSION_NAME, build_client, register_handlers
 
@@ -308,6 +308,15 @@ class HostedUserBot:
         elif stage == "error":
             self.events_failed += 1
             self.last_error = str(error_type or "MessageHandlerError")[:80]
+            try:
+                asyncio.get_running_loop().create_task(
+                    asyncio.to_thread(
+                        record_platform_event, "soroush", "error",
+                        status="error", error_code=self.last_error,
+                    )
+                )
+            except RuntimeError:
+                pass
 
     async def set_state(self, status: str, message: str, **extra: Any) -> None:
         self.state.update({"status": status, "message": message, **extra})
@@ -452,11 +461,11 @@ class HostedUserBot:
                 watch_task = asyncio.create_task(client.run_until_disconnected())
                 while not self.stopping and not watch_task.done():
                     try:
-                        await asyncio.wait_for(asyncio.shield(watch_task), timeout=90)
+                        await asyncio.wait_for(asyncio.shield(watch_task), timeout=45)
                     except asyncio.TimeoutError:
                         if not low_level.is_connected():
                             break
-                        await asyncio.wait_for(client.get_me(), timeout=20)
+                        await asyncio.wait_for(client.get_me(), timeout=15)
 
                 if self.stopping:
                     return
@@ -481,6 +490,13 @@ class HostedUserBot:
                 self.reconnect_count += 1
                 self.last_error = type(exc).__name__
                 delay = min(60, 2 ** min(attempt, 6))
+                try:
+                    await asyncio.to_thread(
+                        record_platform_event, "soroush", "error",
+                        status="reconnecting", error_code=type(exc).__name__,
+                    )
+                except Exception:
+                    pass
                 logger.warning(
                     "Soroush UserBot connection lost; reconnect attempt=%s delay=%ss error=%s",
                     attempt,
@@ -886,10 +902,6 @@ def install_hosted_userbot(app: FastAPI) -> None:
             yield
         finally:
             await manager.cancel_release_announcement()
-            try:
-                await _announce_soroush_release(in_progress=True)
-            except Exception as exc:
-                logger.warning("Soroush shutdown notice failed (%s)", type(exc).__name__)
             await manager.shutdown()
 
     previous = app.router.lifespan_context
