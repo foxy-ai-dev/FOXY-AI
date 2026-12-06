@@ -308,7 +308,7 @@ async function refreshStatus(){
   if(r.status===401){$("login-card").classList.remove("hidden");$("panel").classList.add("hidden");$("admin-login").classList.remove("hidden");loginMsg("برای ورود، رمز مدیریتی پنل را وارد کن.");return}
   let s={};try{s=await r.json()}catch{}
   if(!r.ok)throw new Error(s.detail||"خواندن وضعیت ناموفق بود.");
-  $("login-card").classList.add("hidden");$("panel").classList.remove("hidden");
+  $("panel").classList.remove("hidden");
   const isConnected=!!s.connected;
   setPill($("connection-pill"),isConnected?"● متصل":"● "+(s.status==="reconnecting"?"در حال اتصال مجدد":"قطع یا نیازمند ورود"),isConnected?"good":"warn");
   $("connection-text").textContent=s.message||"وضعیت سرویس دریافت شد.";
@@ -318,10 +318,12 @@ async function refreshStatus(){
   $("kpi-failed").textContent=s.events_failed||0;
   $("kpi-reconnect").textContent=s.reconnect_count||0;
   const needsLogin=["login_required","error","disconnected","setup_required","storage_unavailable","code_required","password_required"].includes(s.status)&&!isConnected;
+  $("login-card").classList.toggle("hidden",!needsLogin);
+  $("admin-login").classList.add("hidden");
   $("phone-section").classList.toggle("hidden",!needsLogin||["code_required","password_required"].includes(s.status));
   $("code-section").classList.toggle("hidden",s.status!=="code_required");
   $("password-section").classList.toggle("hidden",s.status!=="password_required");
-  if(s.status==="connected"){$("phone-section").classList.add("hidden");$("code-section").classList.add("hidden");$("password-section").classList.add("hidden")}
+  if(s.status==="connected"){$("login-card").classList.add("hidden");$("phone-section").classList.add("hidden");$("code-section").classList.add("hidden");$("password-section").classList.add("hidden")}
   if($("soroush-badge"))setPill($("soroush-badge"),isConnected?"متصل":"نیازمند بررسی",isConnected?"good":"warn");
   if($("soroush-detail"))$("soroush-detail").textContent=(s.message||"")+(s.last_error?" · آخرین خطا: "+s.last_error:"");
  }catch(e){if($("panel").classList.contains("hidden"))loginMsg(e.message,"err");else msg(e.message,"err")}
@@ -347,12 +349,12 @@ $("training-view").onclick=async()=>{const b=$("training-view");setBusy(b,true,"
 $("training-clear").onclick=async()=>{if(!confirm("دستورالعمل اصلی پاک شود؟"))return;const b=$("training-clear");setBusy(b,true,"در حال پاک‌کردن...");try{const d=await apiPost("/api/foxy-learning/clear",{confirm:"CLEAR"});$("training-prompt").value="";applyTrainingMeta(d.meta||{});msg(d.message||"آموزش پاک شد.","good")}catch(e){msg(e.message,"err")}finally{setBusy(b,false)}};
 $("learning-upload").onclick=async()=>{const file=$("learning-file").files[0];if(!file){msg("ابتدا فایل را انتخاب کن.","err");return}if(file.size>20*1024*1024){msg("حداکثر حجم فایل ۲۰ مگابایت است.","err");return}const b=$("learning-upload");setBusy(b,true,"در حال ذخیره و قطعه‌بندی...");try{const content=await file.text();await apiPost("/api/foxy-learning/documents",{filename:file.name,content});$("learning-file").value="";await loadDocuments();msg("منبع در پایگاه داده ذخیره شد.","good")}catch(e){msg(e.message,"err")}finally{setBusy(b,false)}};
 $("auto-suggest").onchange=async()=>{const input=$("auto-suggest");input.disabled=true;try{const d=await apiPost("/api/foxy-learning/auto-suggest",{enabled:input.checked});$("auto-suggest-meta").textContent=d.message;msg(d.message,"good")}catch(e){input.checked=!input.checked;msg(e.message,"err")}finally{input.disabled=false}};
-$("refresh-memory").onclick=async()=>{const b=$("refresh-memory");setBusy(b,true,"در حال دریافت...");try{await loadKnowledge();msg("حافظه تازه‌سازی شد.","good")}catch(e){msg(e.message,"err")}finally{setBusy(b,false)}};
+$("refresh-memory").onclick=async()=>{const b=$("refresh-memory");setBusy(b,true,"در حال دریافت...");try{await Promise.all([loadKnowledge(),loadSuggestions()]);msg("حافظه و صف پیشنهادها تازه شدند.","good")}catch(e){msg(e.message,"err")}finally{setBusy(b,false)}};
 $("refresh-suggestions").onclick=loadSuggestions;
 
 const platformNames={soroush:"سروش‌پلاس",telegram:"تلگرام",rubika:"روبیکا"};
 function renderDiagnostics(d){diagnosticsCache=d;const counts=d.platforms||{};const root=$("platform-cards");root.replaceChildren();for(const name of ["soroush","telegram","rubika"]){const v=counts[name]||{commands:0,messages:0,errors:0};const box=document.createElement("div");box.className="platform-card";const title=document.createElement("h3");title.textContent=(name==="soroush"?"🟦 ":name==="telegram"?"✈️ ":"💠 ")+platformNames[name];const stats=document.createElement("div");stats.className="platform-counts";for(const pair of [["فرمان",v.commands||0],["رویداد",v.messages||0],["خطا",v.errors||0]]){const s=document.createElement("span");s.textContent=pair[0]+": "+pair[1];stats.appendChild(s)}box.append(title,stats);root.appendChild(box)}
- const events=d.events||[];const filter=$("log-filter").value;const filtered=events.filter(x=>filter==="all"||x.platform===filter);const list=$("event-list");list.replaceChildren();if(!filtered.length){list.innerHTML='<div class="empty">برای این پیام‌رسان هنوز فرمان یا خطایی ثبت نشده است.</div>'}else for(const item of filtered){const row=document.createElement("div");row.className="event-item"+(item.event_type==="error"||item.status==="error"?" error":"");const plat=document.createElement("div");plat.className="platform";plat.textContent=platformNames[item.platform]||item.platform;const main=document.createElement("div");main.className="event-main";const label=item.event_type==="command"?"فرمان واردشده":item.event_type==="error"?"خطا":"وضعیت";const detail=item.command?(" · "+item.command):"";main.innerHTML="<b>"+label+"</b>"+detail+(item.error_code?" · کد: ":"");if(item.error_code){const code=document.createElement("code");code.textContent=item.error_code;main.appendChild(code)}const time=document.createElement("time");time.textContent=item.created_at?new Date(item.created_at).toLocaleString("fa-IR"):"";row.append(plat,main,time);list.appendChild(row)}
+ const events=d.events||[];const filter=$("log-filter").value;const filtered=events.filter(x=>filter==="all"||x.platform===filter);const list=$("event-list");list.replaceChildren();if(!filtered.length){list.innerHTML='<div class="empty">برای این پیام‌رسان هنوز فرمان یا خطایی ثبت نشده است.</div>'}else for(const item of filtered){const row=document.createElement("div");row.className="event-item"+(item.event_type==="error"||item.status==="error"?" error":"");const plat=document.createElement("div");plat.className="platform";plat.textContent=platformNames[item.platform]||item.platform;const main=document.createElement("div");main.className="event-main";const label=item.event_type==="command"?"فرمان واردشده":item.event_type==="error"?"خطا":"وضعیت";const labelNode=document.createElement("b");labelNode.textContent=label;main.appendChild(labelNode);if(item.command){const commandNode=document.createElement("span");commandNode.textContent=" · "+item.command;main.appendChild(commandNode)}if(item.error_code){const codeLabel=document.createElement("span");codeLabel.textContent=" · کد: ";const code=document.createElement("code");code.textContent=item.error_code;main.append(codeLabel,code)}const time=document.createElement("time");time.textContent=item.created_at?new Date(item.created_at).toLocaleString("fa-IR"):"";row.append(plat,main,time);list.appendChild(row)}
  const errors=events.filter(x=>x.event_type==="error"||x.status==="error");$("last-error").textContent=errors.length?"آخرین خطای ثبت‌شده: "+(platformNames[errors[0].platform]||errors[0].platform)+" · "+(errors[0].error_code||"خطای نامشخص")+" · "+(errors[0].created_at||""):"آخرین خطای ثبت‌شده: هنوز خطایی گزارش نشده است.";
  const configuredTelegram=d.telegram_configured; const configuredRubika=d.rubika_configured;
  setPill($("telegram-badge"),configuredTelegram?"پیکربندی شده":"تنظیم نشده",configuredTelegram?"good":"warn");
@@ -364,7 +366,7 @@ async function loadDiagnostics(){const b=$("refresh-logs");if(b)setBusy(b,true,"
 $("refresh-diagnostics").onclick=loadDiagnostics;
 $("refresh-logs").onclick=loadDiagnostics;
 $("log-filter").onchange=()=>{if(diagnosticsCache)renderDiagnostics(diagnosticsCache)};
-$("refresh-memory").onclick=async()=>{try{await Promise.all([loadKnowledge(),loadSuggestions()]);msg("حافظه و صف پیشنهادها تازه شدند.","good")}catch(e){msg(e.message,"err")}};
+
 
 window.addEventListener("DOMContentLoaded",()=>{refreshStatus();});
 setInterval(()=>{if(!$("panel").classList.contains("hidden"))refreshStatus()},20000);
@@ -1160,6 +1162,8 @@ def install_hosted_userbot(app: FastAPI) -> None:
         return JSONResponse({
             "platforms": counts,
             "soroush": manager.status(),
+            "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN", "").strip()),
+            "rubika_configured": bool(os.getenv("RUBIKA_BOT_TOKEN", "").strip()),
             "events": events,
         }, headers={"Cache-Control": "no-store"})
 
