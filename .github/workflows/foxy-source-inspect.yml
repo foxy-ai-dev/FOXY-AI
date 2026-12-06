@@ -284,6 +284,7 @@ jobs:
               token = next(iter(bc._PENDING_OWNER_TRANSFERS))
               callback_message = SimpleNamespace(edit_text=AsyncMock())
               wrong_user = SimpleNamespace(
+                  chat=chat,
                   from_user=SimpleNamespace(id=88005),
                   command_args=token,
                   reply=AsyncMock(),
@@ -291,6 +292,7 @@ jobs:
               await bc.confirm_owner_transfer(wrong_user)
               assert get_owner_id() == 88002
               correct_user = SimpleNamespace(
+                  chat=chat,
                   from_user=SimpleNamespace(id=88004),
                   command_args=token,
                   reply=AsyncMock(),
