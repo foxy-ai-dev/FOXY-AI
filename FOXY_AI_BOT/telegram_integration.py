@@ -100,6 +100,24 @@ def _chat_key(chat_id: int) -> str:
     return f"telegram:{chat_id}"
 
 
+def _group_json_list(settings: dict, key: str) -> list:
+    raw = settings.get(key) or "[]"
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _group_json_map(settings: dict, key: str) -> dict:
+    raw = settings.get(key) or "{}"
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def _is_owner(user_id: int | None) -> bool:
     return user_id is not None and int(user_id) in TELEGRAM_OWNER_IDS
 
@@ -1399,7 +1417,7 @@ async def _is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP} or not user:
         return False
     settings = get_group_settings(_chat_key(chat.id))
-    special_users = {str(item) for item in (settings.get("special_users") or [])}
+    special_users = {str(item) for item in _group_json_list(settings, "special_users")}
     if _is_owner(user.id) or is_group_manager(_chat_key(chat.id), user.id) or str(user.id) in special_users:
         return True
     key = (chat.id, user.id)
@@ -2079,15 +2097,12 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
     if await _is_group_admin(update, context):
         return False
     settings = get_group_settings(chat_key)
-    exempt = {str(item) for item in (settings.get("exempt_users") or [])}
+    exempt = {str(item) for item in _group_json_list(settings, "exempt_users")}
     if str(user.id) in exempt:
         return False
 
     text = (message.text or message.caption or "").strip()
-    try:
-        locked_types = json.loads(str(settings.get("locked_types") or "[]"))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        locked_types = []
+    locked_types = _group_json_list(settings, "locked_types")
     bad_words = [x.strip() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
     media_types = []
     for field in ("photo", "video", "audio", "voice", "video_note", "document", "sticker", "animation"):
@@ -2141,14 +2156,14 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
         if any(word.casefold() in lowered for word in bad_words):
             action = "badword"
     if not action:
-        muted = {str(item) for item in (settings.get("soft_muted_users") or [])}
+        muted = {str(item) for item in _group_json_list(settings, "soft_muted_users")}
         if str(user.id) in muted:
             action = "soft_mute"
         else:
             raw_expiry = None
             try:
-                mutes = json.loads(str(settings.get("soft_mutes") or "{}"))
-                raw_expiry = mutes.get(str(user.id)) if isinstance(mutes, dict) else None
+                mutes = _group_json_map(settings, "soft_mutes")
+                raw_expiry = mutes.get(str(user.id))
             except (TypeError, ValueError, json.JSONDecodeError):
                 raw_expiry = None
             try:
