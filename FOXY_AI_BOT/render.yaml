@@ -6,13 +6,13 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn web_app:app --host 0.0.0.0 --port $PORT
     envVars:
-      - key: BOT_MODE
-        value: webhook
       - key: PYTHON_VERSION
         value: 3.12.8
-      - key: WEBHOOK_SECRET
+      - key: FOXY_USERBOT_ADMIN_PASSWORD
         sync: false
-      - key: BOT_TOKEN
+      - key: FOXY_USERBOT_SESSION_KEY
+        sync: false
+      - key: RENDER_EXTERNAL_URL
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false

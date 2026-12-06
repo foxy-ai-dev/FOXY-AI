@@ -41,34 +41,8 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("foxy_ai.web")
 
 # Soroush is handled only by the authenticated personal-account UserBot.
-# BOT_TOKEN is read temporarily only to unregister the obsolete legacy webhook.
 _RUBIKA_UPDATE_TASKS: set[asyncio.Task] = set()
 _rubika_client: RubikaClient | None = None
-
-
-async def _remove_legacy_soroush_webhook() -> None:
-    legacy_token = os.getenv("BOT_TOKEN", "").strip()
-    if not legacy_token:
-        return
-    legacy_bot = None
-    try:
-        from attapy import Robot
-
-        legacy_bot = Robot(legacy_token, timeout=15)
-        removed = await legacy_bot.delete_webhook(drop_pending_updates=True)
-        try:
-            await legacy_bot.delete_my_commands()
-        except Exception:
-            pass
-        logger.info("Legacy Soroush Bot API webhook deactivation attempted: success=%s", bool(removed))
-    except Exception as exc:
-        logger.warning("Legacy Soroush Bot API webhook deactivation failed (%s)", type(exc).__name__)
-    finally:
-        if legacy_bot is not None:
-            try:
-                await legacy_bot.close()
-            except Exception:
-                pass
 
 
 async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
@@ -92,10 +66,9 @@ async def lifespan(app: FastAPI):
     telegram_initialized = False
     telegram_started = False
     try:
-        await _remove_legacy_soroush_webhook()
         if (TELEGRAM_BOT_TOKEN or RUBIKA_BOT_TOKEN) and not RENDER_EXTERNAL_URL.startswith("https://"):
             raise RuntimeError("RENDER_EXTERNAL_URL must be the public HTTPS service URL")
-        logger.info("FOXY Soroush uses only the authenticated personal-account UserBot; legacy Bot API route disabled")
+        logger.info("FOXY Soroush uses only the authenticated personal-account UserBot")
 
         if TELEGRAM_BOT_TOKEN:
             try:

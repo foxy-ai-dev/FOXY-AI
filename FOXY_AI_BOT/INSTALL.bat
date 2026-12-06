@@ -1,8 +1,18 @@
 @echo off
-cd /d %~dp0
+setlocal
+cd /d "%~dp0"
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-if not exist .env copy .env.example .env
+if errorlevel 1 goto failed
+python -m pip install -r requirements-userbot.txt
+if errorlevel 1 goto failed
+if not exist .env copy .env.userbot.example .env
 echo.
-echo Installation complete. Edit .env and set BOT_TOKEN, then run START_LOCAL.bat.
+echo Installation complete.
+echo Edit .env and set AI_API_KEY and AI_MODEL, then run run_soroush_userbot.bat.
 pause
+goto done
+
+:failed
+echo Installation failed. Check Python 3 and your internet connection.
+pause
+:done
