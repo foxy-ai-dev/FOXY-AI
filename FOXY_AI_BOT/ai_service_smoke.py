@@ -10,6 +10,22 @@ assert 1 <= ai._AI_MAX_CONCURRENT <= 6
 ai._REQUEST_HISTORY.clear()
 assert ai._AI_QUEUE_WAIT_SECONDS >= 2.0, "AI should tolerate a short burst of provider work"
 
+# A complete model turn is persisted using one transaction while preserving order.
+from storage import add_history_exchange, get_history, clear_history, init_db
+
+init_db()
+history_chat = "foxy-history-exchange-smoke"
+history_user = 987654321
+try:
+    add_history_exchange(history_chat, history_user, "پرسش آزمایشی", "پاسخ آزمایشی")
+    stored_turn = get_history(history_chat, history_user)
+    assert stored_turn[-2:] == [
+        {"role": "user", "content": "پرسش آزمایشی"},
+        {"role": "assistant", "content": "پاسخ آزمایشی"},
+    ]
+finally:
+    clear_history(history_chat, history_user)
+
 # The old 4-per-12s and 1s-gap gate silently ignored normal follow-up messages.
 for index in range(8):
     allowed, notice = ai.allow_ai_request("group-smoke", "user-smoke", group_mode=True)
