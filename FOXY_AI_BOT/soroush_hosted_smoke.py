@@ -103,7 +103,7 @@ assert "_announce_rubika_release(in_progress=True)" in web
 assert "notify_release_targets" in hosted and "notify_update_in_progress_targets" in hosted
 assert "_announce_soroush_release(in_progress=True)" in hosted
 assert "await asyncio.sleep(1.5)" in hosted
-assert "_known_release_targets(\\"rubika\\", ())" in web
+assert '_known_release_targets("rubika", ())' in web
 assert "list_installed_group_chat_ids" in (root / "storage.py").read_text(encoding="utf-8")
 assert "SUBSTR(CAST(chat_id AS TEXT),1,9)" in (root / "storage.py").read_text(encoding="utf-8")
 
