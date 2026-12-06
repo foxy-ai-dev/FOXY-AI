@@ -1314,6 +1314,18 @@ class RubikaClient:
         display_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
         stable_user_id = str(_stable_user_id(sender_id))
 
+        if command in {"/learning", "/ownerpanel", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn"}:
+            if _is_owner(sender_id):
+                await self.send_message(
+                    chat_id,
+                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\\n"
+                    "https://foxy-ai-arzd.onrender.com/soroush-login",
+                    message_id,
+                )
+            else:
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی فعال است.", message_id)
+            return True
+
         if await self._update_group_member_list(command, chat_id, sender_id, message, args):
             return True
         if await self._group_profile_setting(command, chat_id, sender_id, message, args):
