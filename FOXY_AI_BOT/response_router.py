@@ -127,7 +127,46 @@ def extract_wake_prompt(
     mention_names: tuple[str, ...] | list[str] = (),
     replied_to_bot: bool = False,
 ) -> str | None:
-    """Return a prompt only when the message addresses FOXY by name or reply.
+    """Return original user text minus FOXY's name, preserving the user's wording."""
+    original = str(text or "")
+    # Translation/casefold are one-codepoint transforms for the characters used
+    # here, so match offsets remain applicable to the original message.
+    lookup = original.translate(str.maketrans({
+        "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+        "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
+    })).casefold()
+
+    patterns = [
+        re.compile(r"(?<![\w])فاکسی(?:\s+جان)?(?![\w])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])foxy(?:\s+ai)?(?![a-z0-9_])", re.IGNORECASE),
+    ]
+    for raw_name in mention_names:
+        name = str(raw_name or "").strip().lstrip("@")
+        if not name:
+            continue
+        patterns.append(
+            re.compile(r"(?<![\w])@?" + re.escape(name) + r"(?![\w])", re.IGNORECASE)
+        )
+
+    matches = []
+    for pattern in patterns:
+        match = pattern.search(lookup)
+        if match:
+            matches.append(match)
+    if matches:
+        selected = min(matches, key=lambda item: item.start())
+        prompt = (original[:selected.start()] + " " + original[selected.end():]).strip()
+        prompt = re.sub(r"\s+([،,:؛.!؟])", r"\1", prompt)
+        prompt = re.sub(r"([،,:؛.!؟])\s*([،,:؛.!؟])", r"\1", prompt)
+        prompt = re.sub(r"\s+", " ", prompt)
+        return prompt.lstrip(" \t\r\n،,:؛.!؟-").rstrip()
+
+    if replied_to_bot:
+        return re.sub(r"\s+", " ", original).strip()
+    return None
+
+
+
 
     The wake word can appear anywhere in the message. None means it was not
     addressed; an empty string means FOXY was called by name without a question.
