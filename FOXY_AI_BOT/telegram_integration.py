@@ -81,7 +81,7 @@ from storage import (
     suggest_knowledge, get_knowledge_suggestions,
     approve_knowledge_suggestion, reject_knowledge_suggestion,
     maybe_capture_knowledge_suggestion, record_platform_event,
-    claim_group_install, is_group_manager, set_group_admin,
+    claim_group_install, is_group_manager, set_group_admin, revoke_group_install,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -494,9 +494,18 @@ async def group_bot_membership(update: Update, context: ContextTypes.DEFAULT_TYP
     status = getattr(getattr(new_member, "status", None), "value", getattr(new_member, "status", None))
     if not new_user or not getattr(new_user, "is_bot", False):
         return
-    if status not in {"member", "administrator", "creator"}:
-        logger.info("FOXY AI is no longer a member of Telegram group %s (status=%s)", chat.id, status)
+    if status in {"left", "kicked"}:
+        revoke_group_install(_chat_key(chat.id))
+        _GROUP_SETUP_NOTICE_LAST.pop(int(chat.id), None)
+        logger.info(
+            "FOXY AI group installation revoked after membership removal: chat_id=%s status=%s",
+            chat.id, status,
+        )
         return
+    if status not in {"member", "administrator", "creator"}:
+        return
+    # Re-adding FOXY only restores its ability to receive setup commands.
+    # The group stays inactive until a manager explicitly sends «نصب».
     await _setup_group_chat(context.bot, chat)
 
 
