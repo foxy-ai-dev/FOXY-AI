@@ -80,7 +80,7 @@ def _normalize(text: str) -> str:
         })
     )
     value = re.sub(r"[\u064b-\u065f\u0670]", "", value)
-    value = re.sub(r"[\u200c\u200d\u200e\u200f]", "", value)
+    value = re.sub(r"[\u200c\u200d\u200e\u200f]", " ", value)
     value = value.casefold()
     value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
     value = " ".join(value.split())
