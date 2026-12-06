@@ -37,7 +37,7 @@ from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
 )
-from help_texts import general_help_text, group_help_text
+from help_texts import general_help_text, group_help_text, main_menu_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from settings import (
     AI_API_KEY,
@@ -252,25 +252,7 @@ class RubikaClient:
         try:
             await self.call(
                 "setCommands",
-                bot_commands=[
-                    {"command": "start", "description": "شروع و راه‌اندازی"},
-                    {"command": "help", "description": "راهنمای FOXY AI"},
-                    {"command": "about", "description": "درباره FOXY AI"},
-                    {"command": "ask", "description": "پرسش از هوش مصنوعی"},
-                    {"command": "search", "description": "جست‌وجوی وب"},
-                    {"command": "research", "description": "پژوهش و خلاصه‌سازی"},
-                    {"command": "joke", "description": "یک شوخی"},
-                    {"command": "challenge", "description": "چالش روز و جدول امتیازها"},
-                    {"command": "status", "description": "وضعیت ربات"},
-                    {"command": "myid", "description": "نمایش شناسه روبیکا"},
-                    {"command": "remember", "description": "ذخیره یادداشت"},
-                    {"command": "memory", "description": "نمایش یادداشت‌ها"},
-                    {"command": "forget", "description": "پاک‌کردن یادداشت‌ها"},
-                    {"command": "clearhistory", "description": "پاک‌کردن تاریخچه"},
-                    {"command": "download", "description": "دریافت فایل پیام ریپلای‌شده"},
-                    {"command": "install", "description": "راهنمای نصب گروه"},
-                    {"command": "admin", "description": "راهنمای مدیریت گروه"},
-                ],
+                bot_commands=[{"command": "start", "description": "منوی اصلی فاکسی"}],
             )
         except Exception as exc:
             logger.info("Rubika command menu could not be registered (%s)", type(exc).__name__)
@@ -891,11 +873,9 @@ class RubikaClient:
                 }
                 await self.send_message(
                     chat_id,
-                    "سلام! من 🦊 FOXY AI هستم.\n\n"
-                    "می‌توانی همین‌جا با من گفتگو کنی، سؤال بپرسی، جست‌وجو کنی و یادداشت ذخیره کنی.\n"
-                    "موتور هوش مصنوعی و دانش تأییدشده با نسخه‌های سروش و تلگرام مشترک است؛ تاریخچه هر پیام‌رسان جداست.\n\n"
-                    "برای راهنما /help را بفرست."
-                    + owner_text,
+                    main_menu_text("روبیکا", owner=_is_owner(sender_id))
+                    + "\n\n📢 کانال سروش: https://splus.ir/FOXY_AI"
+                    + "\n💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat",
                     message_id,
                     chat_keypad=keypad,
                 )
@@ -2267,12 +2247,13 @@ class RubikaClient:
             await self._private_command(command, chat_id, sender_id, message_id, args)
             return
 
-        if is_private and not edited and text in {"راهنما", "وضعیت", "پرسش از فاکسی", "جست‌وجو"}:
+        if is_private and not edited and text in {"راهنما", "وضعیت", "پرسش از فاکسی", "جست‌وجو", "جستجو"}:
             button_actions = {
                 "راهنما": "/help",
                 "وضعیت": "/status",
                 "پرسش از فاکسی": "/ask",
                 "جست‌وجو": "/search",
+                "جستجو": "/search",
             }
             selected = button_actions[text]
             if selected == "/ask":
@@ -2493,17 +2474,18 @@ class RubikaClient:
                     str(message.get("sender_name") or message.get("first_name") or sender_id),
                 )
             return
-        if command in {"/help", "/commands", "/about"}:
+        if command in {"/help", "/commands"}:
             await self.send_message(
                 chat_id,
-                "🦊 FOXY AI در روبیکا\n"
-                "فرمان‌های روزمره را هم می‌توانی بدون اسلش و با عبارت فارسی بفرستی؛ مثل «راهنما»، «جستجو فناوری» و «چالش راهنما».\n"
-                "گفتگو: فاکسی متن یا /ask متن\n"
-                "چالش روز: /challenge، پاسخ: /challenge جواب پاسخ، جدول: /challenge رتبه\n"
-                "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
-                "مدیریت: /admin یا /grouphelp\n"
-                "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-                "بخش یادگرفتن فاکسی: https://foxy-ai-arzd.onrender.com/soroush-login",
+                general_help_text("روبیکا"),
+                str(message.get("message_id") or ""),
+            )
+            return
+        if command == "/about":
+            await self.send_message(
+                chat_id,
+                "🦊 فاکسی؛ دستیار هوشمند گفتگو، جست‌وجو، آموزش و مدیریت گروه.\n"
+                "موتور هوش مصنوعی و دانش مشترک میان پیام‌رسان‌ها استفاده می‌شود.",
                 str(message.get("message_id") or ""),
             )
             return

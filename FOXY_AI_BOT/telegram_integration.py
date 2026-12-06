@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from telegram import BotCommand, BotCommandScopeChat, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, BotCommandScopeChat, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -47,7 +47,7 @@ from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
 )
-from help_texts import general_help_text, group_help_text
+from help_texts import general_help_text, group_help_text, main_menu_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from settings import (
     AI_API_KEY,
@@ -245,15 +245,18 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _setup_group_chat(context.bot, chat)
         return
 
-    owner_text = "\n\n👑 دسترسی مدیر تلگرام برای این حساب فعال است. شناسه مدیران از TELEGRAM_OWNER_IDS تنظیم می‌شود." if _is_owner(user.id) else ""
+    keyboard = ReplyKeyboardMarkup(
+        [["راهنما", "وضعیت"], ["پرسش از فاکسی", "جستجو"]],
+        resize_keyboard=True,
+        one_time_keyboard=False,
+        input_field_placeholder="یکی از گزینه‌ها را انتخاب کن",
+    )
+    welcome = main_menu_text("تلگرام", owner=_is_owner(user.id))
+    welcome += "\n\n📢 کانال سروش: https://splus.ir/FOXY_AI"
+    welcome += "\n💬 فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat"
     await message.reply_text(
-        "سلام! من 🦊 FOXY AI هستم.\n\n"
-        "می‌توانی همین‌جا با من گفتگو کنی، سؤال بپرسی، جست‌وجو کنی و از ابزارهای آموزشی استفاده کنی.\n"
-        "موتور هوش مصنوعی و دانش تأییدشده با نسخه سروش مشترک است؛ تاریخچه هر پیام‌رسان جدا نگه داشته می‌شود.\n\n"
-        "برای راهنما /help را بفرست.\n"
-        "کانال سروش: https://splus.ir/FOXY_AI\n"
-        "فضای گفت‌وگوی سروش: https://splus.ir/FOXYAI_Chat"
-        + owner_text,
+        welcome,
+        reply_markup=keyboard,
         disable_web_page_preview=True,
     )
 
@@ -406,19 +409,7 @@ async def _setup_group_chat(
     menu_ready = False
     try:
         await bot.set_my_commands(
-            [
-                BotCommand("start", "معرفی و راه‌اندازی گروه"),
-                BotCommand("grouphelp", "راهنمای امکانات گروه"),
-                BotCommand("status", "بررسی وضعیت ربات"),
-                BotCommand("admin", "پنل مدیریت گروه"),
-                BotCommand("ask", "پرسش از هوش مصنوعی"),
-                BotCommand("search", "جست‌وجوی وب"),
-                BotCommand("research", "پژوهش و خلاصه‌سازی"),
-                BotCommand("rules", "قوانین گروه"),
-                BotCommand("groupinfo", "اطلاعات گروه"),
-                BotCommand("download", "دانلود فایل با ریپلای"),
-                BotCommand("install", "نصب و نمایش راهنمای گروه"),
-            ],
+            [BotCommand("start", "منوی اصلی فاکسی")],
             scope=BotCommandScopeChat(chat_id=chat.id),
         )
         menu_ready = True
