@@ -1230,6 +1230,40 @@ class RubikaClient:
             return True
         return False
 
+    async def _set_group_type_lock(
+        self, action: str, lock_key: str, chat_id: str, sender_id: str,
+        message: dict[str, Any],
+    ) -> bool:
+        message_id = str(message.get("message_id") or "")
+        if not await self._require_group_admin(chat_id, sender_id, message_id):
+            return True
+        if lock_key not in LOCK_LABELS:
+            await self.send_message(chat_id, "نوع قفل شناخته نشد؛ «لیست قفل» را بفرست.", message_id)
+            return True
+        chat_key = _group_key(chat_id)
+        settings = _safe_json_settings(chat_key)
+        locks = {str(item) for item in settings.get("locked_types", [])}
+        if action == "lock":
+            locks.add(lock_key)
+        else:
+            locks.discard(lock_key)
+        set_group_setting(chat_key, "locked_types", json.dumps(sorted(locks), ensure_ascii=False))
+        log_action(chat_key, _stable_user_id(sender_id), None, "typed-lock", f"{action}:{lock_key}")
+        label = LOCK_LABELS[lock_key]
+        await self.send_message(
+            chat_id,
+            f"🔒 قفل «{label}» فعال شد؛ پیام‌های منطبق حذف و کاربر متخلف مسدود می‌شود."
+            if action == "lock" and lock_key != "all"
+            else (
+                "🔒 قفل ارسال پیام برای اعضای عادی فعال شد؛ پیام‌ها حذف می‌شوند."
+                if action == "lock"
+                else f"🔓 قفل «{label}» برداشته شد."
+            ),
+            message_id,
+        )
+        return True
+
+
     async def _group_command(
         self,
         command: str,
@@ -1243,6 +1277,16 @@ class RubikaClient:
         display_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
         stable_user_id = str(_stable_user_id(sender_id))
 
+        if await self._update_group_member_list(command, chat_id, sender_id, message, args):
+            return True
+        if await self._group_profile_setting(command, chat_id, sender_id, message, args):
+            return True
+        if await self._group_owner_transfer_command(command, chat_id, sender_id, message):
+            return True
+        if await self._run_shared_user_feature(
+            command, chat_id, sender_id, message_id, args, group_mode=True
+        ):
+            return True
         if command in {"/special", "/unspecial", "/exempt", "/unexempt"}:
             await self._update_group_member_list(command, chat_id, sender_id, message, args)
             return
@@ -1299,6 +1343,34 @@ class RubikaClient:
             await self.send_message(chat_id, "⚠️ اخطار لینک روشن شد." if enabled else "اخطار لینک خاموش شد.", message_id)
             return
 
+        if command == "/date":
+            await self.send_message(chat_id, "📅 تاریخ شمسی تهران: " + persian_date_text(), message_id)
+            return True
+        if command == "/time":
+            await self.send_message(chat_id, "🕒 ساعت تهران: " + tehran_time_text(seconds=True), message_id)
+            return True
+        if command == "/locklist":
+            locks = _safe_json_settings(chat_key).get("locked_types", [])
+            labels = [LOCK_LABELS.get(str(item), str(item)) for item in locks]
+            await self.send_message(
+                chat_id,
+                "🔒 قفل‌های فعال گروه:\\n" + ("\\n".join(f"• {item}" for item in labels) if labels else "هیچ قفلی فعال نیست."),
+                message_id,
+            )
+            return True
+        if command in {"/locktype", "/unlocktype"}:
+            return await self._set_group_type_lock(
+                "lock" if command == "/locktype" else "unlock",
+                args.strip(), chat_id, sender_id, message,
+            )
+        if command == "/linkwarn":
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+            return_value = (args.split() or [""])[0].strip().casefold()
+            await self._set_group_toggle(
+                chat_id, sender_id, message_id, "link_warn", "اخطار لینک", return_value
+            )
+            return True
         if command == "/poll":
             if not await self._require_group_admin(chat_id, sender_id, message_id):
                 return True
@@ -1424,7 +1496,29 @@ class RubikaClient:
                 return True
 
         if command in {"/pin", "/unpin"}:
-            await self.send_message(chat_id, "این عملیات در فهرست متدهای رسمی فعلی Bot API روبیکا موجود نیست؛ پیام را می‌توان با قابلیت‌های خود روبیکا سنجاق کرد.", message_id)
+            target_message_id = _reply_target_id(message)
+            if not target_message_id:
+                await self.send_message(chat_id, "برای سنجاق یا برداشتن سنجاق، روی پیام موردنظر ریپلای کن.", message_id)
+                return True
+            method = "pinChatMessage" if command == "/pin" else "unpinChatMessage"
+            payload = {"chat_id": str(chat_id), "message_id": str(target_message_id)}
+            if command == "/pin":
+                payload["disable_notification"] = True
+            try:
+                await self.call(method, **payload)
+                log_action(chat_key, _stable_user_id(sender_id), None, command[1:], str(target_message_id))
+                await self.send_message(
+                    chat_id,
+                    "📌 پیام سنجاق شد." if command == "/pin" else "📌 سنجاق پیام برداشته شد.",
+                    message_id,
+                )
+            except Exception as exc:
+                logger.warning("Rubika %s failed (%s)", command, type(exc).__name__)
+                await self.send_message(
+                    chat_id,
+                    "عملیات انجام نشد؛ ربات باید مدیر گروه و دارای مجوز مدیریت پیام باشد.",
+                    message_id,
+                )
             return True
 
         if command == "/invite":
