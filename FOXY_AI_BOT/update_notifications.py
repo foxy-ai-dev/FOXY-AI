@@ -1,0 +1,110 @@
+"""One-time per-chat release announcements and restart status messages."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Iterable
+
+from release_info import UPDATE_COMPLETE_MESSAGE, UPDATE_IN_PROGRESS_MESSAGE
+
+logger = logging.getLogger("foxy.update_notifications")
+Sender = Callable[[str], Awaitable[object]]
+
+
+def _delivery_chat_id(platform: str, chat_id: str | int) -> str:
+    value = str(chat_id).strip()
+    if platform in {"telegram", "rubika"} and not value.startswith(f"{platform}:"):
+        return f"{platform}:{value}"
+    return value
+
+
+async def send_release_notice_once(
+    platform: str,
+    chat_id: str | int,
+    sender: Sender,
+    *,
+    timeout: float = 8.0,
+) -> bool:
+    """Send the installed-release message once per platform/chat/release."""
+    from release_info import current_release_id
+    from storage import has_release_notice, mark_release_notice
+
+    delivery_id = _delivery_chat_id(platform, chat_id)
+    release_id = current_release_id()
+    try:
+        if has_release_notice(platform, delivery_id, release_id):
+            return False
+        await asyncio.wait_for(sender(UPDATE_COMPLETE_MESSAGE), timeout=timeout)
+        mark_release_notice(platform, delivery_id, release_id)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Release notice delivery failed: platform=%s error_type=%s",
+            platform, type(exc).__name__,
+        )
+        return False
+
+
+async def send_update_in_progress(
+    platform: str,
+    chat_id: str | int,
+    sender: Sender,
+    *,
+    timeout: float = 4.0,
+) -> bool:
+    """Best-effort notice immediately before the current process stops."""
+    try:
+        await asyncio.wait_for(sender(UPDATE_IN_PROGRESS_MESSAGE), timeout=timeout)
+        return True
+    except Exception as exc:
+        logger.info(
+            "Update-in-progress notice unavailable: platform=%s error_type=%s",
+            platform, type(exc).__name__,
+        )
+        return False
+
+
+async def notify_release_targets(
+    platform: str,
+    chat_ids: Iterable[str | int],
+    send_message: Callable[[str, str], Awaitable[object]],
+    *,
+    max_concurrency: int = 8,
+) -> tuple[int, int]:
+    """Notify known groups/admin chats after a deployment, without duplicates."""
+    semaphore = asyncio.Semaphore(max(1, max_concurrency))
+    unique_ids = list(dict.fromkeys(str(item).strip() for item in chat_ids if str(item).strip()))
+
+    async def deliver(chat_id: str) -> bool:
+        async with semaphore:
+            return await send_release_notice_once(
+                platform,
+                chat_id,
+                lambda text: send_message(chat_id, text),
+            )
+
+    results = await asyncio.gather(*(deliver(chat_id) for chat_id in unique_ids))
+    return sum(results), len(results) - sum(results)
+
+
+async def notify_update_in_progress_targets(
+    platform: str,
+    chat_ids: Iterable[str | int],
+    send_message: Callable[[str, str], Awaitable[object]],
+    *,
+    max_concurrency: int = 10,
+) -> tuple[int, int]:
+    """Tell active chats the service is about to restart or be redeployed."""
+    semaphore = asyncio.Semaphore(max(1, max_concurrency))
+    unique_ids = list(dict.fromkeys(str(item).strip() for item in chat_ids if str(item).strip()))
+
+    async def deliver(chat_id: str) -> bool:
+        async with semaphore:
+            return await send_update_in_progress(
+                platform,
+                chat_id,
+                lambda text: send_message(chat_id, text),
+            )
+
+    results = await asyncio.gather(*(deliver(chat_id) for chat_id in unique_ids))
+    return sum(results), len(results) - sum(results)
