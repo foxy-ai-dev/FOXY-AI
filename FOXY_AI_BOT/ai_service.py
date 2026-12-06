@@ -20,6 +20,13 @@ try:
 except ValueError:
     _AI_MAX_CONCURRENT = 3
 _AI_SEMAPHORE = asyncio.Semaphore(_AI_MAX_CONCURRENT)
+
+# Honor the existing Render setting so the model does not generate unnecessarily
+# long responses. Clamp it to a safe, provider-compatible range.
+try:
+    _AI_MAX_OUTPUT_TOKENS = max(256, min(8192, int(os.getenv("AI_MAX_TOKENS", "1536"))))
+except (TypeError, ValueError):
+    _AI_MAX_OUTPUT_TOKENS = 1536
 # A short queue is safer than rejecting requests almost immediately when all
 # provider slots are briefly busy.
 _AI_QUEUE_WAIT_SECONDS = 3.0
@@ -225,7 +232,7 @@ async def close_http_client() -> None:
 
 # Owner prompt and approved shared knowledge change rarely. Cache them briefly
 # to avoid opening two database connections for every user message.
-_CONTEXT_CACHE_TTL = 1.0
+_CONTEXT_CACHE_TTL = max(1.0, min(60.0, float(os.getenv("FOXY_CONTEXT_CACHE_TTL_SECONDS", "10"))))
 _context_cache_lock = threading.Lock()
 _context_cache: tuple[float, str, list[dict]] | None = None
 
@@ -260,7 +267,12 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
     try:
         response = await _http_client().post(
             AI_API_URL,
-            json={"model": AI_MODEL, "messages": messages, "temperature": 0.7},
+            json={
+                "model": AI_MODEL,
+                "messages": messages,
+                "temperature": 0.7,
+                "max_tokens": _AI_MAX_OUTPUT_TOKENS,
+            },
             headers={"Authorization": f"Bearer {AI_API_KEY}"},
         )
         response.raise_for_status()
