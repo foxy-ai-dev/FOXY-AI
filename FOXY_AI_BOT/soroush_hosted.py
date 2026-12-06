@@ -26,7 +26,9 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from settings import DATABASE_URL, RENDER_EXTERNAL_URL
+from settings import DATABASE_URL, RENDER_EXTERNAL_URL, OWNER_IDS
+from storage import list_installed_group_chat_ids
+from update_notifications import notify_release_targets, notify_update_in_progress_targets
 from soroush_userbot import DATA_DIR, SESSION_NAME, build_client, register_handlers
 
 logger = logging.getLogger("foxy.hosted_soroush")
@@ -437,6 +439,10 @@ class HostedUserBot:
                     account_id=str(me.get("id", "")),
                 )
                 logger.info("Soroush UserBot socket connected; event handler is active")
+                try:
+                    await _announce_soroush_release()
+                except Exception as exc:
+                    logger.warning("Soroush release announcement failed (%s)", type(exc).__name__)
 
                 # run_until_disconnected is the library's documented event loop.
                 # A periodic get_me check detects half-open sockets without reading
@@ -660,6 +666,35 @@ class HostedUserBot:
 manager = HostedUserBot()
 
 
+def _soroush_release_targets() -> list[str]:
+    try:
+        groups = list_installed_group_chat_ids("soroush", limit=50)
+    except Exception as exc:
+        logger.warning("Could not load Soroush groups for release notice (%s)", type(exc).__name__)
+        groups = []
+    return list(dict.fromkeys([*groups, *(str(item) for item in OWNER_IDS)]))
+
+
+async def _soroush_send_notice(chat_id: str, text: str):
+    client = manager.client
+    if client is None or not manager.is_connected():
+        raise RuntimeError("Soroush UserBot is not connected")
+    destination = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
+    return await client.send_message(destination, text)
+
+
+async def _announce_soroush_release(*, in_progress: bool = False) -> None:
+    if manager.client is None or not manager.is_connected():
+        return
+    targets = _soroush_release_targets()
+    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
+    sent, failed = await notifier("soroush", targets, _soroush_send_notice)
+    logger.info(
+        "FOXY Soroush deployment notice: stage=%s sent=%s failed=%s",
+        "in_progress" if in_progress else "complete", sent, failed,
+    )
+
+
 def install_hosted_userbot(app: FastAPI) -> None:
     @app.get("/soroush-login", response_class=HTMLResponse)
     async def userbot_page(request: Request):
@@ -832,6 +867,10 @@ def install_hosted_userbot(app: FastAPI) -> None:
         try:
             yield
         finally:
+            try:
+                await _announce_soroush_release(in_progress=True)
+            except Exception as exc:
+                logger.warning("Soroush shutdown notice failed (%s)", type(exc).__name__)
             await manager.shutdown()
 
     previous = app.router.lifespan_context
