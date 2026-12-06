@@ -2269,8 +2269,6 @@ class RubikaClient:
                 )
                 return
             route, prepared = route_message(prompt)
-            if route == "ignore":
-                return
             if route == "ready" and prepared:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=true")
