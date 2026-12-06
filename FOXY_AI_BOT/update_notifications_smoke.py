@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     from storage import (
         claim_release_notice, has_release_notice, init_db,
         increment_group_messages, list_installed_group_chat_ids, mark_release_notice,
+        list_platform_events,
     )
     from update_notifications import (
         notify_release_targets, notify_update_in_progress_targets,
@@ -89,6 +90,13 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
         failed = await send_release_notice_once("rubika", "retry-chat", failing_sender)
         assert failed is False
         assert not has_release_notice("rubika", "rubika:retry-chat", "smoke-release-1")
+        failed_events = list_platform_events(20)
+        assert any(
+            event["platform"] == "rubika"
+            and event["event_type"] == "error"
+            and event["error_code"] == "RuntimeError"
+            for event in failed_events
+        ), "Failed release sends must appear in the panel diagnostics"
 
         retried = await send_release_notice_once(
             "rubika", "retry-chat", lambda text: record_send("retry-chat", text)
