@@ -23,7 +23,7 @@ async def send_release_notice_once(
     chat_id: str | int,
     sender: Sender,
     *,
-    timeout: float = 8.0,
+    timeout: float = 4.0,
 ) -> bool:
     """Send the installed-release message once per platform/chat/release."""
     from release_info import current_release_id
@@ -57,6 +57,12 @@ async def send_release_notice_once(
             platform, type(exc).__name__,
         )
         return False
+    except asyncio.CancelledError:
+        try:
+            unclaim_release_notice(platform, delivery_id, release_id)
+        except Exception:
+            pass
+        raise
 
 
 async def send_update_in_progress(
