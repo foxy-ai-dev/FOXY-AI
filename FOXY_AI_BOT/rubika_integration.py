@@ -2046,6 +2046,11 @@ class RubikaClient:
             resolved = resolve_persian_command(text)
             if resolved:
                 command, args = resolved
+        if is_group:
+            typed_lock = parse_lock_instruction(text)
+            if typed_lock:
+                command = "/lock" if typed_lock[0] == "lock" else "/unlock"
+                args = typed_lock[1]
 
         if is_group:
             group_settings = get_group_settings(_group_key(chat_id))
@@ -2071,7 +2076,7 @@ class RubikaClient:
                 return
             if edited:
                 return
-            foxy_addressed = bool(re.match(
+            foxy_addressed = bang_addressed or bool(re.match(
                 r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])",
                 _normalise_text(text),
             )) or bool(self._bot_username and "@" + self._bot_username in text)
@@ -2128,7 +2133,8 @@ class RubikaClient:
                     return
             if not settings.get("speaker_enabled", 1):
                 return
-            prompt = text
+            bang_addressed = text.startswith("!")
+            prompt = text[1:].strip() if bang_addressed else text
             normal = _normalise_text(text)
             foxy_prefix = re.match(r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])\s*[,،:؛.!؟-]*", normal)
             if foxy_prefix:
@@ -2192,6 +2198,13 @@ class RubikaClient:
             await self._run_ai(chat_id, sender_id, message_id, args, group_mode=False)
             return
         if not edited and text:
+            if text.startswith("!"):
+                prompt = text[1:].strip()
+                if not prompt:
+                    await self.send_message(chat_id, "بعد از ! متن سؤال را بنویس.", message_id)
+                    return
+                await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=False)
+                return
             route, prepared = route_message(text)
             if route == "ignore":
                 return
@@ -2212,7 +2225,19 @@ class RubikaClient:
         command = command.lower()
         if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             return await self._private_command(command, chat_id, sender_id, message_id, args)
-        if command in {"/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget", "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone"}:
+        if command in {
+            "/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget",
+            "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone",
+            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+            "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+        }:
+            if command in {
+                "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+                "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+            }:
+                return await self._run_shared_user_feature(
+                    command, chat_id, sender_id, message_id, args, group_mode=False
+                )
             if command == "/ai":
                 command = "/ask"
             return await self._private_command(command, chat_id, sender_id, message_id, args)
@@ -2342,11 +2367,16 @@ class RubikaClient:
         if command in {
             "/admin", "/grouphelp", "/warn", "/warnings", "/clearwarns",
             "/ban", "/kick", "/unban", "/mute", "/unmute", "/del",
-            "/pin", "/unpin", "/lock", "/unlock", "/antilink",
-            "/antispam", "/antirepeat", "/badwords", "/setrules",
+            "/pin", "/unpin", "/lock", "/unlock", "/locklist", "/linkwarn",
+            "/antilink", "/antispam", "/antirepeat", "/badwords", "/setrules", "/clearrules",
             "/rules", "/welcome", "/setwelcome", "/report", "/announce",
             "/modlog", "/groupstats", "/groupinfo", "/invite",
-            "/poll", "/vote", "/pollresults", "/pollclose", "/profile",
+            "/poll", "/vote", "/pollresults", "/pollclose", "/profile", "/rank",
+            "/special", "/unspecial", "/exempt", "/unexempt",
+            "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
+            "/removenickname", "/removeoriginal", "/nickname", "/original",
+            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency",
+            "/gold", "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/suggest", "/suggestions", "/approve", "/reject", "/showprompt",
             "/idea", "/ideas", "/ideadone",
         }:
