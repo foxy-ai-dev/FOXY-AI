@@ -94,30 +94,41 @@ assert "async def close_http_client()" in (root / "ai_service.py").read_text(enc
 assert "FOXY AI هستم" in (root / "response_router.py").read_text(encoding="utf-8")
 assert "await self.delete_message(chat_id, status_id)" in rubika
 
-# Deployment lifecycle messaging must be connected to all three live adapters.
+# Deployment messaging is deliberately a single compact completion notice per chat.
 assert 'RELEASE_VERSION = "1.3.1"' in release_info
 assert "RENDER_GIT_COMMIT" in release_info
-assert "UPDATE_IN_PROGRESS_MESSAGE" in update_notifications
 assert "UPDATE_COMPLETE_MESSAGE" in update_notifications
 assert "claim_release_notice" in update_notifications
 for name, source in (
     ("Soroush", core), ("Telegram", telegram), ("Rubika", rubika),
 ):
     assert "send_release_notice_once" in source, f"{name} adapter is missing post-deploy chat notice"
-assert "notify_release_targets" in web and "notify_update_in_progress_targets" in web
-assert "_announce_telegram_release(in_progress=True)" in web
-assert "_announce_rubika_release(in_progress=True)" in web
-assert "notify_release_targets" in hosted and "notify_update_in_progress_targets" in hosted
-assert "_announce_soroush_release(in_progress=True)" in hosted
-assert "await asyncio.sleep(1.5)" in hosted
-assert '_known_release_targets("rubika", ())' in web
+assert "notify_release_targets" in web
+assert "notify_update_in_progress_targets" not in web
+assert "_announce_telegram_release(in_progress=True)" not in web
+assert "_announce_rubika_release(in_progress=True)" not in web
+assert "notify_release_targets" in hosted
+assert "_announce_soroush_release(in_progress=True)" not in hosted
 assert "list_installed_group_chat_ids" in (root / "storage.py").read_text(encoding="utf-8")
-assert "SUBSTR(CAST(chat_id AS TEXT),1,9)" in (root / "storage.py").read_text(encoding="utf-8")
+storage = (root / "storage.py").read_text(encoding="utf-8")
+assert "SUBSTR(CAST(chat_id AS TEXT),1,9)" in storage
+assert "platform_events" in storage and "record_platform_event" in storage
+assert "set_group_speaker_enabled" in storage and "speaker_reenable_at" in storage
+assert "maybe_capture_knowledge_suggestion" in storage
+assert "SHARED_KNOWLEDGE_TOO_LARGE" in storage
+assert "async def _connection_supervisor" in hosted
+assert "timeout=45" in hosted and "timeout=15" in hosted
+assert "notify_update_in_progress_targets" not in web
+
 
 # The owner learning interface is part of the authenticated web dashboard only.
 for route in (
     "/api/foxy-learning/prompt", "/api/foxy-learning/clear",
-    "/api/foxy-learning/documents",
+    "/api/foxy-learning/documents", "/api/foxy-userbot/diagnostics",
+    "/api/foxy-learning/auto-suggest", "/api/foxy-learning/knowledge",
+    "/api/foxy-learning/knowledge/update", "/api/foxy-learning/knowledge/delete",
+    "/api/foxy-learning/suggestions", "/api/foxy-learning/suggestions/approve",
+    "/api/foxy-learning/suggestions/reject",
 ):
     assert route in hosted, f"Missing owner-only learning route: {route}"
 for item in (
@@ -133,6 +144,14 @@ assert "500 * 1024 * 1024" in (root / "storage.py").read_text(encoding="utf-8")
 assert "def set_training_prompt(" in (root / "storage.py").read_text(encoding="utf-8")
 assert "def search_learning_documents(" in (root / "storage.py").read_text(encoding="utf-8")
 assert "search_learning_documents" in (root / "ai_service.py").read_text(encoding="utf-8")
+assert "update_shared_knowledge" in (root / "storage.py").read_text(encoding="utf-8")
+assert "get_platform_event_counts" in (root / "storage.py").read_text(encoding="utf-8")
+assert "api/foxy-userbot/diagnostics" in hosted
+assert "api/foxy-learning/suggestions/approve" in hosted
+assert "api/foxy-learning/knowledge/update" in hosted
+assert "backdrop-filter:blur" in hosted and "perspective(900px)" in hosted
+assert "setInterval(()=>{if(!$(\"panel\").classList.contains(\"hidden\"))refreshStatus()},20000)" in hosted
+assert "main.innerHTML=" not in hosted, "Diagnostic commands must be rendered as text, not HTML"
 for name, source in (
     ("Soroush", core), ("Telegram", telegram), ("Rubika", rubika),
 ):
