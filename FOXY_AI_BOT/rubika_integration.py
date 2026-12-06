@@ -73,6 +73,7 @@ from storage import (
     get_top_group_users,
     suggest_knowledge,
     get_knowledge_suggestions,
+    maybe_capture_knowledge_suggestion, record_platform_event,
     approve_knowledge_suggestion,
     reject_knowledge_suggestion,
     claim_group_install, is_group_manager, set_group_admin,
@@ -2122,6 +2123,22 @@ class RubikaClient:
             if typed_lock:
                 command = "/locktype" if typed_lock[0] == "lock" else "/unlocktype"
                 args = typed_lock[1]
+        if command:
+            try:
+                await asyncio.to_thread(
+                    record_platform_event, "rubika", "command",
+                    command=command, status="received",
+                )
+            except Exception as exc:
+                logger.debug("Rubika diagnostics write failed (%s)", type(exc).__name__)
+        elif is_group and text:
+            try:
+                await asyncio.to_thread(
+                    maybe_capture_knowledge_suggestion,
+                    text, _stable_user_id(sender_id), "rubika",
+                )
+            except Exception as exc:
+                logger.debug("Rubika learning suggestion capture skipped (%s)", type(exc).__name__)
 
         if is_group:
             group_settings = get_group_settings(_group_key(chat_id))
@@ -2467,7 +2484,7 @@ class RubikaClient:
                     set_group_setting(_group_key(chat_id), "speaker_enabled", 1 if enabled else 0)
                     await self.send_message(
                         chat_id,
-                        "🤖 پاسخ‌گویی هوشمند گروه روشن شد." if enabled else "🔕 پاسخ‌گویی هوشمند گروه خاموش شد.",
+                        "🤖 پاسخ‌گویی هوشمند گروه روشن شد." if enabled else "🔕 سخنگو برای ۶۰ دقیقه خاموش شد و خودکار روشن می‌شود.",
                         str(message.get("message_id") or ""),
                     )
             return
