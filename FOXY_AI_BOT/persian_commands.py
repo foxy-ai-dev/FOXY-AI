@@ -75,6 +75,7 @@ _ALIAS_ITEMS: Final[tuple[tuple[str, str, str], ...]] = (
     ("آمار گروه", "/groupstats", ""),
     ("اطلاعات گروه", "/groupinfo", ""),
     ("تنظیم قوانین", "/setrules", ""),
+    ("حذف قوانین", "/clearrules", ""),
     ("قوانین", "/rules", ""),
     ("حذف پیام", "/del", ""),
     ("سنجاق پیام", "/pin", ""),
