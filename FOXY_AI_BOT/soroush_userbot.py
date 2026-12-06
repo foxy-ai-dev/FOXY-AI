@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -233,12 +234,22 @@ def register_handlers(
         sender_id = _as_int(
             getattr(event, "sender_id", None) or getattr(sender, "id", None)
         )
-        if sender_id is None or sender_id == account_id:
-            return
-
         is_group = bool(getattr(event, "is_group", False))
         is_private = bool(getattr(event, "is_private", False))
+        if sender_id is None:
+            logger.warning(
+                "Soroush incoming update skipped: sender_id_missing chat_type=%s",
+                "group" if is_group else "private" if is_private else "unknown",
+            )
+            return
+        if sender_id == account_id:
+            return
         if not (is_group or is_private):
+            raw_chat_type = str(getattr(getattr(event, "chat", None), "type", "unknown"))
+            logger.warning(
+                "Soroush incoming update skipped: chat_type_unclassified raw_type=%s",
+                raw_chat_type[:40],
+            )
             return
 
         chat_id = getattr(event, "chat_id", None)
@@ -247,11 +258,16 @@ def register_handlers(
 
         text = getattr(event, "raw_text", None) or getattr(event, "text", None)
         caption = getattr(event, "caption", None)
+        media_present = any(
+            getattr(event, key, None) not in (None, False, "", [], {})
+            for key in ("photo", "video", "document", "file", "voice", "audio", "sticker", "animation")
+        )
         logger.info(
-            "Soroush incoming event: chat_type=%s has_text=%s has_caption=%s",
+            "Soroush incoming event: chat_type=%s has_text=%s has_caption=%s has_media=%s",
             "group" if is_group else "private",
             bool(text),
             bool(caption),
+            media_present,
         )
         notify("received")
 
@@ -301,7 +317,7 @@ def register_handlers(
         is_slash_command = text.startswith("/")
         normalized = text.translate(str.maketrans({"ي": "ی", "ك": "ک"})).strip()
         is_foxy_wake = bool(
-            __import__("re").match(
+            re.match(
                 r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])",
                 normalized,
             )
