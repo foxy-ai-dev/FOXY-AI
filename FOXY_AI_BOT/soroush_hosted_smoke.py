@@ -66,7 +66,7 @@ for item in (
     "async def _dispatch_persian_menu", "async def answer_foxy_game_text",
     "async def confirm_owner_transfer", "async def owner_panel",
     "async def admin_panel", "async def report_message",
-    "async def groupstats", "🤔 در حال فکر کردن...",
+    "async def groupstats", "🧠✨ فاکسی داره فکر می‌کنه...",
 ):
     assert item in core, f"Missing shared FOXY feature: {item}"
 
@@ -77,7 +77,7 @@ assert "cryptography>=41.0" in requirements
 for name, source in (("Telegram", telegram), ("Rubika", rubika)):
     assert "route_message(" in source, f"{name} adapter is missing the shared response router"
     assert "ai_answer(" in source, f"{name} adapter is missing the shared AI service"
-    assert "🤔 در حال فکر کردن..." in source, f"{name} adapter is missing the thinking status"
+    assert "🧠✨ فاکسی داره فکر می‌کنه..." in source, f"{name} adapter is missing the thinking status"
 
 assert "status_message.edit_text(final_text[:3900]" in telegram
 assert "def health_status()" in (root / "ai_service.py").read_text(encoding="utf-8")
