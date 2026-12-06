@@ -88,6 +88,7 @@ _RECENT_MESSAGES: dict[tuple[str, str], dict[str, Any]] = {}
 _RECENT_ORDER: dict[str, deque[str]] = defaultdict(deque)
 _RECENT_LIMIT = 500
 _BOT_MESSAGE_IDS: dict[str, set[str]] = defaultdict(set)
+_GROUP_INSTALL_NOTICE_SENT: set[str] = set()
 _PENDING_GROUP_OWNER_TRANSFERS: dict[str, tuple[str, float]] = {}
 
 
@@ -2065,6 +2066,18 @@ class RubikaClient:
                         chat_id, sender_id, message_id,
                         str(message.get("sender_name") or message.get("first_name") or sender_id),
                     )
+                elif text and chat_id not in _GROUP_INSTALL_NOTICE_SENT:
+                    try:
+                        await self.send_message(
+                            chat_id,
+                            "🦊 فاکسی به این گروه اضافه شده، اما هنوز فعال نشده است.\n"
+                            "برای راه‌اندازی، فقط عبارت «نصب» را داخل گروه بفرست.",
+                            message_id,
+                        )
+                        _GROUP_INSTALL_NOTICE_SENT.add(chat_id)
+                        logger.info("Rubika group activation notice delivered")
+                    except Exception:
+                        logger.exception("Could not send Rubika group activation notice")
                 return
             if command in {"/install", "/installgroup"}:
                 await self._activate_group(
