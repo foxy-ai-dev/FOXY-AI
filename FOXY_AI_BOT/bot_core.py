@@ -711,7 +711,7 @@ async def telegram_link(message):
 async def verify_access(message):
     user_id = _uid(message)
     if user_id is None:
-        await message.reply("شناسه کاربری دریافت نشد.")
+        await message.reply("🔒 عضویت اجباری در دو کانال رسمی برای نسخهٔ سروش فعال است. بدون شناسهٔ کاربری نمی‌توانم عضویتت را بررسی کنم؛ پیام را از حساب خودت بفرست.")
         return
     for channel, _link in _SPLUS_REQUIRED_CHANNELS:
         _SPLUS_MEMBERSHIP_CACHE.pop((int(user_id), channel), None)
