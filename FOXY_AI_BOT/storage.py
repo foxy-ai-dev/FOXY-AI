@@ -169,6 +169,13 @@ def _init_db_schema() -> None:
                 notified_at TEXT NOT NULL,
                 PRIMARY KEY(platform,chat_id,release_id)
             )""",
+            """CREATE TABLE IF NOT EXISTS release_notice_cooldowns (
+                platform TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                release_id TEXT NOT NULL,
+                last_notified_at TEXT NOT NULL,
+                PRIMARY KEY(platform,chat_id)
+            )""",
             """CREATE TABLE IF NOT EXISTS learning_documents (
                 id BIGSERIAL PRIMARY KEY,
                 filename TEXT NOT NULL UNIQUE,
@@ -377,6 +384,13 @@ def _init_db_schema() -> None:
                 notified_at TEXT NOT NULL,
                 PRIMARY KEY(platform,chat_id,release_id)
             );
+            CREATE TABLE IF NOT EXISTS release_notice_cooldowns (
+                platform TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                release_id TEXT NOT NULL,
+                last_notified_at TEXT NOT NULL,
+                PRIMARY KEY(platform,chat_id)
+            );
             CREATE TABLE IF NOT EXISTS learning_documents (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 filename TEXT NOT NULL UNIQUE,
@@ -536,24 +550,72 @@ def has_release_notice(platform: str, chat_id: str, release_id: str) -> bool:
     return row is not None
 
 
-def claim_release_notice(platform: str, chat_id: str, release_id: str) -> bool:
-    """Atomically reserve a notice before sending it so concurrent updates cannot duplicate it."""
+def claim_release_notice(
+    platform: str,
+    chat_id: str,
+    release_id: str,
+    *,
+    cooldown_seconds: int = 600,
+    now: datetime | None = None,
+) -> bool:
+    """Atomically allow at most one update notice per chat every ten minutes."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    moment = moment.astimezone(timezone.utc)
+    notified_at = moment.isoformat(timespec="seconds")
+    cutoff = (
+        moment - timedelta(seconds=max(0, int(cooldown_seconds)))
+    ).isoformat(timespec="seconds")
+    platform_value, chat_value, release_value = (
+        str(platform), str(chat_id), str(release_id)
+    )
     with _connect() as db:
-        cursor = _execute(
+        # Keep the existing per-release guard for old deployments and retries.
+        existing = _execute(
+            db,
+            "SELECT 1 FROM release_notice_deliveries "
+            "WHERE platform=? AND chat_id=? AND release_id=? LIMIT 1",
+            (platform_value, chat_value, release_value),
+        ).fetchone()
+        if existing:
+            return False
+
+        # The primary key is per platform/chat. The conditional upsert is
+        # atomic across Render workers, so concurrent releases cannot flood a chat.
+        cooldown = _execute(
+            db,
+            "INSERT INTO release_notice_cooldowns"
+            "(platform,chat_id,release_id,last_notified_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(platform,chat_id) DO UPDATE SET "
+            "release_id=excluded.release_id,last_notified_at=excluded.last_notified_at "
+            "WHERE release_notice_cooldowns.last_notified_at<=?",
+            (platform_value, chat_value, release_value, notified_at, cutoff),
+        )
+        if cooldown.rowcount <= 0:
+            return False
+
+        _execute(
             db,
             "INSERT INTO release_notice_deliveries(platform,chat_id,release_id,notified_at) "
             "VALUES(?,?,?,?) ON CONFLICT(platform,chat_id,release_id) DO NOTHING",
-            (str(platform), str(chat_id), str(release_id), _now()),
+            (platform_value, chat_value, release_value, notified_at),
         )
-        return cursor.rowcount > 0
+        return True
 
 
 def unclaim_release_notice(platform: str, chat_id: str, release_id: str) -> None:
-    """Allow a later retry only when the platform send failed."""
+    """Allow a retry when delivery failed; do not unlock a newer reservation."""
     with _connect() as db:
         _execute(
             db,
             "DELETE FROM release_notice_deliveries WHERE platform=? AND chat_id=? AND release_id=?",
+            (str(platform), str(chat_id), str(release_id)),
+        )
+        _execute(
+            db,
+            "DELETE FROM release_notice_cooldowns "
+            "WHERE platform=? AND chat_id=? AND release_id=?",
             (str(platform), str(chat_id), str(release_id)),
         )
 
@@ -570,29 +632,26 @@ def mark_release_notice(platform: str, chat_id: str, release_id: str) -> None:
 
 
 def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
-    """Return groups that have actually produced messages after FOXY activation.
-
-    Read the group statistics table rather than the legacy
-    group_settings.group_installed flag. Some existing databases have older
-    column types or schemas, while statistics are updated only after handlers
-    pass the explicit group-install gate.
-    """
+    """Return only groups whose current installation flag is active."""
     safe_limit = max(1, min(200, int(limit)))
     if platform == "telegram":
-        # Avoid literal SQL percent signs: psycopg interprets them while
-        # adapting the portable ? placeholders used by _execute.
-        condition = "SUBSTR(CAST(chat_id AS TEXT),1,9)='telegram:'"
+        condition = "SUBSTR(CAST(stats.chat_id AS TEXT),1,9)='telegram:'"
     elif platform == "rubika":
-        condition = "SUBSTR(CAST(chat_id AS TEXT),1,7)='rubika:'"
+        condition = "SUBSTR(CAST(stats.chat_id AS TEXT),1,7)='rubika:'"
     elif platform == "soroush":
-        condition = "SUBSTR(CAST(chat_id AS TEXT),1,9)<>'telegram:' AND SUBSTR(CAST(chat_id AS TEXT),1,7)<>'rubika:'"
+        condition = (
+            "SUBSTR(CAST(stats.chat_id AS TEXT),1,9)<>'telegram:' "
+            "AND SUBSTR(CAST(stats.chat_id AS TEXT),1,7)<>'rubika:'"
+        )
     else:
         raise ValueError("Unsupported platform")
     with _connect() as db:
         rows = _execute(
             db,
-            "SELECT chat_id FROM group_stats "
-            f"WHERE {condition} ORDER BY chat_id LIMIT ?",
+            "SELECT stats.chat_id FROM group_stats AS stats "
+            "JOIN group_settings AS settings ON settings.chat_id=stats.chat_id "
+            f"WHERE {condition} AND COALESCE(settings.group_installed,0)=1 "
+            "ORDER BY stats.chat_id LIMIT ?",
             (safe_limit,),
         ).fetchall()
     result = []
@@ -601,7 +660,6 @@ def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
         value = str(row["chat_id"])
         result.append(value[len(prefix):] if value.startswith(prefix) else value)
     return result
-
 
 def add_memory(user_id: int, note: str) -> None:
     with _connect() as db:
@@ -740,6 +798,20 @@ def set_group_setting(chat_id: str, key: str, value: Any) -> None:
         _ensure_group(db, chat_id)
         _execute(db, f"UPDATE group_settings SET {key}=? WHERE chat_id=?", (value, chat_id))
 
+
+
+def reset_group_installation(chat_id: str) -> bool:
+    """Forget the group's FOXY installation and internal roles after bot removal."""
+    chat_id = str(chat_id)
+    with _connect() as db:
+        _ensure_group(db, chat_id)
+        cursor = _execute(
+            db,
+            "UPDATE group_settings SET group_installed=0,group_owner_id='',"
+            "group_admins='[]',speaker_enabled=1,speaker_reenable_at='' WHERE chat_id=?",
+            (chat_id,),
+        )
+    return cursor.rowcount > 0
 
 
 def claim_group_install(chat_id: str, user_id: str | int) -> tuple[bool, str]:
