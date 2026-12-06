@@ -19,11 +19,22 @@ def _delivery_chat_id(platform: str, chat_id: str | int) -> str:
     return value
 
 
+def _safe_delivery_error_code(exc: BaseException) -> str:
+    """Translate provider exceptions into short, non-sensitive diagnostic codes."""
+    detail = str(exc).casefold()
+    if "private" in detail and ("permission" in detail or "access" in detail):
+        return "SOUROUSH_CHAT_ACCESS_DENIED"
+    if "timeout" in detail or isinstance(exc, asyncio.TimeoutError):
+        return "TimeoutError"
+    raw = str(exc)
+    if re.fullmatch(r"[A-Z0-9_ -]{1,100}", raw or ""):
+        return raw
+    return type(exc).__name__
+
+
 async def _record_delivery_error(platform: str, exc: BaseException) -> None:
     """Store a safe per-platform error code without chat IDs or message content."""
-    detail = str(exc)
-    if not re.fullmatch(r"[A-Z0-9_ -]{1,100}", detail or ""):
-        detail = type(exc).__name__
+    detail = _safe_delivery_error_code(exc)
     try:
         from storage import record_platform_event
         await asyncio.to_thread(
@@ -75,9 +86,7 @@ async def send_release_notice_once(
                 "Release notice retry marker cleanup failed: platform=%s error_type=%s",
                 platform, type(cleanup_exc).__name__,
             )
-        safe_detail = str(exc)
-        if not re.fullmatch(r"[A-Z0-9_ -]{1,100}", safe_detail or ""):
-            safe_detail = type(exc).__name__
+        safe_detail = _safe_delivery_error_code(exc)
         await _record_delivery_error(platform, exc)
         logger.warning(
             "Release notice delivery failed: platform=%s reason=%s",
