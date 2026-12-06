@@ -118,6 +118,29 @@ async def _reply_long(message, text: str) -> None:
         await message.reply_text(text[start:start + 3900], disable_web_page_preview=True)
 
 
+async def _reply_prepared_with_thinking(message, final_text: str) -> None:
+    """Show a short progress bubble even when the local reply router is instant."""
+    status_message = None
+    try:
+        status_message = await message.reply_text("🧠✨ فاکسی داره فکر می‌کنه...")
+    except TelegramError as exc:
+        logger.info("Telegram quick-reply progress message unavailable (%s)", type(exc).__name__)
+
+    if status_message is not None:
+        await asyncio.sleep(0.45)
+        try:
+            await status_message.edit_text((final_text or "")[:3900], disable_web_page_preview=True)
+            return
+        except TelegramError as exc:
+            logger.info("Telegram quick-reply progress edit unavailable (%s)", type(exc).__name__)
+            try:
+                await status_message.delete()
+            except TelegramError:
+                pass
+
+    await _reply_long(message, final_text)
+
+
 async def _run_ai(update: Update, prompt: str, *, search_context: str = "", group_mode: bool = False) -> None:
     message = update.effective_message
     user = update.effective_user
@@ -133,7 +156,7 @@ async def _run_ai(update: Update, prompt: str, *, search_context: str = "", grou
     # A missing send permission must not prevent AI processing. Try the
     # progress message, but always continue to the final-answer attempt.
     try:
-        status_message = await message.reply_text("🤔 در حال فکر کردن...")
+        status_message = await message.reply_text("🧠✨ فاکسی داره فکر می‌کنه...")
     except TelegramError as exc:
         logger.warning(
             "Telegram progress message could not be sent (chat_type=%s, error=%s); continuing",
@@ -901,7 +924,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if route == "ignore":
             return
         if route == "ready" and prepared:
-            await message.reply_text(prepared)
+            await _reply_prepared_with_thinking(message, prepared)
             logger.info("Telegram fast reply selected: mode=prepared group=true")
             return
         await _run_ai(update, prompt, group_mode=True)
@@ -920,7 +943,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if route == "ignore":
                 return
             if route == "ready" and prepared:
-                await message.reply_text(prepared)
+                await _reply_prepared_with_thinking(message, prepared)
                 logger.info("Telegram fast reply selected: mode=prepared group=false")
                 return
             await _run_ai(update, text)
