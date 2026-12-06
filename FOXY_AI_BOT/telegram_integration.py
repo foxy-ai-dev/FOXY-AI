@@ -917,6 +917,15 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/welcome": group_welcome_toggle, "/setwelcome": group_setwelcome,
         "/report": group_report, "/announce": group_announce, "/modlog": group_modlog,
         "/groupstats": group_stats, "/groupinfo": group_info, "/invite": group_invite,
+        "/date": group_date_command, "/time": group_time_command,
+        "/voicecall": group_voice_call_unavailable, "/endvoicecall": group_voice_call_unavailable,
+        "/ownertransfer": group_owner_transfer, "/acceptowner": group_owner_accept,
+        "/special": group_special_add, "/unspecial": group_special_remove,
+        "/exempt": group_exempt_add, "/unexempt": group_exempt_remove,
+        "/setnickname": group_set_nickname, "/setoriginal": group_set_original,
+        "/removenickname": group_remove_nickname, "/removeoriginal": group_remove_original,
+        "/nickname": group_show_nickname, "/original": group_show_original,
+        "/linkwarn": group_link_warning, "/locklist": group_show_locks,
         "/poll": group_poll_command, "/vote": group_vote_command,
         "/pollresults": group_poll_results, "/pollclose": group_poll_close,
         "/profile": group_profile_command, "/idea": group_idea_command,
@@ -967,6 +976,20 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         except Exception:
             logger.exception("Telegram group moderation check failed; continuing")
 
+        lock_instruction = parse_lock_instruction(text)
+        if lock_instruction:
+            lock_action, lock_key = lock_instruction
+            await _set_group_type_lock(update, context, lock_action, lock_key)
+            return
+        normalized = normalize_group_text(text)
+        if normalized == "لیست قفل":
+            await group_show_locks(update, context)
+            return
+        if normalized in {"اخطار لینک روشن", "اخطار لینک خاموش"}:
+            warning_value = "on" if normalized.endswith("روشن") else "off"
+            await group_link_warning(update, _PersianCommandContext(context, [warning_value]))
+            return
+
         if await _dispatch_persian_command(update, context, text):
             return
 
@@ -975,7 +998,10 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         # Installed group AI is proactive: every ordinary message is a prompt
         # unless a group manager turns the speaker off.
         wake_prompt = _extract_foxy_wake_prompt(text, message, context)
-        prompt = text if wake_prompt is None else wake_prompt
+        if text.startswith("!"):
+            prompt = text[1:].strip()
+        else:
+            prompt = text if wake_prompt is None else wake_prompt
         if wake_prompt is None and has_pending_challenge(_chat_key(chat.id)):
             await message.reply_text(handle_challenge_answer(
                 _chat_key(chat.id), str(_telegram_user_key(user.id)),
@@ -1026,7 +1052,12 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 user.full_name or user.username or str(user.id), text
             ))
         else:
-            route, prepared = route_message(text)
+            if text.startswith("!"):
+        text = text[1:].strip()
+        if not text:
+            await update.effective_message.reply_text("بعد از ! متن سؤال را بنویس.")
+            return
+    route, prepared = route_message(text)
             if route == "ignore":
                 return
             if route == "ready" and prepared:
