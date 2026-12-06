@@ -7,20 +7,20 @@ import unicodedata
 
 _READY_RESPONSES = {
     "greeting": (
-        "سلام! 🦊 من FOXY AI هستم. برای شروع لازم نیست دستوری بزنی؛ هر سؤال یا درخواستی داری همین‌جا بنویس. می‌تونم گفت‌وگو کنم، جست‌وجو انجام بدم، شوخی و بازی اجرا کنم و به پرسش‌هات جواب بدم. برای راهنما بنویس «راهنما».",
-        "درود! 🦊 من فاکسی‌ام. از همین پیام می‌تونی هر چیزی بپرسی؛ به دستور خاصی نیازی نیست. برای دیدن قابلیت‌ها بنویس «راهنما».",
+        "سلام! 🦊 من FOXY AI هستم. برای سؤال‌های ساده همین‌جا گپ می‌زنیم؛ برای سؤال‌های تخصصی و جست‌وجو بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.",
+        "درود! 🦊 من فاکسی‌ام. برای گفت‌وگوی سریع آماده‌ام؛ برای تحلیل و جست‌وجوی هوشمند، عبارت «فاکسی هوش مصنوعی» را بفرست.",
     ),
     "wellbeing": (
-        "خوبم و آماده‌ام کمک کنم 🦊 تو چطوری؟",
+        "خوبم، ممنون که پرسیدی! 🦊 تو چطوری؟",
         "همه‌چی روبه‌راهه! تو خوبی؟ 😄",
     ),
     "thanks": (
         "قابلی نداشت! 🦊",
         "خواهش می‌کنم، خوشحالم که کمک کردم 😄",
-        "هر وقت کمکی خواستی، من هستم! 🦊",
+        "خواهش می‌کنم! هر وقت به کمک نیاز داشتی صدام کن 🦊",
     ),
     "goodbye": (
-        "فعلاً! هر وقت کاری داشتی، من اینجام 🦊",
+        "شب خوش! استراحت خوبی داشته باشی 🦊",
         "خداحافظ! روز خوبی داشته باشی 😄",
     ),
     "identity": (
@@ -55,7 +55,7 @@ _ALIASES = {
         "متشکرم", "تشکر", "دستت درد نکنه", "دمت گرم",
     },
     "goodbye": {
-        "خداحافظ", "فعلا", "فعلاً", "بای", "خدانگهدار",
+        "خداحافظ", "فعلا", "فعلاً", "بای", "خدانگهدار", "شب بخیر",
     },
     "identity": {
         "فاکسی", "فاکسی جان", "foxy", "foxy ai",
@@ -92,12 +92,7 @@ def _normalize(text: str) -> str:
 
 
 def route_message(text: str) -> tuple[str, str | None]:
-    """Return ('ready', reply), ('think', None), or ('ignore', None).
-
-    Only predictable small talk gets a prepared answer. Real questions and
-    requests are left to the AI. Empty, emoji-only and tiny noise messages are
-    ignored to avoid flooding groups with unnecessary bot replies.
-    """
+    """Return a prepared reply for small talk; ignore untriggered substantive messages."""
     normalized = _normalize(text)
     if not normalized:
         return "ignore", None
@@ -107,7 +102,7 @@ def route_message(text: str) -> tuple[str, str | None]:
             return "ready", random.choice(_READY_RESPONSES.get(category, ("سلام! 🦊",)))
 
     if re.fullmatch(r"(?:خ{2,}|ه{3,}|هه+)", normalized):
-        return "think", None
+        return "ready", random.choice(_READY_RESPONSES["laughter"])
 
     # These are usually acknowledgements, not requests; replying to them can
     # create endless bot/user response loops in busy group chats.
