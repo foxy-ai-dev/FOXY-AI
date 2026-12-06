@@ -1,0 +1,48 @@
+name: Publish FOXY AI v2.2
+
+on:
+  push:
+    branches:
+      - release/foxy-ai-v2.2
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile Python sources
+        run: python -m compileall -q FOXY_AI_BOT
+
+      - name: Run FOXY AI 2.2 regression checks
+        run: python FOXY_AI_BOT/release_v22_smoke.py
+
+      - name: Build complete source archive
+        run: |
+          zip -r -9 FOXY_AI_BOT_v2.2.zip FOXY_AI_BOT \
+            -x '*/.env' '*/.env.local' '*/.env.production' '*/.env.development' \
+               '*/__pycache__/*' '*/.venv/*' '*/data/*'
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v2.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v2.2 FOXY_AI_BOT_v2.2.zip --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create v2.2 FOXY_AI_BOT_v2.2.zip \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "FOXY AI 2.2" \
+              --notes-file FOXY_AI_BOT/RELEASE_NOTES_FA_v2.2.md
+          fi
