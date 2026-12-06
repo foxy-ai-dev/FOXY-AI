@@ -78,7 +78,7 @@ button{width:100%;border:0;border-radius:13px;padding:14px;margin-top:16px;backg
 <h2>🧠 یادگرفتن فاکسی</h2>
 <p class="hint">دستورالعمل اصلی فاکسی را اینجا ذخیره کن. متن در پایگاه داده مشترک نگهداری می‌شود و در پاسخ‌های بعدی هر سه پیام‌رسان استفاده خواهد شد.</p>
 <label for="training-prompt">پرامپت آموزشی اختصاصی</label>
-<textarea id="training-prompt" maxlength="120000" placeholder="دستورالعمل‌های اختصاصی فاکسی را اینجا قرار بده..."></textarea>
+<textarea id="training-prompt" maxlength="500000" placeholder="دستورالعمل‌های اختصاصی فاکسی را اینجا قرار بده..."></textarea>
 <div class="learning-actions">
 <button id="training-save" type="button">💾 ذخیره و یادگیری</button>
 <button id="training-view" class="secondary" type="button">مشاهده آموزش ذخیره‌شده</button>
@@ -113,9 +113,9 @@ async function loadDocuments(){const r=await fetch("/api/foxy-learning/documents
 $("learning-toggle").onclick=async()=>{$("learning-section").classList.toggle("hidden");if(!$("learning-section").classList.contains("hidden")){try{await Promise.all([loadTraining(),loadDocuments()]);}catch(e){msg(e.message,"err")}}};
 $("training-save").onclick=async()=>{const p=$("training-prompt").value;if(!p.trim()){msg("متن آموزش خالی است.","err");return}const b=$("training-save");b.disabled=true;try{const d=await post("/api/foxy-learning/prompt",{prompt:p});await loadTraining();msg(d.message||"آموزش فاکسی با موفقیت ذخیره شد","ok")}catch(e){msg(e.message,"err")}finally{b.disabled=false}};
 $("training-view").onclick=async()=>{try{await loadTraining();msg("آموزش ذخیره‌شده بارگذاری شد.","ok")}catch(e){msg(e.message,"err")}};
-$("training-update").onclick=async()=>{try{await loadTraining();msg("آخرین نسخهٔ ذخیره‌شده دریافت شد. پس از ویرایش، «ذخیره و یادگیری» را بزن.","ok")}catch(e){msg(e.message,"err")}};
+$("training-update").onclick=async()=>{const p=$("training-prompt").value;if(!p.trim()){msg("متن آموزش خالی است.","err");return}const b=$("training-update");b.disabled=true;try{const d=await post("/api/foxy-learning/prompt",{prompt:p});await loadTraining();msg("آموزش فاکسی با موفقیت به‌روزرسانی شد.","ok")}catch(e){msg(e.message,"err")}finally{b.disabled=false}};
 $("training-clear").onclick=async()=>{if(!confirm("آموزش اصلی فاکسی پاک شود؟ این کار روی پاسخ‌های بعدی اثر می‌گذارد."))return;try{const d=await post("/api/foxy-learning/clear",{confirm:"CLEAR"});await loadTraining();msg(d.message||"آموزش پاک شد.","ok")}catch(e){msg(e.message,"err")}};
-$("learning-upload").onclick=async()=>{const file=$("learning-file").files[0];if(!file){msg("ابتدا یک فایل متنی انتخاب کن.","err");return}if(file.size>10*1024*1024){msg("حجم هر فایل در این صفحه حداکثر ۱۰ مگابایت است.","err");return}const b=$("learning-upload");b.disabled=true;try{const content=await file.text();await post("/api/foxy-learning/documents",{filename:file.name,content});$("learning-file").value="";await loadDocuments();msg("منبع آموزشی ذخیره و برای بازیابی آماده شد.","ok")}catch(e){msg(e.message,"err")}finally{b.disabled=false}};
+$("learning-upload").onclick=async()=>{const file=$("learning-file").files[0];if(!file){msg("ابتدا یک فایل متنی انتخاب کن.","err");return}if(file.size>20*1024*1024){msg("حجم هر فایل در این صفحه حداکثر ۲۰ مگابایت است.","err");return}const b=$("learning-upload");b.disabled=true;try{const content=await file.text();await post("/api/foxy-learning/documents",{filename:file.name,content});$("learning-file").value="";await loadDocuments();msg("منبع آموزشی ذخیره و برای بازیابی آماده شد.","ok")}catch(e){msg(e.message,"err")}finally{b.disabled=false}};
 setInterval(()=>{if($("admin").classList.contains("hidden"))refresh()},5000);
 </script></body></html>"""
 
@@ -134,8 +134,8 @@ _admin_sessions: dict[str, float] = {}
 
 def _admin_password() -> str:
     password = os.getenv("FOXY_USERBOT_ADMIN_PASSWORD", "")
-    if len(password) < 24:
-        raise HTTPException(status_code=503, detail="رمز مدیریتی پنل هنوز در تنظیمات Render ساخته نشده است.")
+    if len(password) < 12:
+        raise HTTPException(status_code=503, detail="رمز مدیریتی پنل در تنظیمات Render تنظیم نشده یا کمتر از ۱۲ نویسه است.")
     return password
 
 
@@ -752,7 +752,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
             code = str(exc)
             detail = {
                 "TRAINING_PROMPT_EMPTY": "متن آموزش نمی‌تواند خالی باشد.",
-                "TRAINING_PROMPT_TOO_LARGE": "متن آموزش بیش از سقف مجاز ۱۲۰ هزار نویسه است.",
+                "TRAINING_PROMPT_TOO_LARGE": "متن آموزش بیش از سقف مجاز ۵۰۰ هزار نویسه است.",
             }.get(code, "اعتبارسنجی آموزش ناموفق بود.")
             raise HTTPException(status_code=400, detail=detail) from exc
         invalidate_training_context_cache()
@@ -798,8 +798,8 @@ def install_hosted_userbot(app: FastAPI) -> None:
         if suffix not in {".txt", ".md", ".csv", ".json", ".html", ".xml"}:
             raise HTTPException(status_code=415, detail="این نوع فایل پشتیبانی نمی‌شود؛ فایل متنی، MD، CSV، JSON یا HTML انتخاب کن.")
         content = str(body.get("content") or "")
-        if len(content.encode("utf-8")) > 10 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="حجم فایل در این پنل حداکثر ۱۰ مگابایت است.")
+        if len(content.encode("utf-8")) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="حجم فایل در این پنل حداکثر ۲۰ مگابایت است.")
         try:
             result = save_learning_document(filename, content, created_by=0)
         except ValueError as exc:
