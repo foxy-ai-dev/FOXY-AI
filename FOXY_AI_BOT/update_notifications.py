@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterable
 
 from release_info import UPDATE_COMPLETE_MESSAGE, UPDATE_IN_PROGRESS_MESSAGE
@@ -52,9 +53,12 @@ async def send_release_notice_once(
                 "Release notice retry marker cleanup failed: platform=%s error_type=%s",
                 platform, type(cleanup_exc).__name__,
             )
+        safe_detail = str(exc)
+        if not re.fullmatch(r"[A-Z0-9_ -]{1,100}", safe_detail or ""):
+            safe_detail = type(exc).__name__
         logger.warning(
-            "Release notice delivery failed: platform=%s error_type=%s",
-            platform, type(exc).__name__,
+            "Release notice delivery failed: platform=%s reason=%s",
+            platform, safe_detail,
         )
         return False
     except asyncio.CancelledError:
