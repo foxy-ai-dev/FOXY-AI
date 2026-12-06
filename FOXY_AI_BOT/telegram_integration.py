@@ -36,7 +36,7 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message
+from response_router import extract_wake_prompt, route_message, process_ai_activation
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -1129,6 +1129,24 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         wake_prompt = _extract_foxy_wake_prompt(text, message, context)
         if wake_prompt is None:
+            activation, ai_prompt = process_ai_activation(
+                text, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
+            )
+            if activation == "armed":
+                await message.reply_text("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+                return
+            if activation == "run":
+                settings = get_group_settings(_chat_key(chat.id))
+                if not int(settings.get("speaker_enabled", 1)):
+                    await message.reply_text("🔕 سخنگوی هوشمند این گروه خاموش است.")
+                    return
+                allowed, notice = allow_ai_request(_chat_key(chat.id), _telegram_user_key(user.id), group_mode=True)
+                if not allowed:
+                    if notice:
+                        await message.reply_text(notice)
+                    return
+                await _run_ai(update, ai_prompt or "", group_mode=True, rate_checked=True)
+                return
             # Group games still accept guesses, but ordinary chat stays silent.
             if has_pending_challenge(_chat_key(chat.id)):
                 await message.reply_text(handle_challenge_answer(
@@ -1161,10 +1179,20 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await message.reply_text("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
 
-        allowed, notice = allow_ai_request(_chat_key(chat.id), _telegram_user_key(user.id), group_mode=True)
-        if not allowed:
-            if notice:
-                await message.reply_text(notice)
+        activation, ai_prompt = process_ai_activation(
+            "فاکسی " + prompt, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
+        )
+        if activation == "armed":
+            await message.reply_text("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+            return
+        if activation == "run":
+            prompt = ai_prompt or ""
+            allowed, notice = allow_ai_request(_chat_key(chat.id), _telegram_user_key(user.id), group_mode=True)
+            if not allowed:
+                if notice:
+                    await message.reply_text(notice)
+                return
+            await _run_ai(update, prompt, group_mode=True, rate_checked=True)
             return
 
         route, prepared = route_message(prompt)
@@ -1174,7 +1202,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _reply_prepared_with_thinking(message, prepared)
             logger.info("Telegram fast reply selected: mode=prepared group=true")
             return
-        await _run_ai(update, prompt, group_mode=True, rate_checked=True)
+        await message.reply_text("برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.")
         return
 
     if chat.type == ChatType.PRIVATE:
@@ -1186,20 +1214,28 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 user.full_name or user.username or str(user.id), text
             ))
             return
-        # A leading exclamation mark is a legacy direct-AI shortcut in private chat.
+        # Legacy explicit ! remains an AI shortcut; plain messages never call the model.
         if text.startswith("!"):
-            text = text[1:].strip()
-            if not text:
+            prompt = text[1:].strip()
+            if not prompt:
                 await message.reply_text("بعد از ! متن سؤال را بنویس.")
                 return
-        route, prepared = route_message(text)
-        if route == "ignore":
+            await _run_ai(update, prompt)
             return
+        activation, ai_prompt = process_ai_activation(
+            text, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
+        )
+        if activation == "armed":
+            await message.reply_text("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+            return
+        if activation == "run":
+            await _run_ai(update, ai_prompt or "")
+            return
+        route, prepared = route_message(text)
         if route == "ready" and prepared:
             await _reply_prepared_with_thinking(message, prepared)
-            logger.info("Telegram fast reply selected: mode=prepared group=false")
-            return
-        await _run_ai(update, text)
+            logger.info("Telegram fast reply selected: mode=prepared private=false")
+        return
 
 
 
