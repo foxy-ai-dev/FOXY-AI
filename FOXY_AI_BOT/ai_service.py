@@ -189,6 +189,20 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
         system += "\\nنتایج جست‌وجوی وب در ادامه آمده‌اند. فقط بر اساس آن‌ها ادعای تازه بساز و لینک‌ها را نگه دار:\\n" + search_context[:7000]
 
     messages = [{"role": "system", "content": system}]
+    # Keep one consistent, tasteful response style across Soroush, Rubika and Telegram.
+    # This is a presentation instruction only; it must never alter facts, code, URLs or safety.
+    messages.append({
+        "role": "system",
+        "content": (
+            "سبک پاسخ FOXY AI: پاسخ را به فارسی روان و خوانا بنویس. در هر پاسخ عادی "
+            "حداقل یک و معمولاً ۱ تا ۳ ایموجی زیبا و مرتبط با موضوع به‌کار ببر؛ مثلاً "
+            "🦊 برای هویت فاکسی، 💡 برای توضیح، 📚 برای آموزش، 🔍 برای جست‌وجو، "
+            "✨ برای نکته مهم و ✅ برای جمع‌بندی. ایموجی‌ها را طبیعی در ابتدای پاسخ "
+            "یا تیترهای مرتبط قرار بده، نه بعد از هر جمله. از ردیف‌های طولانی ایموجی "
+            "و تکرار بی‌دلیل خودداری کن. داخل کد، JSON، آدرس اینترنتی، فرمول، شماره، "
+            "شناسه یا متن نقل‌قول‌شده ایموجی اضافه نکن و محتوا را تغییر نده."
+        ),
+    })
     if group_mode:
         # This final system instruction overrides stale owner prompts that
         # previously told FOXY AI to sleep or wait for a name mention.
