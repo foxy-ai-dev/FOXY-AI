@@ -47,6 +47,7 @@ from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
 )
+from help_texts import general_help_text, group_help_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from settings import (
     AI_API_KEY,
@@ -605,33 +606,7 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        "🦊 راهنمای FOXY AI در تلگرام\n\n"
-        "برای بیشتر فرمان‌ها کافی است معادل فارسی را مستقیم و بدون اسلش بفرستی؛ مثل «راهنما»، «جستجو فناوری»، «چالش راهنما» و «ضدلینک روشن».\n"
-        "فرمان‌های مدیریتی و مالک همچنان سطح دسترسی خود را بررسی می‌کنند.\n\n"
-        "🛡 مدیریت گروه (فقط مدیران): /admin یا /grouphelp؛ عبارت «دستورات مدیریت گروه» هم پذیرفته می‌شود.\n"
-        "اعضا با ریپلای: بن، آن‌بن، اخطار، تعداد اخطار، حذف اخطار، سکوت و رفع سکوت\n"
-        "پیام‌ها با ریپلای: حذف پیام، سنجاق و برداشتن سنجاق؛ تنظیمات: ضدلینک، ضداسپم، ضدتکرار، خوشامدگویی و قوانین\n"
-        "قفل‌ها: قفل گروه، قفل لینک/عکس/ویدیو و «لیست قفل»؛ گزارش و آمار: اطلاعیه، گزارش مدیریت و آمار گروه\n\n"
-        "/status — بررسی آنلاین‌بودن ربات، هوش مصنوعی و پایگاه داده\n"
-        "/ask سؤال — گفتگو با هوش مصنوعی (اختیاری)\n"
-        "در گروه: «فاکسی متن» دقیقاً معادل /ask متن است\n"
-        "/search موضوع — جست‌وجوی وب\n"
-        "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
-        "/joke — یک شوخی\n"
-        "/challenge — چالش روز، پاسخ‌دادن، راهنما و جدول امتیازها\n"
-        "/download — دانلود فایل با ریپلای به پیام رسانه‌ای در گروه (حداکثر ۲۰ مگابایت)\n"
-        "/install — افزودن FOXY AI به یک گروه\n"
-        "/installgroup — دریافت لینک افزودن ربات به گروه\n"
-        "/remember متن — ذخیره یادداشت شخصی\n"
-        "/memory — نمایش یادداشت‌ها\n"
-        "/forget — پاک‌کردن یادداشت‌ها\n"
-        "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
-        "/myid — نمایش شناسه عددی تلگرام\n"
-        "عضویت در کانال برای استفاده از FOXY لازم نیست.\n"
-        "/about — درباره ربات\n\n"
-        "یادگرفتن فاکسی فقط در پنل امن مدیر انجام می‌شود: https://foxy-ai-arzd.onrender.com/soroush-login"
-    )
+    await update.effective_message.reply_text(general_help_text("تلگرام"))
 
 
 async def about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2081,16 +2056,7 @@ async def capture_welcome_gif(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def group_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
-    await update.effective_message.reply_text(
-        "🛡 پنل مدیریت گروه FOXY AI\n\n"
-        "مدیریت اعضا: /warn /warnings /clearwarns /ban /kick /mute /unmute /unban\n"
-        "پیام‌ها: /del /pin /unpin /announce\n"
-        "قفل گروه: /lock /unlock\n"
-        "فیلترها: /antilink /antispam /antirepeat /badwords\n"
-        "تنظیمات: /welcome /setwelcome /setrules /rules\n"
-        "گزارش‌ها: /report /modlog /groupstats /groupinfo /invite\n\n"
-        "برای فرمان‌های عضو، روی پیام او ریپلای کن. ربات برای عملیات مدیریتی باید مدیر گروه و دارای مجوز مربوطه باشد."
-    )
+    await update.effective_message.reply_text(group_help_text("تلگرام"))
 
 
 async def group_warn(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -41,6 +41,10 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: python command_router_smoke.py
 
+      - name: Persian help guide formatting smoke test
+        working-directory: FOXY_AI_BOT
+        run: python help_texts_smoke.py
+
       - name: Fast response router smoke test
         working-directory: FOXY_AI_BOT
         run: python response_router_smoke.py

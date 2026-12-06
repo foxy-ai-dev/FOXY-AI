@@ -37,6 +37,7 @@ from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
 )
+from help_texts import general_help_text, group_help_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from settings import (
     AI_API_KEY,
@@ -901,28 +902,7 @@ class RubikaClient:
             elif command in {"/help", "/commands"}:
                 await self.send_message(
                     chat_id,
-                    "🦊 راهنمای FOXY AI در روبیکا\n\n"
-                    "بیشتر فرمان‌ها را می‌توانی فقط با عبارت فارسی و بدون اسلش بفرستی؛ مثل «راهنما»، «جستجو فناوری»، «چالش راهنما» و «ضدلینک روشن».\n"
-                    "فرمان‌های مدیریتی و مالک همچنان مجوزهای قبلی را بررسی می‌کنند.\n\n"
-                    "🛡 مدیریت گروه (فقط مدیران): /admin یا /grouphelp؛ عبارت «دستورات مدیریت گروه» هم پذیرفته می‌شود.\n"
-                    "اعضا با ریپلای: بن، آن‌بن، اخطار، تعداد اخطار، حذف اخطار، سکوت و رفع سکوت\n"
-                    "پیام‌ها با ریپلای: حذف پیام، سنجاق و برداشتن سنجاق؛ تنظیمات: ضدلینک، ضداسپم، ضدتکرار، خوشامدگویی و قوانین\n"
-                    "قفل‌ها: قفل گروه، قفل لینک/عکس/ویدیو و «لیست قفل»؛ گزارش و آمار: اطلاعیه، گزارش مدیریت و آمار گروه\n\n"
-                    "/status — وضعیت ربات، هوش مصنوعی و پایگاه داده\n"
-                    "/ask سؤال — گفتگو با هوش مصنوعی\n"
-                "/challenge — چالش روز؛ /challenge جواب پاسخ؛ /challenge رتبه\n"
-                    "برای پاسخ سریع متن ساده بفرست؛ برای هوش مصنوعی بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را ارسال کن.\n"
-                    "/search موضوع — جست‌وجوی وب\n"
-                    "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
-                    "/joke — یک شوخی\n"
-                    "/remember متن — ذخیره یادداشت شخصی\n"
-                    "/memory — نمایش یادداشت‌ها\n"
-                    "/forget — پاک‌کردن یادداشت‌ها\n"
-                    "/clearhistory — پاک‌کردن تاریخچه گفتگو\n"
-                    "/myid — نمایش شناسه روبیکا\n"
-                    "/about — درباره ربات\n"
-                    "/install — راهنمای افزودن به گروه\n\n"
-                    "یادگرفتن فاکسی فقط در پنل امن مدیر انجام می‌شود: https://foxy-ai-arzd.onrender.com/soroush-login",
+                    general_help_text("روبیکا"),
                     message_id,
                 )
             elif command == "/about":
@@ -1508,31 +1488,7 @@ class RubikaClient:
                 return True
             await self.send_message(
                 chat_id,
-                "🛡 راهنمای مدیریت FOXY AI در روبیکا\n\n"
-                "/warn دلیل — اخطار با ریپلای\n"
-                "/warnings — تعداد اخطار کاربرِ ریپلای‌شده\n"
-                "/clearwarns — پاک‌کردن اخطار با ریپلای\n"
-                "/ban — مسدودکردن کاربر با ریپلای\n"
-                "/kick — حذف کاربر با ریپلای (مسدودسازی و رفع فوری)\n"
-                "/unban شناسه — رفع مسدودی\n"
-                "/mute دقیقه — سکوت نرم با ریپلای؛ پیام‌های بعدی حذف می‌شوند\n"
-                "/unmute — رفع سکوت با ریپلای\n"
-                "/del — حذف پیام ریپلای‌شده\n"
-                "/lock و /unlock — قفل نرم گروه با حذف پیام اعضا\n"
-                "/antilink on|off — ضدلینک\n"
-                "/antispam on|off — ضداسپم\n"
-                "/antirepeat on|off — ضدتکرار\n"
-                "/badwords add|remove|list|clear — فیلتر واژه‌ها\n"
-                "/setrules متن و /rules — قوانین\n"
-                "/welcome on|off و /setwelcome متن — ذخیره تنظیم خوشامدگویی\n"
-                "/report دلیل — گزارش پیام ریپلای‌شده\n"
-                "/announce متن — اطلاعیه\n"
-                "/modlog — گزارش اقدامات\n"
-                "/groupstats — آمار پیام‌ها\n"
-                "/groupinfo — اطلاعات گروه\n\n"
-                "محدودیت‌های Bot API روبیکا: سنجاق/برداشتن سنجاق، لینک دعوت، سکوت واقعی زمان‌دار و تشخیص ادمینِ فرستنده از API عمومی قابل اتکا نیست. "
-                "سکوت و قفل گروه در FOXY نرم است و با حذف پیام‌های دریافتی انجام می‌شود.\n"
-                "برای دریافت همه پیام‌های گروه، گزینه دریافت همه پیام‌ها را در BotFather فعال کن.",
+                group_help_text("روبیکا"),
                 message_id,
             )
             return True
