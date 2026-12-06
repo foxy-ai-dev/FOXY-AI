@@ -115,6 +115,8 @@ class _SoroushMessage:
             ),
         )
         sender_id = _as_int(getattr(event, "sender_id", None))
+        if sender_id is None and bool(getattr(event, "is_me", False)):
+            sender_id = int(account_id)
         name = _sender_name(event, sender_id)
         self.from_user = SimpleNamespace(
             id=sender_id, full_name=name, first_name=name,
@@ -208,6 +210,7 @@ def register_handlers(
     """Attach incoming messages to FOXY and report metadata-only health events."""
     import bot_core as core
     from storage import init_db
+    from persian_commands import resolve_persian_command
 
     init_db()
     account_id = int(account_id)
@@ -281,7 +284,60 @@ def register_handlers(
         finally:
             _CURRENT_MESSAGE.reset(token)
 
+    @client.on_message(outgoing=True)
+    async def on_outgoing_group_command(event: Any):
+        """Process only explicit FOXY commands sent by the connected account in groups.
+
+        Ordinary outgoing messages are ignored to prevent the account from replying
+        to itself. This allows the account owner to activate FOXY with «نصب».
+        """
+        if not bool(getattr(event, "is_me", False)) or not bool(getattr(event, "is_group", False)):
+            return
+        text = str(getattr(event, "raw_text", None) or getattr(event, "text", None) or "").strip()
+        if not text:
+            return
+
+        resolved = resolve_persian_command(text)
+        is_slash_command = text.startswith("/")
+        normalized = text.translate(str.maketrans({"ي": "ی", "ك": "ک"})).strip()
+        is_foxy_wake = bool(
+            __import__("re").match(
+                r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])",
+                normalized,
+            )
+        )
+        if not (resolved or is_slash_command or is_foxy_wake):
+            return
+
+        chat_id = getattr(event, "chat_id", None)
+        if chat_id is None:
+            logger.warning("Soroush outgoing group command skipped: chat_id_missing")
+            return
+
+        logger.info(
+            "Soroush outgoing group command received: command_resolved=%s slash=%s wake=%s",
+            bool(resolved), is_slash_command, is_foxy_wake,
+        )
+        message = _SoroushMessage(event, account_id)
+        token = _CURRENT_MESSAGE.set(message)
+        try:
+            await core.catch_all(message)
+            notify("processed_outgoing_command")
+        except errors.FloodWaitError as exc:
+            wait = getattr(exc, "seconds", None) or getattr(exc, "retry_after", None) or 5
+            notify("error", type(exc).__name__)
+            logger.warning("Soroush UserBot outgoing command rate limit; retry after %s seconds", wait)
+        except errors.SplusError as exc:
+            notify("error", type(exc).__name__)
+            logger.warning("Soroush UserBot outgoing command API failure (%s)", type(exc).__name__)
+        except Exception as exc:
+            notify("error", type(exc).__name__)
+            logger.exception("Unexpected Soroush outgoing group command failure")
+        finally:
+            _CURRENT_MESSAGE.reset(token)
+
     logger.info("Soroush UserBot incoming-message handler registered")
+    logger.info("Soroush UserBot outgoing group-command handler registered")
     return on_message
 
 
