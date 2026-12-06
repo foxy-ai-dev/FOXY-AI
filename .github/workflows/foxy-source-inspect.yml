@@ -819,7 +819,9 @@ jobs:
               assert "فکر می‌کنه" in client.send_message.await_args.args[1]
               client.edit_message.assert_awaited_once()
               assert client.edit_message.await_args.args[0:2] == ("rubika-private-1", "foxy-progress")
-              assert client.edit_message.await_args.args[2].startswith("سلام!")
+              greeting_reply = client.edit_message.await_args.args[2]
+              assert greeting_reply.startswith(("سلام!", "درود!"))
+              assert "راهنما" in greeting_reply
 
               await client.process_update({
                   "update": {
