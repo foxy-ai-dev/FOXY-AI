@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import random
@@ -105,6 +106,27 @@ def _is_group(message: Any) -> bool:
     return str(chat_type).lower() in {"group", "supergroup"}
 
 
+async def _reply_prepared_with_thinking(message: Any, final_text: str) -> None:
+    """Show the same brief thinking bubble for instant and AI-generated replies."""
+    status_message = None
+    try:
+        status_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
+    except Exception as exc:
+        logger.info("Prepared-reply progress message unavailable (%s)", type(exc).__name__)
+
+    if status_message is not None:
+        # Keep even an instant greeting visible long enough to be noticed.
+        await asyncio.sleep(0.45)
+        try:
+            finish_mode = await _finish_thinking_message(message, status_message, final_text)
+            if finish_mode == "edited":
+                return
+        except Exception as exc:
+            logger.info("Prepared-reply progress update unavailable (%s)", type(exc).__name__)
+
+    await message.reply(final_text)
+
+
 async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
     if not prompt:
         return
@@ -112,13 +134,13 @@ async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int)
     if route == "ignore":
         return
     if route == "ready" and prepared:
-        await message.reply(prepared)
+        await _reply_prepared_with_thinking(message, prepared)
         logger.info("Soroush fast reply selected: mode=prepared")
         return
     started_at = time.monotonic()
     status_message = None
     try:
-        status_message = await message.reply("🤔 در حال فکر کردن...")
+        status_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
     except Exception as exc:
         logger.warning("Could not send group thinking status: %r", exc)
     try:
@@ -2345,7 +2367,7 @@ async def catch_all(message):
     if route == "ignore":
         return
     if route == "ready" and prepared:
-        await message.reply(prepared)
+        await _reply_prepared_with_thinking(message, prepared)
         return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.
