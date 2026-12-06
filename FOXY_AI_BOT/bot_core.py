@@ -795,7 +795,7 @@ async def ask(message):
     if user_id is None:
         await message.reply("شناسه کاربر دریافت نشد.")
         return
-    thinking_message = await message.reply("🤔 در حال فکر کردن...")
+    thinking_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
     final_text = None
     try:
         result = await ai_answer(_chat_id(message), user_id, prompt, group_mode=_is_group(message))
@@ -2371,7 +2371,7 @@ async def catch_all(message):
         return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.
-    thinking_message = await message.reply("🤔 در حال فکر کردن...")
+    thinking_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
     final_text = None
     try:
         reply = await ai_answer(chat_id, user_id, text)
