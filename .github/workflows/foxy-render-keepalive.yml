@@ -1,0 +1,24 @@
+name: Keep FOXY Render awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping FOXY health endpoint
+        env:
+          FOXY_HEALTH_URL: https://foxy-ai-arzd.onrender.com/health
+        run: |
+          set -eu
+          curl --fail --silent --show-error \
+            --retry 3 --retry-all-errors --retry-delay 15 \
+            --connect-timeout 15 --max-time 120 \
+            "$FOXY_HEALTH_URL" > /dev/null
