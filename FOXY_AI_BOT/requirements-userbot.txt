@@ -1,0 +1,7 @@
+spluslib==2.1.0
+pyaes>=1.6.1
+rsa>=4.9
+PySocks>=1.7.1
+python-dotenv>=1.0,<2
+httpx>=0.27,<1
+psycopg[binary]>=3.2,<4
