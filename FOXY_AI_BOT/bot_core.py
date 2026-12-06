@@ -1820,6 +1820,8 @@ async def group_rank(message) -> None:
     settings = get_group_settings(chat_id)
     if _is_owner(user_id):
         rank = "👑 مالک اصلی FOXY"
+    elif str(settings.get("group_owner_id") or "") == str(user_id):
+        rank = "👑 مالک داخلی همین گروه"
     elif is_moderator(user_id):
         rank = "🛡 مدیر مورداعتماد FOXY"
     elif _is_group_special(chat_id, user_id):
