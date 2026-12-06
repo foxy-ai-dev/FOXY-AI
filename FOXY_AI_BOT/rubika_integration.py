@@ -1840,7 +1840,7 @@ class RubikaClient:
                 media_type = "photo"
             elif file_type == "gif" or ext == ".gif":
                 media_type = "gif"
-            elif file_type == "video" or mime_type.startswith("video/") or ext in {".mp4", ".mov", ".m4v"}:
+            elif file_type in {"video", "video_note"} or mime_type.startswith("video/") or ext in {".mp4", ".mov", ".m4v"}:
                 media_type = "video"
             elif file_type in {"voice", "audio", "music"} or mime_type.startswith("audio/") or ext in {".mp3", ".wav", ".ogg", ".m4a"}:
                 media_type = "voice" if file_type == "voice" else "audio"
@@ -1879,8 +1879,8 @@ class RubikaClient:
         )
         if not reason and lock_reason:
             reason = "lock_" + str(lock_reason)
-        if not reason and "hang_code" in locked_types and is_suspicious_hang_code(raw_text):
-            reason = "lock_hang_code"
+        if not reason and is_suspicious_hang_code(raw_text):
+            reason = "hang_code"
         if not reason and settings.get("antilink") and _GROUP_LINK_RE.search(raw_text):
             reason = "antilink"
         if not reason and settings.get("link_warn") and _GROUP_LINK_RE.search(raw_text):
@@ -1928,7 +1928,10 @@ class RubikaClient:
         except Exception as exc:
             logger.info("Rubika moderation delete failed for %s (%s)", reason, type(exc).__name__)
 
-        should_ban = reason.startswith("lock_") or reason in {"antilink", "link-warning-limit"}
+        should_ban = (
+            (reason.startswith("lock_") and reason != "lock_all")
+            or reason in {"antilink", "link-warning-limit", "hang_code"}
+        )
         action_taken = "delete"
         if should_ban:
             try:
@@ -2049,7 +2052,7 @@ class RubikaClient:
         if is_group:
             typed_lock = parse_lock_instruction(text)
             if typed_lock:
-                command = "/lock" if typed_lock[0] == "lock" else "/unlock"
+                command = "/locktype" if typed_lock[0] == "lock" else "/unlocktype"
                 args = typed_lock[1]
 
         if is_group:
