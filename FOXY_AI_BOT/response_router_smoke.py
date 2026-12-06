@@ -1,5 +1,5 @@
 """Smoke tests for FOXY's fast/local-vs-AI message router."""
-from response_router import route_message
+from response_router import extract_wake_prompt, route_message
 
 READY_CASES = (
     "سلام",
@@ -41,3 +41,19 @@ print(
     f"FOXY response router: {len(READY_CASES)} prepared, "
     f"{len(THINK_CASES)} AI-routed, {len(IGNORE_CASES)} ignored cases passed"
 )
+
+
+WAKE_CASES = (
+    ("فاکسی چرا آسمان آبی است؟", "چرا آسمان آبی است؟"),
+    ("سلام فاکسی، یه سؤال دارم", "سلام، یه سؤال دارم"),
+    ("این رو بررسی کن FOXY AI لطفاً", "این رو بررسی کن لطفاً"),
+    ("@foxyai_1bot این عکس چیه؟", "این عکس چیه؟"),
+)
+for source, expected in WAKE_CASES:
+    assert extract_wake_prompt(source, mention_names=("foxyai_1bot",)) == expected
+
+assert extract_wake_prompt("فاکسی", mention_names=("foxyai_1bot",)) == ""
+assert extract_wake_prompt("پیام عادی گروه") is None
+assert extract_wake_prompt("این هم پاسخ من", replied_to_bot=True) == "این هم پاسخ من"
+
+print(f"FOXY wake-word routing: {len(WAKE_CASES) + 3} cases passed")

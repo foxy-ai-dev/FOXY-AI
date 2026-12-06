@@ -1,13 +1,178 @@
+import ast
 import asyncio
 import json
+import math
+import os
+import re
 import threading
 import time
+from collections import defaultdict, deque
 from urllib.parse import urlsplit
 
 import httpx
 
 from settings import AI_API_KEY, AI_API_URL, AI_MODEL, AI_TIMEOUT, SYSTEM_PROMPT
 from storage import get_history, get_memories, add_history, get_training_prompt, get_shared_knowledge
+
+# Keep AI calls bounded so one busy group cannot stall all other chats.
+try:
+    _AI_MAX_CONCURRENT = max(1, min(6, int(os.getenv("AI_MAX_CONCURRENT", "3"))))
+except ValueError:
+    _AI_MAX_CONCURRENT = 3
+_AI_SEMAPHORE = asyncio.Semaphore(_AI_MAX_CONCURRENT)
+_AI_QUEUE_WAIT_SECONDS = 0.18
+
+_REQUEST_HISTORY: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+_RATE_LIMIT_NOTICE_AT: dict[tuple[str, str], float] = {}
+
+
+def allow_ai_request(chat_id: str, user_id: int | str, *, group_mode: bool = True) -> tuple[bool, str | None]:
+    """Per-sender/per-chat anti-spam guard; never blocks other users or chats."""
+    now = time.monotonic()
+    key = (str(chat_id), str(user_id))
+    history = _REQUEST_HISTORY[key]
+    window = 12.0 if group_mode else 18.0
+    max_requests = 4 if group_mode else 6
+    min_gap = 1.0 if group_mode else 0.7
+    while history and now - history[0] > window:
+        history.popleft()
+
+    if history and now - history[-1] < min_gap:
+        return False, None
+
+    if len(history) >= max_requests:
+        last_notice = _RATE_LIMIT_NOTICE_AT.get(key, 0.0)
+        if now - last_notice >= 10.0:
+            _RATE_LIMIT_NOTICE_AT[key] = now
+            return False, "⏳ درخواست‌هات خیلی سریع پشت سر هم رسیده؛ چند ثانیه مکث کن تا فاکسی دوباره آماده بشه. 🦊"
+        return False, None
+
+    history.append(now)
+    return True, None
+
+
+def _normalise_math_expression(value: str) -> str:
+    return str(value).translate(str.maketrans({
+        "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4",
+        "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
+        "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4",
+        "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9",
+    })).replace("^", "**")
+
+
+def _safe_math_value(node):
+    if isinstance(node, ast.Expression):
+        return _safe_math_value(node.body)
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        value = float(node.value)
+    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        value = _safe_math_value(node.operand)
+        if isinstance(node.op, ast.USub):
+            value = -value
+    elif isinstance(node, ast.BinOp):
+        left = _safe_math_value(node.left)
+        right = _safe_math_value(node.right)
+        if isinstance(node.op, ast.Add):
+            value = left + right
+        elif isinstance(node.op, ast.Sub):
+            value = left - right
+        elif isinstance(node.op, ast.Mult):
+            value = left * right
+        elif isinstance(node.op, ast.Div):
+            value = left / right
+        elif isinstance(node.op, ast.FloorDiv):
+            value = left // right
+        elif isinstance(node.op, ast.Mod):
+            value = left % right
+        elif isinstance(node.op, ast.Pow) and abs(right) <= 8 and abs(left) <= 1_000_000:
+            value = left ** right
+        else:
+            raise ValueError("unsupported operation")
+    else:
+        raise ValueError("unsupported expression")
+    if not math.isfinite(float(value)) or abs(value) > 1e100:
+        raise ValueError("result out of range")
+    return value
+
+
+def _local_calculation(prompt: str) -> str | None:
+    text = _normalise_math_expression(prompt)
+    phrase_match = re.search(
+        r"(?:حاصل|محاسبه|جواب)\s*(?:این عبارت)?\s*[:：]?\s*([0-9\s()+\-*/%.]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    expression = phrase_match.group(1).strip() if phrase_match else text.strip()
+    if not re.fullmatch(r"[0-9\s()+\-*/%.]+", expression) or not re.search(r"[+*/%-]", expression):
+        return None
+    try:
+        tree = ast.parse(expression, mode="eval")
+        value = _safe_math_value(tree)
+    except (SyntaxError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    result = f"{value:g}"
+    result = result.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+    return f"🧮 جواب محاسبه: **{result}**"
+
+
+def _local_knowledge_reply(prompt: str, learned: list[dict] | None = None) -> str | None:
+    stop_words = {
+        "فاکسی", "foxy", "سلام", "لطفا", "لطفاً", "میشه", "میشود", "چیه",
+        "چیست", "چطور", "چگونه", "برای", "درباره", "این", "اون", "یک", "من",
+        "تو", "است", "هست", "را", "رو", "به", "از", "که", "و", "با", "در",
+    }
+    query_terms = {
+        item for item in re.findall(r"[a-z0-9آ-ی]{3,}", _normalise_math_expression(prompt).casefold())
+        if item not in stop_words
+    }
+    if not query_terms:
+        return None
+
+    best_content = ""
+    best_score = 0.0
+    for item in learned or []:
+        content = str(item.get("content") or "").strip()
+        if not content:
+            continue
+        words = {
+            word for word in re.findall(r"[a-z0-9آ-ی]{3,}", content.casefold())
+            if word not in stop_words
+        }
+        overlap = query_terms.intersection(words)
+        if not overlap:
+            continue
+        score = len(overlap) / max(1, min(len(query_terms), 6))
+        if score > best_score:
+            best_score = score
+            best_content = content
+    if best_content and best_score >= 0.34:
+        return "🧠 پاسخ بر اساس دانش محلیِ تأییدشده:\n" + best_content[:1200]
+    return None
+
+
+def _local_light_reply(prompt: str, learned: list[dict] | None = None) -> str:
+    """Small deterministic fallback: fast replies, safe arithmetic, approved knowledge."""
+    try:
+        from response_router import route_message
+        mode, prepared = route_message(prompt)
+        if mode == "ready" and prepared:
+            return prepared
+    except Exception:
+        pass
+
+    calculation = _local_calculation(prompt)
+    if calculation:
+        return calculation
+    knowledge = _local_knowledge_reply(prompt, learned)
+    if knowledge:
+        return knowledge
+
+    return (
+        "⚡ فاکسی وارد حالت سبک شده تا پیام‌های چند گروه معطل نمانند. "
+        "برای این سؤال پاسخ مطمئنی در دانش محلی پیدا نکردم؛ سؤال را مشخص‌تر بنویس "
+        "یا کمی بعد دوباره صدايم کن تا با پردازش کامل بررسی‌اش کنم. 🦊"
+    )
+
 
 # Reuse one asynchronous HTTP connection pool for the whole process.
 _HTTP_CLIENT = httpx.AsyncClient(
@@ -69,6 +234,11 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
     if not AI_API_KEY or not AI_MODEL:
         raise RuntimeError("AI_NOT_CONFIGURED")
     try:
+        await asyncio.wait_for(_AI_SEMAPHORE.acquire(), timeout=_AI_QUEUE_WAIT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("AI_BUSY") from exc
+
+    try:
         response = await _http_client().post(
             AI_API_URL,
             json={"model": AI_MODEL, "messages": messages, "temperature": 0.7},
@@ -82,6 +252,8 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
         raise RuntimeError(f"AI_HTTP_{exc.response.status_code}") from exc
     except (httpx.RequestError, KeyError, IndexError, ValueError) as exc:
         raise RuntimeError(f"AI_REQUEST_FAILED: {type(exc).__name__}") from exc
+    finally:
+        _AI_SEMAPHORE.release()
 
 
 def _save_exchange(chat_id: str, user_id: int, prompt: str, reply: str) -> None:
@@ -160,7 +332,12 @@ async def classify_group_admin_request(prompt: str) -> dict | None:
         return None
 
 
-async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = "", *, group_mode: bool = False) -> str:
+async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = "", *, group_mode: bool = False, rate_checked: bool = False) -> str:
+    if not rate_checked:
+        allowed, notice = allow_ai_request(chat_id, user_id, group_mode=group_mode)
+        if not allowed:
+            return notice or ""
+
     # Database operations are blocking, so run them off the event loop and
     # fetch independent pieces of context concurrently.
     memories, history, shared_context = await asyncio.gather(
@@ -222,7 +399,22 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
     messages.extend(history)
     messages.append({"role": "user", "content": prompt[:3000]})
 
-    reply = await _chat_completion(messages)
+    quick_reply = _local_calculation(prompt) or _local_knowledge_reply(prompt, learned)
+    if quick_reply:
+        reply = quick_reply
+    else:
+        try:
+            reply = await _chat_completion(messages)
+        except RuntimeError as exc:
+            error_code = str(exc)
+            if error_code in {"AI_BUSY", "AI_NOT_CONFIGURED"} or error_code.startswith("AI_REQUEST_FAILED:"):
+                import logging
+                logging.getLogger("foxy_ai").info(
+                    "Using local lightweight response (reason=%s)", error_code.split(":", 1)[0]
+                )
+                reply = _local_light_reply(prompt, learned)
+            else:
+                raise
     # Persist history in a worker thread so database latency does not block
     # other incoming updates.
     await asyncio.to_thread(_save_exchange, chat_id, user_id, prompt, reply)

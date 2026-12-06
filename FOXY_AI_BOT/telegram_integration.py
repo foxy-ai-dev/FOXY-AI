@@ -31,12 +31,12 @@ from telegram.ext import (
     filters,
 )
 
-from ai_service import answer as ai_answer, classify_group_admin_request
+from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import route_message
+from response_router import extract_wake_prompt, route_message
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -144,29 +144,11 @@ async def _reply_long(message, text: str) -> None:
 
 
 async def _reply_prepared_with_thinking(message, final_text: str) -> None:
-    """Show a short progress bubble even when the local reply router is instant."""
-    status_message = None
-    try:
-        status_message = await message.reply_text("🧠✨ فاکسی داره فکر می‌کنه...")
-    except TelegramError as exc:
-        logger.info("Telegram quick-reply progress message unavailable (%s)", type(exc).__name__)
-
-    if status_message is not None:
-        await asyncio.sleep(0.45)
-        try:
-            await status_message.edit_text((final_text or "")[:3900], disable_web_page_preview=True)
-            return
-        except TelegramError as exc:
-            logger.info("Telegram quick-reply progress edit unavailable (%s)", type(exc).__name__)
-            try:
-                await status_message.delete()
-            except TelegramError:
-                pass
-
-    await _reply_long(message, final_text)
+    """Send an instant local response without a temporary thinking bubble."""
+    await message.reply_text(final_text)
 
 
-async def _run_ai(update: Update, prompt: str, *, search_context: str = "", group_mode: bool = False) -> None:
+async def _run_ai(update: Update, prompt: str, *, search_context: str = "", group_mode: bool = False, rate_checked: bool = False) -> None:
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
@@ -196,6 +178,7 @@ async def _run_ai(update: Update, prompt: str, *, search_context: str = "", grou
             prompt,
             search_context=search_context,
             group_mode=group_mode,
+            rate_checked=rate_checked,
         )
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
@@ -208,15 +191,23 @@ async def _run_ai(update: Update, prompt: str, *, search_context: str = "", grou
         final_text = "⚠️ پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
 
     final_text = (final_text or "پاسخی از سرویس هوش مصنوعی دریافت نشد.").strip()[:15000]
+    if not final_text:
+        if status_message is not None:
+            try:
+                await status_message.delete()
+            except TelegramError:
+                pass
+        return
+
     edited = False
     if status_message is not None:
         try:
-            await status_message.edit_text(final_text[:3900], disable_web_page_preview=True)
-            edited = True
+            await status_message.delete()
         except TelegramError as exc:
-            logger.warning("Telegram progress message edit failed (%s); sending a new reply", type(exc).__name__)
+            logger.info("Telegram thinking message deletion failed (%s); replacing it with the answer", type(exc).__name__)
             try:
-                await status_message.delete()
+                await status_message.edit_text(final_text[:3900], disable_web_page_preview=True)
+                edited = True
             except TelegramError:
                 pass
 
@@ -668,24 +659,18 @@ def _normalize_fa_text(value: str) -> str:
 
 
 def _extract_foxy_wake_prompt(text: str, message, context) -> str | None:
-    """Return the user's request only when they address FOXY in a group."""
-    normalized = _normalize_fa_text(text)
-    prefixes = (
-        r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])\s*[,،:؛.!؟-]*",
-        r"^\s*foxy(?:\s+ai)?(?=$|[\s,.:;!?-])\s*[,،,:؛.!؟-]*",
-        r"^\s*@foxyai_1bot(?=$|[\s،,:؛.!؟-])\s*[,،,:؛.!؟-]*",
-    )
-    for pattern in prefixes:
-        match = re.match(pattern, normalized, flags=re.IGNORECASE)
-        if match:
-            return normalized[match.end():].strip()
-
+    """Extract a request only when FOXY is explicitly addressed in a group."""
+    username = getattr(context.bot, "username", None)
     replied = getattr(message, "reply_to_message", None)
-    replied_user = getattr(replied, "from_user", None) if replied else None
+    replied_user = getattr(replied, "from_user", None) if replied is not None else None
     bot_id = getattr(context.bot, "id", None)
-    if replied_user and bot_id and getattr(replied_user, "id", None) == bot_id:
-        return normalized
-    return None
+    replied_to_bot = bool(
+        replied_user is not None
+        and bot_id is not None
+        and getattr(replied_user, "id", None) == bot_id
+    )
+    names = tuple(name for name in (username, "foxyai_1bot") if name)
+    return extract_wake_prompt(text, mention_names=names, replied_to_bot=replied_to_bot)
 
 
 async def _run_group_admin_intent(update: Update, context: ContextTypes.DEFAULT_TYPE, request: str) -> bool:
@@ -1137,34 +1122,32 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         if text.startswith("/"):
             return
-        # Installed group AI is proactive: every ordinary message is a prompt
-        # unless a group manager turns the speaker off.
         wake_prompt = _extract_foxy_wake_prompt(text, message, context)
-        if text.startswith("!"):
-            prompt = text[1:].strip()
-        else:
-            prompt = text if wake_prompt is None else wake_prompt
-        if wake_prompt is None and has_pending_challenge(_chat_key(chat.id)):
-            await message.reply_text(handle_challenge_answer(
-                _chat_key(chat.id), str(_telegram_user_key(user.id)),
-                user.full_name or user.username or str(user.id), text
-            ))
-            return
-        if prompt is None:
-            return
-        if has_active_group_game(_chat_key(chat.id)):
-            game_reply = answer_group_game(
-                _chat_key(chat.id), user.id, user.full_name or user.username or str(user.id), text
-            )
-            if game_reply:
-                await message.reply_text(game_reply)
+        if wake_prompt is None:
+            # Group games still accept guesses, but ordinary chat stays silent.
+            if has_pending_challenge(_chat_key(chat.id)):
+                await message.reply_text(handle_challenge_answer(
+                    _chat_key(chat.id), str(_telegram_user_key(user.id)),
+                    user.full_name or user.username or str(user.id), text
+                ))
                 return
-        if not prompt:
-            await message.reply_text("جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.")
+            if has_active_group_game(_chat_key(chat.id)):
+                game_reply = answer_group_game(
+                    _chat_key(chat.id), user.id, user.full_name or user.username or str(user.id), text
+                )
+                if game_reply:
+                    await message.reply_text(game_reply)
             return
 
+        prompt = wake_prompt or "سلام"
         settings = get_group_settings(_chat_key(chat.id))
         if not int(settings.get("speaker_enabled", 1)):
+            return
+
+        allowed, notice = allow_ai_request(_chat_key(chat.id), _telegram_user_key(user.id), group_mode=True)
+        if not allowed:
+            if notice:
+                await message.reply_text(notice)
             return
 
         try:
@@ -1182,7 +1165,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _reply_prepared_with_thinking(message, prepared)
             logger.info("Telegram fast reply selected: mode=prepared group=true")
             return
-        await _run_ai(update, prompt, group_mode=True)
+        await _run_ai(update, prompt, group_mode=True, rate_checked=True)
         return
 
     if chat.type == ChatType.PRIVATE:

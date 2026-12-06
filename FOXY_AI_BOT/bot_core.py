@@ -12,7 +12,7 @@ import httpx
 from collections import defaultdict, deque
 from typing import Any
 
-from ai_service import answer as ai_answer
+from ai_service import answer as ai_answer, allow_ai_request
 from jokes import get_joke
 from search_service import search as web_search
 from settings import OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
@@ -22,7 +22,7 @@ from mini_game import (
 )
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
-from response_router import route_message
+from response_router import extract_wake_prompt, route_message
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
     match_locked_message, parse_lock_instruction, persian_date_text, tehran_time_text,
@@ -114,23 +114,7 @@ def _is_group(message: Any) -> bool:
 
 
 async def _reply_prepared_with_thinking(message: Any, final_text: str) -> None:
-    """Show the same brief thinking bubble for instant and AI-generated replies."""
-    status_message = None
-    try:
-        status_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
-    except Exception as exc:
-        logger.info("Prepared-reply progress message unavailable (%s)", type(exc).__name__)
-
-    if status_message is not None:
-        # Keep even an instant greeting visible long enough to be noticed.
-        await asyncio.sleep(0.45)
-        try:
-            finish_mode = await _finish_thinking_message(message, status_message, final_text)
-            if finish_mode == "edited":
-                return
-        except Exception as exc:
-            logger.info("Prepared-reply progress update unavailable (%s)", type(exc).__name__)
-
+    """Send an already-prepared local answer without creating a progress bubble."""
     await message.reply(final_text)
 
 
@@ -151,7 +135,7 @@ async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int)
     except Exception as exc:
         logger.warning("Could not send group thinking status: %r", exc)
     try:
-        answer_text = await ai_answer(chat_id, user_id, prompt, group_mode=True)
+        answer_text = await ai_answer(chat_id, user_id, prompt, group_mode=True, rate_checked=True)
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
             answer_text = "قابلیت هوش مصنوعی هنوز تنظیم نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
@@ -162,7 +146,11 @@ async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int)
         logger.exception("Unexpected group AI error: %r", exc)
         answer_text = "⚠️ پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
 
-    answer_text = (answer_text or "پاسخی برای نمایش وجود ندارد.")[:3800]
+    if not answer_text:
+        if status_message is not None:
+            await _finish_thinking_message(message, status_message, "")
+        return
+    answer_text = answer_text[:3800]
     if status_message is not None:
         try:
             finish_mode = await _finish_thinking_message(message, status_message, answer_text)
@@ -488,38 +476,12 @@ def _message_ids(source_message: Any, sent_message: Any) -> tuple[str, int | Non
 
 
 async def _finish_thinking_message(source_message: Any, sent_message: Any, final_text: str) -> str:
-    """Remove the temporary status. If deletion is rejected, edit it into the final answer.
-
-    This is deliberately limited to the message returned by our own reply() call.
-    The user's original message is never modified or deleted.
-    """
+    """Delete only the temporary message created by FOXY; never edit it into an answer."""
     if sent_message is None:
         logger.warning("Thinking message was not returned by message.reply()")
         return "failed"
 
     chat_id, message_id = _message_ids(source_message, sent_message)
-    logger.info(
-        "Finishing temporary status message (chat_id_available=%s, message_id=%s)",
-        bool(chat_id), message_id,
-    )
-
-    # First try the documented Bot API deleteMessage endpoint.
-    if chat_id and message_id is not None:
-        try:
-            result = await bot.delete_message(chat_id, message_id)
-            if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
-                logger.info("Temporary thinking message deleted through deleteMessage")
-                return "deleted"
-            logger.warning("deleteMessage returned an unsuccessful result: %r", result)
-        except Exception as exc:
-            logger.warning("deleteMessage failed for temporary message %s: %r", message_id, exc)
-    else:
-        logger.warning(
-            "Cannot call deleteMessage: chat_id_available=%s, message_id=%r",
-            bool(chat_id), message_id,
-        )
-
-    # Try the Message object's documented delete() method as a compatibility fallback.
     delete_method = getattr(sent_message, "delete", None)
     if callable(delete_method):
         try:
@@ -527,36 +489,20 @@ async def _finish_thinking_message(source_message: Any, sent_message: Any, final
             if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
                 logger.info("Temporary thinking message deleted through Message.delete()")
                 return "deleted"
-            logger.warning("Message.delete() returned an unsuccessful result: %r", result)
         except Exception as exc:
-            logger.warning("Message.delete() failed for temporary message %s: %r", message_id, exc)
-
-    # Some Soroush Plus deployments may reject deletion of a bot message in a chat.
-    # Editing it removes the visible 'thinking' text without leaving an extra bubble.
-    edit_method = getattr(sent_message, "edit_text", None)
-    if callable(edit_method):
-        try:
-            result = await edit_method(final_text)
-            if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
-                logger.info("Temporary thinking message replaced with final answer via Message.edit_text()")
-                return "edited"
-            logger.warning("Message.edit_text() returned an unsuccessful result: %r", result)
-        except Exception as exc:
-            logger.warning("Message.edit_text() fallback failed: %r", exc)
+            logger.info("Message.delete() failed for temporary message %s (%s)", message_id, type(exc).__name__)
 
     if chat_id and message_id is not None:
         try:
-            result = await bot.edit_message_text(final_text, chat_id=chat_id, message_id=message_id)
+            result = await bot.delete_message(chat_id, message_id)
             if result is not False and not (isinstance(result, dict) and result.get("ok") is False):
-                logger.info("Temporary thinking message replaced through editMessageText")
-                return "edited"
-            logger.warning("editMessageText returned an unsuccessful result: %r", result)
+                logger.info("Temporary thinking message deleted through deleteMessage")
+                return "deleted"
         except Exception as exc:
-            logger.warning("editMessageText fallback failed for message %s: %r", message_id, exc)
+            logger.info("deleteMessage failed for temporary message %s (%s)", message_id, type(exc).__name__)
 
     logger.error(
-        "Could not delete or replace temporary thinking message (chat_id_available=%s, message_id=%r). "
-        "The caller will send the final answer separately.",
+        "Could not delete temporary thinking message (chat_id_available=%s, message_id=%r)",
         bool(chat_id), message_id,
     )
     return "failed"
@@ -2913,10 +2859,31 @@ async def catch_all(message):
             return
         if not bool(settings.get("speaker_enabled", 1)):
             return
-        prompt = text[1:].strip() if text.startswith("!") else text
-        if not prompt:
-            await message.reply("بعد از ! متن سؤال را بنویس.")
+
+        replied = getattr(message, "reply_to_message", None)
+        replied_user = getattr(replied, "from_user", None) if replied is not None else None
+        account_id = getattr(message, "account_id", None)
+        replied_to_foxy = bool(
+            replied_user is not None
+            and account_id is not None
+            and str(getattr(replied_user, "id", "")) == str(account_id)
+        )
+        prompt = extract_wake_prompt(
+            text,
+            mention_names=("foxy",),
+            replied_to_bot=replied_to_foxy,
+        )
+        if prompt is None:
             return
+        if not prompt:
+            prompt = "سلام"
+
+        allowed, notice = allow_ai_request(chat_id, user_id, group_mode=True)
+        if not allowed:
+            if notice:
+                await message.reply(notice)
+            return
+
         await _reply_group_ai(message, prompt, chat_id, user_id)
         return
     # Persian menu labels are available in private chat too; all slash commands

@@ -21,12 +21,12 @@ from typing import Any
 
 import httpx
 
-from ai_service import answer as ai_answer, classify_group_admin_request
+from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import route_message
+from response_router import extract_wake_prompt, route_message
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -427,27 +427,7 @@ class RubikaClient:
     async def _reply_prepared_with_thinking(
         self, chat_id: str, message_id: str | None, final_text: str
     ) -> None:
-        """Show the progress bubble for instant local replies as well as AI replies."""
-        status_id = None
-        try:
-            status_id = await self.send_message(
-                chat_id, "🧠✨ فاکسی داره فکر می‌کنه...", message_id
-            )
-        except Exception as exc:
-            logger.info("Rubika quick-reply progress message unavailable (%s)", type(exc).__name__)
-
-        if status_id:
-            await asyncio.sleep(0.45)
-            try:
-                await self.edit_message(chat_id, status_id, final_text)
-                return
-            except Exception as exc:
-                logger.info("Rubika quick-reply progress edit unavailable (%s)", type(exc).__name__)
-                try:
-                    await self.delete_message(chat_id, status_id)
-                except Exception:
-                    pass
-
+        """Send an instant local response without a temporary progress bubble."""
         await self._reply_long(chat_id, final_text, message_id)
 
     async def _run_ai(
@@ -459,6 +439,7 @@ class RubikaClient:
         *,
         search_context: str = "",
         group_mode: bool = False,
+        rate_checked: bool = False,
     ) -> None:
         if not prompt.strip():
             await self.send_message(chat_id, "سؤالت را بعد از دستور بنویس. مثال: /ask چرا آسمان آبی است؟", message_id)
@@ -476,6 +457,7 @@ class RubikaClient:
                 prompt,
                 search_context=search_context,
                 group_mode=group_mode,
+                rate_checked=rate_checked,
             )
         except RuntimeError as exc:
             if str(exc) == "AI_NOT_CONFIGURED":
@@ -486,17 +468,23 @@ class RubikaClient:
         except Exception as exc:
             logger.exception("Unexpected Rubika AI error (%s)", type(exc).__name__)
             final = "⚠️ پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
-        final = (final or "پاسخی از سرویس هوش مصنوعی دریافت نشد.").strip()
+        final = (final or "").strip()
+        if not final:
+            if status_id:
+                try:
+                    await self.delete_message(chat_id, status_id)
+                except Exception:
+                    pass
+            return
         edited = False
         if status_id:
             try:
-                first_chunk = final[:_MAX_TEXT]
-                await self.edit_message(chat_id, status_id, first_chunk)
-                edited = True
+                await self.delete_message(chat_id, status_id)
             except Exception as exc:
-                logger.info("Rubika AI status edit unavailable (%s)", type(exc).__name__)
+                logger.info("Rubika thinking-message deletion unavailable (%s); replacing it", type(exc).__name__)
                 try:
-                    await self.delete_message(chat_id, status_id)
+                    await self.edit_message(chat_id, status_id, final[:_MAX_TEXT])
+                    edited = True
                 except Exception:
                     pass
         if not edited:
@@ -2116,14 +2104,16 @@ class RubikaClient:
                 return
             if edited:
                 return
-            bang_addressed = text.startswith("!")
-            foxy_addressed = bang_addressed or bool(re.match(
-                r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])",
-                _normalise_text(text),
-            )) or bool(self._bot_username and "@" + self._bot_username in text)
             reply_to_id = _reply_target_id(message)
-            if reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set()):
-                foxy_addressed = True
+            replied_to_foxy = bool(
+                reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set())
+            )
+            wake_prompt = extract_wake_prompt(
+                text,
+                mention_names=(self._bot_username,) if self._bot_username else (),
+                replied_to_bot=replied_to_foxy,
+            )
+            foxy_addressed = wake_prompt is not None
             if text and not foxy_addressed and has_pending_challenge(_group_key(chat_id)):
                 sender_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
                 reply = handle_challenge_answer(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, text)
@@ -2172,25 +2162,16 @@ class RubikaClient:
                 if game_reply:
                     await self.send_message(chat_id, game_reply, message_id)
                     return
-            if not settings.get("speaker_enabled", 1):
+            if not settings.get("speaker_enabled", 1) or wake_prompt is None:
                 return
-            bang_addressed = text.startswith("!")
-            prompt = text[1:].strip() if bang_addressed else text
-            normal = _normalise_text(text)
-            foxy_prefix = re.match(r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])\s*[,،:؛.!؟-]*", normal)
-            if foxy_prefix:
-                prompt = normal[foxy_prefix.end():].strip()
-            elif self._bot_username:
-                mention = re.match(r"^\s*@" + re.escape(self._bot_username) + r"(?=$|\s|[,:،])\s*[,،:؛.!؟-]*", text, flags=re.IGNORECASE)
-                if mention:
-                    prompt = text[mention.end():].strip()
-            reply_to_id = _reply_target_id(message)
-            if not prompt and reply_to_id and reply_to_id in _BOT_MESSAGE_IDS.get(chat_id, set()):
-                prompt = text
-            if prompt is None:
-                return
-            if not prompt:
-                await self.send_message(chat_id, "جانم؟ 🦊 بگو چه کمکی از دستم برمی‌آید.", message_id)
+
+            prompt = wake_prompt or "سلام"
+            allowed, notice = allow_ai_request(
+                _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+            )
+            if not allowed:
+                if notice:
+                    await self.send_message(chat_id, notice, message_id)
                 return
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
@@ -2201,7 +2182,9 @@ class RubikaClient:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=true")
                 return
-            await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
+            await self._run_ai(
+                chat_id, sender_id, message_id, prompt, group_mode=True, rate_checked=True
+            )
             return
 
         if is_private and command == "/myid":

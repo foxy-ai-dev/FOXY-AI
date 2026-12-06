@@ -44,6 +44,10 @@ jobs:
       - name: Fast response router smoke test
         working-directory: FOXY_AI_BOT
         run: python response_router_smoke.py
+ 
+      - name: Local AI reasoning and anti-spam smoke test
+        working-directory: FOXY_AI_BOT
+        run: python ai_service_smoke.py
 
       - name: Local Soroush browser-login panel smoke test
         working-directory: FOXY_AI_BOT
@@ -316,7 +320,9 @@ jobs:
               ti._moderate_group_message = AsyncMock(return_value=False)
               ti._run_ai = AsyncMock()
               original_admin_intent = ti._run_group_admin_intent
+              original_rate_guard = ti.allow_ai_request
               ti._run_group_admin_intent = AsyncMock(return_value=False)
+              ti.allow_ai_request = lambda *args, **kwargs: (True, None)
               user = SimpleNamespace(id=42, is_bot=False)
               chat = SimpleNamespace(id=-100123456789, type=ChatType.GROUP)
               bot = SimpleNamespace(username="foxyai_1bot", id=99)
@@ -327,30 +333,38 @@ jobs:
               await ti.text_chat(plain_update, SimpleNamespace(bot=bot))
               assert ti._run_ai.await_count == 0, "uninstalled groups must stay silent"
 
-              # After installation, every ordinary message reaches AI without a wake word.
+              # After installation, ordinary messages are moderation-only and never reach AI.
               set_group_setting(ti._chat_key(chat.id), "group_installed", 1)
               set_group_setting(ti._chat_key(chat.id), "speaker_enabled", 1)
               await ti.text_chat(plain_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 1
-              assert ti._run_ai.await_args.args == (plain_update, "سلام گروه")
-              assert ti._run_ai.await_args.kwargs == {"group_mode": True}
+              assert ti._run_ai.await_count == 0, "ordinary group messages must not trigger FOXY"
 
               wake_message = SimpleNamespace(text="فاکسی، امروز چه خبره؟", caption=None, reply_to_message=None)
               wake_update = SimpleNamespace(effective_message=wake_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(wake_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 2
+              assert ti._run_ai.await_count == 1
               assert ti._run_ai.await_args.args == (wake_update, "امروز چه خبره؟")
-              assert ti._run_ai.await_args.kwargs == {"group_mode": True}
+              assert ti._run_ai.await_args.kwargs == {"group_mode": True, "rate_checked": True}
 
               caption_message = SimpleNamespace(text=None, caption="@foxyai_1bot این عکس چیه؟", reply_to_message=None)
               caption_update = SimpleNamespace(effective_message=caption_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(caption_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 3
+              assert ti._run_ai.await_count == 2
               assert ti._run_ai.await_args.args == (caption_update, "این عکس چیه؟")
+
+              reply_message = SimpleNamespace(
+                  text="این مورد رو هم بررسی کن",
+                  caption=None,
+                  reply_to_message=SimpleNamespace(from_user=SimpleNamespace(id=99)),
+              )
+              reply_update = SimpleNamespace(effective_message=reply_message, effective_user=user, effective_chat=chat)
+              await ti.text_chat(reply_update, SimpleNamespace(bot=bot))
+              assert ti._run_ai.await_count == 3
+              assert ti._run_ai.await_args.args == (reply_update, "این مورد رو هم بررسی کن")
 
               # Turning off the group speaker must stop AI replies.
               set_group_setting(ti._chat_key(chat.id), "speaker_enabled", 0)
-              off_message = SimpleNamespace(text="این پیام نباید به هوش مصنوعی برود", caption=None, reply_to_message=None)
+              off_message = SimpleNamespace(text="فاکسی این پیام نباید پاسخ بگیرد", caption=None, reply_to_message=None)
               off_update = SimpleNamespace(effective_message=off_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(off_update, SimpleNamespace(bot=bot))
               assert ti._run_ai.await_count == 3
@@ -362,6 +376,7 @@ jobs:
               await ti.text_chat(wake_only_update, SimpleNamespace(bot=bot))
               wake_only.reply_text.assert_awaited_once()
               assert ti._run_ai.await_count == 3
+              ti.allow_ai_request = original_rate_guard
 
           async def verify_status_command():
               message = SimpleNamespace(reply_text=AsyncMock())
@@ -816,12 +831,11 @@ jobs:
               })
               client._run_ai.assert_not_awaited()
               client.send_message.assert_awaited_once()
-              assert "فکر می‌کنه" in client.send_message.await_args.args[1]
-              client.edit_message.assert_awaited_once()
-              assert client.edit_message.await_args.args[0:2] == ("rubika-private-1", "foxy-progress")
-              greeting_reply = client.edit_message.await_args.args[2]
+              greeting_reply = client.send_message.await_args.args[1]
               assert greeting_reply.startswith(("سلام!", "درود!"))
               assert "راهنما" in greeting_reply
+              client.edit_message.assert_not_awaited()
+              client.delete_message.assert_not_awaited()
 
               await client.process_update({
                   "update": {
