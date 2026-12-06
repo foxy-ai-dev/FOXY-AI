@@ -673,7 +673,9 @@ jobs:
           assert "can_read_all_group_messages" in web_source
           assert "classify_group_admin_request" in Path("telegram_integration.py").read_text(encoding="utf-8")
           assert "can_join_groups" in web_source
-          assert "_remove_legacy_soroush_webhook" in web_source
+          assert "_remove_legacy_soroush_webhook" not in web_source
+          assert 'os.getenv("BOT_TOKEN"' not in web_source
+          assert "attapy" not in web_source
           assert 'allowed_updates=["message", "my_chat_member"]' in web_source
           assert 'telemetry={"tracing": False, "metrics": False, "logs": False}' in web_source
           assert "fastapi>=0.143,<1" in requirements_source

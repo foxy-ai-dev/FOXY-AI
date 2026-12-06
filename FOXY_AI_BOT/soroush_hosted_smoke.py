@@ -37,7 +37,9 @@ for route in (
 
 assert "install_hosted_userbot(app)" in web
 assert "hosted_userbot_manager.status()" in web
-assert "_remove_legacy_soroush_webhook" in web
+assert "_remove_legacy_soroush_webhook" not in web
+assert 'os.getenv("BOT_TOKEN"' not in web
+assert "attapy" not in web
 assert '@app.post("/hook/{secret}")' not in web
 assert "_dispatch_soroush_update" not in web
 assert "from bot_core import bot" not in web
