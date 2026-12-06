@@ -1,8 +1,4 @@
-"""Filter empty/noise messages and route substantive chat to the configured AI.
-
-FOXY no longer returns prepared local answers: ordinary addressed messages use
-the AI provider so the user does not receive a reduced/lightweight response.
-"""
+"""Route greetings locally and send AI requests only after the explicit FOXY trigger."""
 from __future__ import annotations
 
 import random
@@ -62,6 +58,7 @@ _ALIASES = {
         "خداحافظ", "فعلا", "فعلاً", "بای", "خدانگهدار",
     },
     "identity": {
+        "فاکسی", "فاکسی جان", "foxy", "foxy ai",
         "تو کی هستی", "تو چی هستی", "اسمت چیه", "اسم تو چیه",
         "فاکسی کیه", "کیه", "خودتو معرفی کن",
     },
@@ -87,6 +84,8 @@ def _normalize(text: str) -> str:
     value = value.casefold()
     value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
     value = " ".join(value.split())
+    if value in {"فاکسی", "فاکسی جان", "foxy", "foxy ai"}:
+        return "فاکسی"
     # «فاکسی سلام» and «فاکسی جان، سلام» are the same intent as «سلام».
     value = re.sub(r"^(?:فاکسی(?:\s+جان)?|@?foxy)\s*", "", value)
     return " ".join(value.split())
@@ -105,7 +104,7 @@ def route_message(text: str) -> tuple[str, str | None]:
 
     for category, aliases in _ALIASES.items():
         if normalized in aliases:
-            return "think", None
+            return "ready", random.choice(_READY_RESPONSES.get(category, ("سلام! 🦊",)))
 
     if re.fullmatch(r"(?:خ{2,}|ه{3,}|هه+)", normalized):
         return "think", None
@@ -118,7 +117,47 @@ def route_message(text: str) -> tuple[str, str | None]:
     if len(normalized) <= 1 or re.fullmatch(r"\d+", normalized):
         return "ignore", None
 
-    return "think", None
+    return "ignore", None
+
+
+def extract_ai_prompt(text: str) -> str | None:
+    """Return a question after «فاکسی هوش مصنوعی», or None when not triggered."""
+    original = str(text or "")
+    lookup = original.translate(str.maketrans({
+        "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+        "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
+    })).replace("\\u200c", " ").casefold()
+    pattern = re.compile(
+        r"^\\s*فاکسی(?:\\s+جان)?[\\s،,:؛.!؟-]*هوش[\\s]+مصنوعی"
+        r"(?=$|[\\s:،؛.!؟-])(?:[\\s:،؛.!؟-]+)?",
+        re.IGNORECASE,
+    )
+    match = pattern.match(lookup)
+    if not match:
+        return None
+    return original[match.end():].strip(" \\t\\r\\n،,:؛.!؟-")
+
+
+def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
+    """Start an explicit AI request or consume that sender's one-shot follow-up."""
+    from storage import clear_pending_ai, consume_pending_ai, set_pending_ai
+
+    prompt = extract_ai_prompt(text)
+    if prompt is not None:
+        clear_pending_ai(platform, chat_id, user_id)
+        if prompt.strip():
+            return "run", prompt.strip()
+        set_pending_ai(platform, chat_id, user_id, ttl_seconds=600)
+        return "armed", None
+
+    if consume_pending_ai(platform, chat_id, user_id):
+        follow_up = str(text or "").strip()
+        if follow_up:
+            return "run", follow_up
+        set_pending_ai(platform, chat_id, user_id, ttl_seconds=600)
+        return "armed", None
+    return "none", None
+
 
 def extract_wake_prompt(
     text: str,
