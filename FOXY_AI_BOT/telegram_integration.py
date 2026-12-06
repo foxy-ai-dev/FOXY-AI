@@ -2742,6 +2742,7 @@ def build_telegram_application() -> Application | None:
         ("pollresults", group_poll_results),
         ("pollclose", group_poll_close),
         ("profile", group_profile_command),
+        ("rank", group_rank),
         ("idea", group_idea_command),
         ("ideas", group_ideas_command),
         ("ideadone", group_idea_done_command),
