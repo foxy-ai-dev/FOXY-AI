@@ -1002,6 +1002,8 @@ class RubikaClient:
         self, command: str, chat_id: str, sender_id: str,
         message: dict[str, Any], args: str,
     ) -> bool:
+        if command not in {"/special", "/unspecial", "/exempt", "/unexempt"}:
+            return False
         message_id = str(message.get("message_id") or "")
         if command in {"/special", "/unspecial"}:
             if not await self._is_group_local_owner(chat_id, sender_id):
@@ -1040,6 +1042,11 @@ class RubikaClient:
         self, command: str, chat_id: str, sender_id: str,
         message: dict[str, Any], args: str,
     ) -> bool:
+        if command not in {
+            "/setnickname", "/setoriginal", "/removenickname", "/removeoriginal",
+            "/nickname", "/original",
+        }:
+            return False
         message_id = str(message.get("message_id") or "")
         if command in {"/setnickname", "/setoriginal", "/removenickname", "/removeoriginal"}:
             if not await self._require_group_admin(chat_id, sender_id, message_id):
@@ -1087,6 +1094,8 @@ class RubikaClient:
         self, command: str, chat_id: str, sender_id: str,
         message: dict[str, Any],
     ) -> bool:
+        if command not in {"/ownertransfer", "/acceptowner"}:
+            return False
         message_id = str(message.get("message_id") or "")
         group_key = _group_key(chat_id)
         if command == "/ownertransfer":
@@ -2092,6 +2101,7 @@ class RubikaClient:
                 return
             if edited:
                 return
+            bang_addressed = text.startswith("!")
             foxy_addressed = bang_addressed or bool(re.match(
                 r"^\s*فاکسی(?:\s+جان)?(?=$|[\s،,:؛.!؟-])",
                 _normalise_text(text),
@@ -2338,6 +2348,13 @@ class RubikaClient:
                 else start_group_word_game(_group_key(chat_id))
             )
             await self.send_message(chat_id, reply, str(message.get("message_id") or ""))
+            return
+        if command in {"/voicecall", "/endvoicecall"}:
+            await self.send_message(
+                chat_id,
+                "ℹ️ Bot API روبیکا در نسخهٔ فعلی امکان شروع یا پایان ویس‌کال گروهی را برای ربات فراهم نمی‌کند؛ تماس را از خود برنامهٔ روبیکا مدیریت کن.",
+                str(message.get("message_id") or ""),
+            )
             return
         if command == "/speaker":
             if await self._require_group_admin(chat_id, sender_id, str(message.get("message_id") or "")):
