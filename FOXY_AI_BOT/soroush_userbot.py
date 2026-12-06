@@ -117,19 +117,49 @@ async def _answer_message(
         logger.info("Local fast response selected (group=%s)", group_mode)
         return
 
+    started_at = asyncio.get_running_loop().time()
+    status_message = None
+    # Match the Telegram and Rubika experience: show a progress reply while
+    # the shared AI engine is generating the answer. Failure to send/edit this
+    # status must never prevent the actual AI response.
+    try:
+        status_message = await event.reply("🤔 در حال فکر کردن...")
+    except Exception as exc:
+        logger.info("Soroush progress message unavailable (%s); continuing", type(exc).__name__)
+
     async with AI_SEMAPHORE:
         try:
             answer = await ai_answer(chat_id, user_id, prompt, group_mode=group_mode)
         except RuntimeError as exc:
             if str(exc) == "AI_NOT_CONFIGURED":
-                answer = "هوش مصنوعی تنظیم نشده است. در فایل .env مقدارهای AI_API_KEY و AI_MODEL را وارد کن."
+                answer = "هوش مصنوعی تنظیم نشده است. در تنظیمات سرور مقدارهای AI_API_KEY و AI_MODEL را بررسی کن."
             else:
                 logger.warning("AI request failed (%s)", str(exc)[:80])
                 answer = "فعلاً نتوانستم پاسخ را آماده کنم. کمی بعد دوباره امتحان کن."
         except Exception as exc:
             logger.exception("Unexpected AI response error: %s", type(exc).__name__)
             answer = "پردازش پیام کامل نشد. لطفاً دوباره تلاش کن."
-    await _reply(event, answer)
+
+    answer = (answer or "پاسخی از سرویس هوش مصنوعی دریافت نشد.").strip()
+    edited = False
+    if status_message is not None:
+        try:
+            await status_message.edit(answer[:MAX_REPLY_LENGTH])
+            edited = True
+        except Exception as exc:
+            logger.info("Soroush progress edit unavailable (%s); sending final reply", type(exc).__name__)
+            try:
+                await status_message.delete()
+            except Exception:
+                pass
+
+    if not edited:
+        await _reply(event, answer)
+    elif len(answer) > MAX_REPLY_LENGTH:
+        await _reply(event, answer[MAX_REPLY_LENGTH:])
+
+    elapsed = asyncio.get_running_loop().time() - started_at
+    logger.info("Soroush AI response completed (group=%s elapsed_seconds=%.2f)", group_mode, elapsed)
 
 
 async def _handle_private_message(event: Any, chat_id: str, user_id: int, text: str) -> None:
