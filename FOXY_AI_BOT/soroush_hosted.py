@@ -511,14 +511,19 @@ class HostedUserBot:
         try:
             _fernet()
             stage = "authenticate_account"
-            authorized = await client.start(
+            # SplusLib 2.1.0's wrapper returns is_user_authorized() without
+            # awaiting it. Call the underlying documented start coroutine and
+            # explicitly await the authorization check to avoid a false-positive
+            # "connected" state.
+            await client._client.start(
                 phone=phone,
                 password=get_password,
                 code_callback=get_code,
                 max_attempts=5,
             )
-            if not authorized:
+            if not await client._client.is_user_authorized():
                 raise RuntimeError("Soroush did not authorize the personal account")
+            client._started = True
 
             stage = "read_account_identity"
             me = await client.get_me()

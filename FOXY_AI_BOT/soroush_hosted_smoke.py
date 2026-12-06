@@ -25,7 +25,8 @@ for item in (
     "foxy_soroush_userbot_session", "secure=True", "httponly=True",
     'samesite="strict"', "require_origin=True", "PRAGMA integrity_check",
     "max_attempts=5", "_connection_supervisor", "encrypt_and_save_session",
-    "await client.start(", "reconnect_count", "last_event_at",
+    "await client._client.start(", "await client._client.is_user_authorized()",
+    "reconnect_count", "last_event_at",
 ):
     assert item in hosted, f"Missing required security feature: {item}"
 
