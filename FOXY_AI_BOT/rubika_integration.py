@@ -28,6 +28,10 @@ from mini_game import start_group_number_game, start_group_word_game, answer_gro
 from persian_commands import resolve_persian_command
 from response_router import route_message
 from search_service import search as web_search
+from group_controls import (
+    LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
+    normalize_group_text, is_suspicious_hang_code,
+)
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
@@ -84,6 +88,7 @@ _RECENT_MESSAGES: dict[tuple[str, str], dict[str, Any]] = {}
 _RECENT_ORDER: dict[str, deque[str]] = defaultdict(deque)
 _RECENT_LIMIT = 500
 _BOT_MESSAGE_IDS: dict[str, set[str]] = defaultdict(set)
+_PENDING_GROUP_OWNER_TRANSFERS: dict[str, tuple[str, float]] = {}
 
 
 def _stable_user_id(platform_user_id: str) -> int:
@@ -1403,10 +1408,15 @@ class RubikaClient:
                 record_group_user_message(chat_key, _stable_user_id(sender_id))
             except Exception as exc:
                 logger.warning("Rubika group stats update failed (%s)", type(exc).__name__)
-        if _is_admin(sender_id):
-            return False
         settings = _safe_json_settings(chat_key)
-        if sender_id in {str(item) for item in settings.get("exempt_users", [])}:
+        special_users = {str(item) for item in settings.get("special_users", [])}
+        exempt_users = {str(item) for item in settings.get("exempt_users", [])}
+        if (
+            _is_admin(sender_id)
+            or is_group_manager(chat_key, sender_id)
+            or sender_id in special_users
+            or sender_id in exempt_users
+        ):
             return False
 
         raw_text = str(message.get("text") or message.get("caption") or "").strip()
@@ -1451,34 +1461,33 @@ class RubikaClient:
                 set_group_setting(chat_key, "soft_mutes", json.dumps(soft_mutes, ensure_ascii=False))
 
         locked_types = {str(item) for item in settings.get("locked_types", [])}
-        if not reason and locked_types.intersection({"all", "group"}):
-            reason = "soft_group_lock"
-        if not reason and "text" in locked_types and raw_text:
-            reason = "lock_text"
-        if not reason and media_type and media_type in locked_types:
-            reason = f"lock_{media_type}"
-        if not reason and "link" in locked_types and _GROUP_LINK_RE.search(raw_text):
-            reason = "lock_link"
-        if not reason and "english" in locked_types and _ENGLISH_RE.search(raw_text):
-            reason = "lock_english"
-        if not reason and "phone" in locked_types and _PHONE_RE.search(raw_text):
-            reason = "lock_phone"
-        if not reason and "hashtag" in locked_types and "#" in raw_text:
-            reason = "lock_hashtag"
-        if not reason and "numbers" in locked_types and re.search(r"(?<!\w)\d+(?!\w)", raw_text):
-            reason = "lock_numbers"
-        if not reason and "forward" in locked_types and message.get("forwarded_from"):
-            reason = "lock_forward"
-        if not reason and "reply" in locked_types and message.get("reply_to_message_id"):
-            reason = "lock_reply"
-        if not reason and "poll" in locked_types and message.get("poll"):
-            reason = "lock_poll"
-        if not reason and "code" in locked_types and ("```" in raw_text or "`" in raw_text):
-            reason = "lock_code"
-        if not reason and "emoji" in locked_types and re.search(r"[\U0001F300-\U0001FAFF]", raw_text):
-            reason = "lock_emoji"
+        lock_reason = match_locked_message(
+            locked_types,
+            raw_text,
+            media_types={media_type} if media_type else set(),
+            is_reply=bool(message.get("reply_to_message_id")),
+            is_forward=bool(message.get("forwarded_from") or message.get("forwarded_message")),
+            is_edit=bool(message.get("is_edited") or message.get("edit_date")),
+            is_poll=bool(message.get("poll")),
+            bad_words=[item.strip() for item in str(settings.get("bad_words") or "").splitlines() if item.strip()],
+        )
+        if not reason and lock_reason:
+            reason = "lock_" + str(lock_reason)
+        if not reason and "hang_code" in locked_types and is_suspicious_hang_code(raw_text):
+            reason = "lock_hang_code"
         if not reason and settings.get("antilink") and _GROUP_LINK_RE.search(raw_text):
             reason = "antilink"
+        if not reason and settings.get("link_warn") and _GROUP_LINK_RE.search(raw_text):
+            count = add_warning(chat_key, _stable_user_id(sender_id))
+            log_action(chat_key, None, _stable_user_id(sender_id), "link-warning")
+            if count >= WARNING_LIMIT:
+                reason = "link-warning-limit"
+            else:
+                warning_text = f"⚠️ لینک مجاز نیست؛ اخطار {count}/{WARNING_LIMIT} ثبت شد."
+                try:
+                    await self.send_message(chat_id, warning_text, str(message.get("message_id") or ""))
+                except Exception:
+                    pass
         if not reason and settings.get("antispam"):
             key = (chat_id, sender_id)
             now = time.monotonic()
@@ -1510,9 +1519,24 @@ class RubikaClient:
         try:
             if message_id:
                 await self.delete_message(chat_id, message_id)
-            log_action(chat_key, None, _stable_user_id(sender_id), f"{reason}-delete")
         except Exception as exc:
             logger.info("Rubika moderation delete failed for %s (%s)", reason, type(exc).__name__)
+
+        should_ban = reason.startswith("lock_") or reason in {"antilink", "link-warning-limit"}
+        action_taken = "delete"
+        if should_ban:
+            try:
+                await self.ban_user(chat_id, sender_id)
+                action_taken = "delete-and-ban"
+            except Exception as exc:
+                logger.info("Rubika automatic ban unavailable (%s); applying local mute", type(exc).__name__)
+                mutes = settings.get("soft_mutes", {})
+                if not isinstance(mutes, dict):
+                    mutes = {}
+                mutes[sender_id] = int(time.time()) + 3600
+                set_group_setting(chat_key, "soft_mutes", json.dumps(mutes, ensure_ascii=False))
+                action_taken = "delete-and-soft-mute"
+        log_action(chat_key, None, _stable_user_id(sender_id), f"{reason}-{action_taken}")
         return True
 
     async def _natural_admin_intent(
