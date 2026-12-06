@@ -1,8 +1,8 @@
 """Resilient public web search shared by the FOXY adapters.
 
-Only explicit general-web engines are used.  The DDGS automatic backend can
-select encyclopedia engines whose regional hostnames are not resolvable from
-some hosting networks; a failed provider must not take down every search.
+Only explicit general-web engines are used. The DDGS automatic backend can
+select encyclopedia engines with region-specific hostnames that are not
+resolvable from some hosting networks (for example Wikipedia's regional host).
 """
 from __future__ import annotations
 
@@ -15,11 +15,15 @@ from settings import MAX_SEARCH_RESULTS
 
 logger = logging.getLogger("foxy_ai.search")
 
-# Do not use DDGS' "auto" list: it currently includes encyclopedia providers
-# (for example Wikipedia) that have unreliable regional DNS aliases.
-_PRIMARY_BACKENDS = "bing,brave,duckduckgo"
-_FALLBACK_BACKENDS = "google,startpage,yahoo,mojeek"
-_REGION = "us-en"
+# Never use "auto": current DDGS releases include encyclopedia providers.
+# Comma-separated backends are queried concurrently by DDGS; independent
+# fallback groups let one unavailable group fail without losing all results.
+_BACKEND_GROUPS = (
+    "bing,brave,duckduckgo",
+    "google,startpage",
+    "yahoo,mojeek,yandex",
+)
+_REGION = "wt-wt"
 _TIMEOUT_SECONDS = 10
 
 
@@ -64,17 +68,22 @@ def _search(query: str) -> list[dict[str, str]]:
     limit = max(1, min(6, int(MAX_SEARCH_RESULTS)))
 
     failures: list[str] = []
-    for backend in (_PRIMARY_BACKENDS, _FALLBACK_BACKENDS):
+    for backend_group in _BACKEND_GROUPS:
         try:
-            results = _run_backend(query, backend, limit)
+            results = _run_backend(query, backend_group, limit)
             if results:
-                logger.info("Web search completed: backend_group=%s results=%s", backend, len(results))
+                logger.info(
+                    "Web search completed: backend_group=%s results=%s",
+                    backend_group,
+                    len(results),
+                )
                 return results
+            logger.info("Web search backend group returned no results: backend_group=%s", backend_group)
         except Exception as exc:
             failures.append(type(exc).__name__)
             logger.warning(
                 "Web search backend group failed: backend_group=%s error_type=%s",
-                backend,
+                backend_group,
                 type(exc).__name__,
             )
     if failures:
