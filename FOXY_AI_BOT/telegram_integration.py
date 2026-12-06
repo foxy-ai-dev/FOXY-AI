@@ -1093,6 +1093,198 @@ async def group_profile_command(update: Update, context: ContextTypes.DEFAULT_TY
     ))
 
 
+async def _is_group_local_owner(update: Update) -> bool:
+    chat = update.effective_chat
+    user = update.effective_user
+    if not chat or not user:
+        return False
+    settings = get_group_settings(_chat_key(chat.id))
+    return _is_owner(user.id) or str(settings.get("group_owner_id") or "") == str(user.id)
+
+
+async def _update_group_user_list(
+    update: Update, *, key: str, enabled: bool, owner_only: bool = False
+) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        return
+    if not await (_is_group_local_owner(update) if owner_only else _require_group_admin(update, update._foxy_context if hasattr(update, "_foxy_context") else None)):
+        # _require_group_admin needs the real context; owner-only calls use no native API.
+        if owner_only:
+            await message.reply_text("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند این فهرست را تغییر دهد.")
+        return
+    target = _reply_target(update)
+    if not target:
+        await message.reply_text("برای این دستور روی پیام کاربر موردنظر ریپلای کن.")
+        return
+    if target.is_bot or target.id == user.id:
+        await message.reply_text("این تغییر روی حساب خودت یا ربات انجام نمی‌شود.")
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    values = {str(item) for item in _group_json_list(settings, key)}
+    if enabled:
+        values.add(str(target.id))
+    else:
+        values.discard(str(target.id))
+    set_group_setting(_chat_key(chat.id), key, json.dumps(sorted(values), ensure_ascii=False))
+    log_action(_chat_key(chat.id), user.id, target.id, key, "enabled" if enabled else "disabled")
+    await message.reply_text(
+        f"✅ {target.full_name} " + ("به فهرست اضافه شد." if enabled else "از فهرست حذف شد.")
+    )
+
+
+async def group_special_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _is_group_local_owner(update):
+        await update.effective_message.reply_text("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند کاربر ویژه تعیین کند.")
+        return
+    await _update_group_user_list(update, key="special_users", enabled=True, owner_only=True)
+
+
+async def group_special_remove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _is_group_local_owner(update):
+        await update.effective_message.reply_text("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند ویژه را حذف کند.")
+        return
+    await _update_group_user_list(update, key="special_users", enabled=False, owner_only=True)
+
+
+async def group_exempt_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    await _update_group_user_list_with_context(update, context, "exempt_users", True)
+
+
+async def group_exempt_remove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    await _update_group_user_list_with_context(update, context, "exempt_users", False)
+
+
+async def _update_group_user_list_with_context(update, context, key: str, enabled: bool) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    target = _reply_target(update)
+    if not target:
+        await message.reply_text("برای این دستور روی پیام کاربر موردنظر ریپلای کن.")
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    values = {str(item) for item in _group_json_list(settings, key)}
+    if enabled:
+        values.add(str(target.id))
+    else:
+        values.discard(str(target.id))
+    set_group_setting(_chat_key(chat.id), key, json.dumps(sorted(values), ensure_ascii=False))
+    log_action(_chat_key(chat.id), user.id, target.id, key, "enabled" if enabled else "disabled")
+    await message.reply_text(
+        f"✅ {target.full_name} " + ("از فیلترهای خودکار معاف شد." if enabled else "از فهرست معاف‌ها حذف شد.")
+    )
+
+
+async def group_set_nickname(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_group_profile_map_value(update, context, "nicknames", "لقب")
+
+
+async def group_set_original(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_group_profile_map_value(update, context, "originals", "اصل")
+
+
+async def _set_group_profile_map_value(update, context, key: str, label: str) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    target = _reply_target(update)
+    value = _args(context)
+    if not target:
+        await message.reply_text("برای تنظیم، روی پیام کاربر ریپلای کن.")
+        return
+    if not value or len(value) > 80:
+        await message.reply_text(f"متن {label} باید ۱ تا ۸۰ نویسه باشد.")
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    mapping = _group_json_map(settings, key)
+    mapping[str(target.id)] = value
+    set_group_setting(_chat_key(chat.id), key, json.dumps(mapping, ensure_ascii=False))
+    log_action(_chat_key(chat.id), user.id, target.id, key, "updated")
+    await message.reply_text(f"✅ {label} {target.full_name} در همین گروه ثبت شد.")
+
+
+async def group_remove_nickname(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _remove_group_profile_map_value(update, context, "nicknames", "لقب")
+
+
+async def group_remove_original(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _remove_group_profile_map_value(update, context, "originals", "اصل")
+
+
+async def _remove_group_profile_map_value(update, context, key: str, label: str) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    target = _reply_target(update)
+    if not target:
+        await message.reply_text(f"برای حذف {label} روی پیام کاربر ریپلای کن.")
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    mapping = _group_json_map(settings, key)
+    mapping.pop(str(target.id), None)
+    set_group_setting(_chat_key(chat.id), key, json.dumps(mapping, ensure_ascii=False))
+    log_action(_chat_key(chat.id), user.id, target.id, key, "removed")
+    await message.reply_text(f"✅ {label} {target.full_name} حذف شد.")
+
+
+async def group_show_nickname(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _show_group_profile_map_value(update, "nicknames", "لقب")
+
+
+async def group_show_original(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _show_group_profile_map_value(update, "originals", "اصل")
+
+
+async def _show_group_profile_map_value(update, key: str, label: str) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    target = _reply_target(update) or user
+    mapping = _group_json_map(get_group_settings(_chat_key(chat.id)), key)
+    value = mapping.get(str(target.id))
+    await message.reply_text(f"{label}: {value}" if value else f"برای این عضو {label} ثبت نشده است.")
+
+
+async def group_owner_transfer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user or not await _is_group_local_owner(update):
+        if message:
+            await message.reply_text("فقط مالک داخلی همین گروه می‌تواند انتقال مالکیت را شروع کند.")
+        return
+    target = _reply_target(update)
+    if not target or target.is_bot or target.id == user.id:
+        await message.reply_text("برای انتقال مالکیت، روی پیام عضو جدید ریپلای کن.")
+        return
+    _PENDING_GROUP_OWNER_TRANSFERS[int(chat.id)] = (int(target.id), time.monotonic() + 300)
+    await message.reply_text(
+        f"👑 درخواست انتقال مالکیت برای {target.full_name} ثبت شد. "
+        "عضو مقصد باید تا ۵ دقیقه عبارت «تأیید انتقال مالکیت» را در همین گروه بفرستد."
+    )
+
+
+async def group_owner_accept(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    pending = _PENDING_GROUP_OWNER_TRANSFERS.get(int(chat.id))
+    if not pending or pending[1] < time.monotonic():
+        _PENDING_GROUP_OWNER_TRANSFERS.pop(int(chat.id), None)
+        await message.reply_text("درخواست انتقال مالکیت فعالی وجود ندارد یا زمان آن تمام شده است.")
+        return
+    if int(user.id) != pending[0]:
+        await message.reply_text("فقط عضو انتخاب‌شده می‌تواند انتقال مالکیت را تأیید کند.")
+        return
+    set_group_setting(_chat_key(chat.id), "group_owner_id", str(user.id))
+    _PENDING_GROUP_OWNER_TRANSFERS.pop(int(chat.id), None)
+    log_action(_chat_key(chat.id), user.id, user.id, "owner-transfer", "confirmed")
+    await message.reply_text("✅ انتقال مالکیت داخلی FOXY انجام شد. مالک جدید اکنون مدیریت اصلی همین گروه را دارد.")
+
+
 async def group_idea_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not message or not chat or not user:
