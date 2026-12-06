@@ -43,6 +43,13 @@ assert "install_hosted_userbot(app)" in web
 assert "hosted_userbot_manager.public_status()" in web
 assert "ai_health_status()" in web
 assert "await close_http_client()" in web
+
+# Initialize the shared database once before platform adapters and release tasks.
+web_lifespan = web[web.index("async def lifespan(app: FastAPI):"):]
+known_targets = web[web.index("def _known_release_targets("):web.index("async def _telegram_send_notice(")]
+assert "init_db()" in web_lifespan
+assert web_lifespan.index("init_db()") < web_lifespan.index("if TELEGRAM_BOT_TOKEN:")
+assert "init_db()" not in known_targets, "Per-adapter concurrent DB initialization can race"
 assert "_remove_legacy_soroush_webhook" not in web
 assert 'os.getenv("BOT_TOKEN"' not in web
 assert "attapy" not in web

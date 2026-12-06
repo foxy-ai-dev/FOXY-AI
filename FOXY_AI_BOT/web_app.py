@@ -25,7 +25,6 @@ logging.basicConfig(level=logging.INFO)
 
 def _known_release_targets(platform: str, owner_ids) -> list[str]:
     try:
-        init_db()
         groups = list_installed_group_chat_ids(platform, limit=20)
     except Exception as exc:
         logger.warning(
@@ -152,6 +151,18 @@ async def lifespan(app: FastAPI):
     try:
         if (TELEGRAM_BOT_TOKEN or RUBIKA_BOT_TOKEN) and not RENDER_EXTERNAL_URL.startswith("https://"):
             raise RuntimeError("RENDER_EXTERNAL_URL must be the public HTTPS service URL")
+        # Initialize shared storage once before any platform adapter or
+        # background release-announcement task starts.
+        try:
+            init_db()
+            logger.info("FOXY persistent storage initialized before adapter startup")
+        except Exception as exc:
+            logger.exception(
+                "FOXY persistent storage initialization failed (%s)",
+                type(exc).__name__,
+            )
+            raise
+
         logger.info("FOXY Soroush uses only the authenticated personal-account UserBot")
 
         if TELEGRAM_BOT_TOKEN:
