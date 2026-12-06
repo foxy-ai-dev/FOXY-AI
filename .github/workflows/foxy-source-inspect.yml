@@ -58,6 +58,12 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: python learning_mode_smoke.py
 
+      - name: Panel features, safe learning and diagnostics smoke test
+        env:
+          DATABASE_PATH: "/tmp/foxy-panel-features.sqlite3"
+        working-directory: FOXY_AI_BOT
+        run: python panel_features_smoke.py
+
       - name: Soroush disconnect reply retry smoke test
         working-directory: FOXY_AI_BOT
         run: python soroush_userbot_smoke.py

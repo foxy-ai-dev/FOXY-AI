@@ -80,6 +80,7 @@ from storage import (
     record_group_user_message,
     suggest_knowledge, get_knowledge_suggestions,
     approve_knowledge_suggestion, reject_knowledge_suggestion,
+    maybe_capture_knowledge_suggestion, record_platform_event,
     claim_group_install, is_group_manager, set_group_admin,
 )
 
@@ -1073,6 +1074,15 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = raw_text.strip()
+    resolved_input = resolve_persian_command(text)
+    if resolved_input:
+        try:
+            await asyncio.to_thread(
+                record_platform_event, "telegram", "command",
+                command=resolved_input[0], status="received",
+            )
+        except Exception as exc:
+            logger.debug("Telegram diagnostics write failed (%s)", type(exc).__name__)
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         # Before explicit «نصب», the bot must not answer, moderate, or expose commands.
         group_settings = get_group_settings(_chat_key(chat.id))
@@ -1091,6 +1101,14 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 except TelegramError:
                     logger.exception("Could not send Telegram group activation notice")
             return
+        if not resolved_input and text:
+            try:
+                await asyncio.to_thread(
+                    maybe_capture_knowledge_suggestion, text,
+                    _telegram_user_key(user.id), "telegram",
+                )
+            except Exception as exc:
+                logger.debug("Telegram learning suggestion capture skipped (%s)", type(exc).__name__)
         await send_release_notice_once(
             "telegram", chat.id, lambda text: message.reply_text(text, disable_web_page_preview=True)
         )
@@ -2814,9 +2832,32 @@ def build_telegram_application() -> Application | None:
         group=1,
     )
 
+    async def _handle_telegram_command_log(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        command_name = _command(update)
+        if command_name:
+            try:
+                await asyncio.to_thread(
+                    record_platform_event, "telegram", "command",
+                    command=command_name, status="received",
+                )
+            except Exception as exc:
+                logger.debug("Telegram command telemetry failed (%s)", type(exc).__name__)
+
+    application.add_handler(
+        MessageHandler(filters.COMMAND, _handle_telegram_command_log, block=False),
+        group=-1,
+    )
+
     async def _handle_telegram_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         error = context.error
         if error is not None:
+            try:
+                await asyncio.to_thread(
+                    record_platform_event, "telegram", "error",
+                    status="error", error_code=type(error).__name__,
+                )
+            except Exception:
+                pass
             logger.error(
                 "Unhandled Telegram update handler error: %s",
                 type(error).__name__,

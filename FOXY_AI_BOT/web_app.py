@@ -13,8 +13,8 @@ from settings import (
     TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_OWNER_IDS,
     RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET, RUBIKA_OWNER_IDS,
 )
-from storage import init_db, list_installed_group_chat_ids
-from update_notifications import notify_release_targets, notify_update_in_progress_targets
+from storage import init_db, list_installed_group_chat_ids, record_platform_event
+from update_notifications import notify_release_targets
 from telegram_integration import telegram_application
 from ai_service import close_http_client, health_status as ai_health_status
 from rubika_integration import RubikaClient
@@ -47,32 +47,22 @@ async def _rubika_send_notice(chat_id: str, text: str):
     return await _rubika_client.send_message(chat_id, text)
 
 
-async def _announce_telegram_release(*, in_progress: bool = False) -> None:
+async def _announce_telegram_release() -> None:
     if telegram_application is None:
         return
     targets = _known_release_targets("telegram", TELEGRAM_OWNER_IDS)
-    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
-    sent, failed = await notifier("telegram", targets, _telegram_send_notice)
-    logger.info(
-        "FOXY Telegram deployment notice: stage=%s sent=%s failed=%s",
-        "in_progress" if in_progress else "complete", sent, failed,
-    )
+    sent, failed = await notify_release_targets("telegram", targets, _telegram_send_notice)
+    logger.info("FOXY Telegram update notice: sent=%s failed=%s", sent, failed)
 
 
-async def _announce_rubika_release(*, in_progress: bool = False) -> None:
+async def _announce_rubika_release() -> None:
     if _rubika_client is None:
         return
-    # Rubika's Bot API rejects proactively addressing raw owner user IDs in
-    # deployments where no private chat_id has been established. Group IDs
-    # come from persisted, successfully-used chat IDs; private chats receive
-    # their release note on the first message after the service returns.
+    # Send only to persisted real chat IDs. Raw owner user IDs are not valid
+    # proactive Rubika chat destinations.
     targets = _known_release_targets("rubika", ())
-    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
-    sent, failed = await notifier("rubika", targets, _rubika_send_notice)
-    logger.info(
-        "FOXY Rubika deployment notice: stage=%s sent=%s failed=%s",
-        "in_progress" if in_progress else "complete", sent, failed,
-    )
+    sent, failed = await notify_release_targets("rubika", targets, _rubika_send_notice)
+    logger.info("FOXY Rubika update notice: sent=%s failed=%s", sent, failed)
 
 
 class _SecretRedactionFilter(logging.Filter):
@@ -111,6 +101,10 @@ async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
         await client.process_update(update)
         logger.info("Rubika update processed: kind=%s", update_kind)
     except Exception as exc:
+        await asyncio.to_thread(
+            record_platform_event, "rubika", "error",
+            status="error", error_code=type(exc).__name__,
+        )
         logger.exception("Rubika update failed: kind=%s error_type=%s", update_kind, type(exc).__name__)
 
 
@@ -325,16 +319,9 @@ async def lifespan(app: FastAPI):
                 _rubika_client = None
         yield
     finally:
-        # Stop any still-running "update complete" fan-out before announcing
-        # the restart, so an older completion message cannot arrive afterward.
+        # A deployment now sends one compact completion notice per active chat.
+        # Avoid a second "restarting" message to reduce notification noise.
         await _cancel_release_notice_tasks()
-        progress_notices = []
-        if telegram_started:
-            progress_notices.append(_announce_telegram_release(in_progress=True))
-        if _rubika_client is not None:
-            progress_notices.append(_announce_rubika_release(in_progress=True))
-        if progress_notices:
-            await asyncio.gather(*progress_notices, return_exceptions=True)
         if _rubika_client is not None:
             try:
                 await _rubika_client.close()
@@ -449,6 +436,10 @@ async def telegram_webhook(secret: str, request: Request):
     except HTTPException:
         raise
     except Exception as exc:
+        await asyncio.to_thread(
+            record_platform_event, "telegram", "error",
+            status="error", error_code=type(exc).__name__,
+        )
         logger.exception("Telegram webhook processing failed: %r", exc)
         raise HTTPException(status_code=500, detail="Telegram update processing failed") from exc
 

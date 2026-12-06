@@ -41,6 +41,7 @@ from storage import (
     get_owner_id, claim_first_owner, set_training_prompt, get_training_prompt,
     add_shared_knowledge, get_shared_knowledge, delete_shared_knowledge,
     suggest_knowledge, get_knowledge_suggestions, approve_knowledge_suggestion,
+    maybe_capture_knowledge_suggestion, record_platform_event,
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
     record_group_user_message, get_group_user_stats, get_top_group_users, get_group_message_count, transfer_owner,
     claim_group_install, is_group_manager, set_group_admin,
@@ -2018,7 +2019,11 @@ async def set_group_speaker(message, enabled: bool) -> None:
         return
     set_group_setting(_chat_id(message), "speaker_enabled", 1 if enabled else 0)
     log_action(_chat_id(message), _uid(message), None, "speaker", "on" if enabled else "off")
-    await message.reply("🗣 سخنگوی هوشمند گروه روشن شد." if enabled else "🔕 سخنگوی هوشمند گروه خاموش شد. فیلترهای مدیریتی همچنان فعال می‌مانند.")
+    await message.reply(
+        "🗣 سخنگوی هوشمند گروه روشن شد."
+        if enabled else
+        "🔕 سخنگو برای ۶۰ دقیقه خاموش شد و بعد از آن خودکار روشن می‌شود. فیلترهای مدیریتی همچنان فعال‌اند."
+    )
 
 
 async def set_group_welcome(message, enabled: bool) -> None:
@@ -2726,6 +2731,21 @@ async def catch_all(message):
     chat_id = _chat_id(message)
     if not text and not _is_group(message):
         return
+    # Record only command names, never the message body or account identifiers.
+    resolved_command = resolve_persian_command(text) if text else None
+    slash_command = (
+        text.split(maxsplit=1)[0].split("@", 1)[0].casefold()
+        if text.startswith("/") else ""
+    )
+    entered_command = slash_command or (resolved_command[0] if resolved_command else "")
+    if entered_command:
+        try:
+            await asyncio.to_thread(
+                record_platform_event, "soroush", "command",
+                command=entered_command, status="received",
+            )
+        except Exception as exc:
+            logger.debug("FOXY diagnostics write failed (%s)", type(exc).__name__)
     # Mandatory channel membership was explicitly disabled by the owner.
     # Do not block private or group messages on channel membership checks.
     if _is_group(message):
@@ -2750,9 +2770,16 @@ async def catch_all(message):
                 except Exception:
                     logger.exception("Could not send Soroush group activation notice")
             return
-        if resolve_persian_command(text) and resolve_persian_command(text)[0] == "/install":
+        if resolved_command and resolved_command[0] == "/install":
             await install_group(message)
             return
+        if text and not entered_command and user_id is not None:
+            try:
+                await asyncio.to_thread(
+                    maybe_capture_knowledge_suggestion, text, int(user_id), "soroush"
+                )
+            except Exception as exc:
+                logger.debug("Soroush learning suggestion capture skipped (%s)", type(exc).__name__)
         await send_release_notice_once("soroush", chat_id, message.reply)
         # Welcome new members only after the group owner has explicitly installed FOXY.
         member_list = (

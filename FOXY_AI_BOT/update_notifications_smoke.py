@@ -27,11 +27,11 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     init_db()
 
     assert current_release_id() == "smoke-release-1"
-    assert "با موفقیت دانلود و نصب شد" in UPDATE_COMPLETE_MESSAGE
-    assert "قابلیت‌های جدید" in UPDATE_COMPLETE_MESSAGE
+    assert "FOXY AI به‌روزرسانی شد" in UPDATE_COMPLETE_MESSAGE
+    assert "تغییرات مهم" in UPDATE_COMPLETE_MESSAGE
     assert all(feature in UPDATE_COMPLETE_MESSAGE for feature in RELEASE_FEATURES)
-    assert "در حال به‌روزرسانی" in UPDATE_IN_PROGRESS_MESSAGE
-    assert "ممکن است برای چند لحظه" in UPDATE_IN_PROGRESS_MESSAGE
+    assert "به‌روزرسانی کوتاه‌مدت" in UPDATE_IN_PROGRESS_MESSAGE
+    assert "راه‌اندازی مجدد" in UPDATE_IN_PROGRESS_MESSAGE
 
     sent = []
 
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
         assert result is True
         assert has_release_notice("telegram", "telegram:-100100", "smoke-release-1")
         assert len(sent) == 1
-        assert "دانلود و نصب شد" in sent[0][1]
+        assert "FOXY AI به‌روزرسانی شد" in sent[0][1]
 
         duplicate = await send_release_notice_once(
             "telegram", "-100100", lambda text: record_send("-100100", text)
@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
             "soroush", ["group-1", "group-2"], record_send
         )
         assert sent_count == 2 and failed_count == 0
-        assert all("در حال به‌روزرسانی" in item[1] for item in sent)
+        assert all("به‌روزرسانی کوتاه‌مدت" in item[1] for item in sent)
 
     asyncio.run(test_one_notice_per_chat())
     asyncio.run(test_concurrent_delivery_is_deduplicated())

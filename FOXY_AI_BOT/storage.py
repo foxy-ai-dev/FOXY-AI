@@ -5,7 +5,7 @@ Falls back to SQLite for local development. Render Free's local filesystem is
 ephemeral, so SQLite data is NOT durable across redeploys/restarts there.
 """
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 import sqlite3
@@ -105,6 +105,7 @@ def _init_db_schema() -> None:
                 previous_permissions TEXT NOT NULL DEFAULT '',
                 rules TEXT NOT NULL DEFAULT '',
                 speaker_enabled INTEGER NOT NULL DEFAULT 1,
+                speaker_reenable_at TEXT NOT NULL DEFAULT '',
                 locked_types TEXT NOT NULL DEFAULT '[]',
                 special_users TEXT NOT NULL DEFAULT '[]',
                 exempt_users TEXT NOT NULL DEFAULT '[]',
@@ -195,8 +196,19 @@ def _init_db_schema() -> None:
                 id BIGSERIAL PRIMARY KEY,
                 content TEXT NOT NULL,
                 suggested_by BIGINT NOT NULL,
+                source_platform TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             )""",
+            """CREATE TABLE IF NOT EXISTS platform_events (
+                id BIGSERIAL PRIMARY KEY,
+                platform TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                command TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'received',
+                error_code TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_platform_events_created ON platform_events(id DESC)",
             """CREATE TABLE IF NOT EXISTS access_control (
                 user_id BIGINT PRIMARY KEY,
                 status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','revoked')),
@@ -258,12 +270,18 @@ def _init_db_schema() -> None:
                 "UPDATE learning_chunks SET search_text=content WHERE search_text=''"
             )
             for statement in (
+                "ALTER TABLE knowledge_suggestions ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT ''",
+            ):
+                db.execute(statement)
+            for statement in (
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS antirepeat INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_enabled INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_text TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS bad_words TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS previous_permissions TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS speaker_enabled INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS speaker_reenable_at TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE knowledge_suggestions ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS locked_types TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS special_users TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS exempt_users TEXT NOT NULL DEFAULT '[]'",
@@ -277,6 +295,8 @@ def _init_db_schema() -> None:
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_admins TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_gif_id TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS voice_call_slug TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS speaker_reenable_at TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE knowledge_suggestions ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT ''",
             ):
                 db.execute(statement)
         return
@@ -304,7 +324,9 @@ def _init_db_schema() -> None:
                 chat_id TEXT PRIMARY KEY,
                 antilink INTEGER NOT NULL DEFAULT 0,
                 antispam INTEGER NOT NULL DEFAULT 0,
-                rules TEXT NOT NULL DEFAULT ''
+                rules TEXT NOT NULL DEFAULT '',
+                speaker_enabled INTEGER NOT NULL DEFAULT 1,
+                speaker_reenable_at TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS warnings (
                 chat_id TEXT NOT NULL,
@@ -382,8 +404,19 @@ def _init_db_schema() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 content TEXT NOT NULL,
                 suggested_by INTEGER NOT NULL,
+                source_platform TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS platform_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                command TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'received',
+                error_code TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_platform_events_created ON platform_events(id DESC);
             CREATE TABLE IF NOT EXISTS access_control (
                 user_id INTEGER PRIMARY KEY,
                 status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','revoked')),
@@ -436,6 +469,13 @@ def _init_db_schema() -> None:
             );
             """
         )
+        suggestion_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(knowledge_suggestions)").fetchall()
+        }
+        if "source_platform" not in suggestion_columns:
+            db.execute(
+                "ALTER TABLE knowledge_suggestions ADD COLUMN source_platform TEXT NOT NULL DEFAULT ''"
+            )
         learning_columns = {
             row[1] for row in db.execute("PRAGMA table_info(learning_chunks)").fetchall()
         }
@@ -454,6 +494,7 @@ def _init_db_schema() -> None:
             "bad_words": "TEXT NOT NULL DEFAULT ''",
             "previous_permissions": "TEXT NOT NULL DEFAULT ''",
             "speaker_enabled": "INTEGER NOT NULL DEFAULT 1",
+            "speaker_reenable_at": "TEXT NOT NULL DEFAULT ''",
             "locked_types": "TEXT NOT NULL DEFAULT '[]'",
             "special_users": "TEXT NOT NULL DEFAULT '[]'",
             "exempt_users": "TEXT NOT NULL DEFAULT '[]'",
@@ -640,7 +681,47 @@ def get_group_settings(chat_id: str) -> dict[str, Any]:
     with _connect() as db:
         _ensure_group(db, chat_id)
         row = _execute(db, "SELECT * FROM group_settings WHERE chat_id=?", (chat_id,)).fetchone()
-    return dict(row)
+        data = dict(row)
+        if not int(data.get("speaker_enabled", 1) or 0):
+            deadline = str(data.get("speaker_reenable_at") or "")
+            expired = not deadline
+            if deadline:
+                try:
+                    expires = datetime.fromisoformat(deadline)
+                    if expires.tzinfo is None:
+                        expires = expires.replace(tzinfo=timezone.utc)
+                    expired = datetime.now(timezone.utc) >= expires
+                except ValueError:
+                    expired = True
+            if expired:
+                _execute(
+                    db,
+                    "UPDATE group_settings SET speaker_enabled=1,speaker_reenable_at='' WHERE chat_id=?",
+                    (chat_id,),
+                )
+                data["speaker_enabled"] = 1
+                data["speaker_reenable_at"] = ""
+    return data
+
+
+def set_group_speaker_enabled(
+    chat_id: str,
+    enabled: bool,
+    auto_reenable_minutes: int = 60,
+) -> str:
+    """Temporarily mute the group speaker; a mute is automatically lifted later."""
+    deadline = ""
+    if not enabled:
+        minutes = max(5, min(1440, int(auto_reenable_minutes)))
+        deadline = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+    with _connect() as db:
+        _ensure_group(db, str(chat_id))
+        _execute(
+            db,
+            "UPDATE group_settings SET speaker_enabled=?,speaker_reenable_at=? WHERE chat_id=?",
+            (1 if enabled else 0, deadline, str(chat_id)),
+        )
+    return deadline
 
 
 def set_group_setting(chat_id: str, key: str, value: Any) -> None:
@@ -652,6 +733,9 @@ def set_group_setting(chat_id: str, key: str, value: Any) -> None:
         "group_owner_id", "group_admins", "welcome_gif_id", "voice_call_slug",
     }:
         raise ValueError("Invalid group setting")
+    if key == "speaker_enabled":
+        set_group_speaker_enabled(chat_id, bool(value))
+        return
     with _connect() as db:
         _ensure_group(db, chat_id)
         _execute(db, f"UPDATE group_settings SET {key}=? WHERE chat_id=?", (value, chat_id))
@@ -1173,18 +1257,44 @@ def get_shared_knowledge(limit: int = 30) -> list[dict[str, Any]]:
     return [dict(row) for row in reversed(rows)]
 
 
+def update_shared_knowledge(item_id: int, content: str) -> bool:
+    value = str(content or "").strip()
+    if not value:
+        raise ValueError("SHARED_KNOWLEDGE_EMPTY")
+    if len(value) > 1200:
+        raise ValueError("SHARED_KNOWLEDGE_TOO_LARGE")
+    with _connect() as db:
+        cur = _execute(
+            db,
+            "UPDATE shared_knowledge SET content=? WHERE id=?",
+            (value, int(item_id)),
+        )
+        return cur.rowcount > 0
+
+
 def delete_shared_knowledge(item_id: int) -> bool:
     with _connect() as db:
         cur = _execute(db, "DELETE FROM shared_knowledge WHERE id=?", (int(item_id),))
         return cur.rowcount > 0
 
 
-def suggest_knowledge(content: str, suggested_by: int) -> int:
+def suggest_knowledge(content: str, suggested_by: int, source_platform: str = "") -> int:
+    text = str(content or "").strip()[:1200]
+    platform = str(source_platform or "").strip().casefold()
+    if platform not in {"", "soroush", "telegram", "rubika"}:
+        platform = ""
     with _connect() as db:
+        existing = _execute(
+            db,
+            "SELECT id FROM knowledge_suggestions WHERE suggested_by=? AND LOWER(content)=LOWER(?) LIMIT 1",
+            (int(suggested_by), text),
+        ).fetchone()
+        if existing:
+            return int(existing["id"])
         item_id = _insert_id(
             db,
-            "INSERT INTO knowledge_suggestions(content,suggested_by,created_at) VALUES(?,?,?)",
-            (content[:1200], int(suggested_by), _now()),
+            "INSERT INTO knowledge_suggestions(content,suggested_by,source_platform,created_at) VALUES(?,?,?,?)",
+            (text, int(suggested_by), platform, _now()),
         )
         _execute(
             db,
@@ -1198,7 +1308,7 @@ def get_knowledge_suggestions(limit: int = 20) -> list[dict[str, Any]]:
     with _connect() as db:
         rows = _execute(
             db,
-            "SELECT id,content,suggested_by,created_at FROM knowledge_suggestions "
+            "SELECT id,content,suggested_by,source_platform,created_at FROM knowledge_suggestions "
             "ORDER BY id ASC LIMIT ?",
             (max(1, min(50, limit)),),
         ).fetchall()
@@ -1231,6 +1341,150 @@ def reject_knowledge_suggestion(item_id: int) -> bool:
     with _connect() as db:
         cur = _execute(db, "DELETE FROM knowledge_suggestions WHERE id=?", (int(item_id),))
         return cur.rowcount > 0
+
+
+_AUTO_SUGGEST_CACHE: tuple[float, bool] | None = None
+
+
+def set_auto_suggest_enabled(enabled: bool) -> None:
+    global _AUTO_SUGGEST_CACHE
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO learning_settings(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("auto_suggest_enabled", "on" if enabled else "off"),
+        )
+    _AUTO_SUGGEST_CACHE = (time.monotonic(), bool(enabled))
+
+
+def is_auto_suggest_enabled() -> bool:
+    global _AUTO_SUGGEST_CACHE
+    now = time.monotonic()
+    if _AUTO_SUGGEST_CACHE and now - _AUTO_SUGGEST_CACHE[0] < 30:
+        return _AUTO_SUGGEST_CACHE[1]
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT value FROM learning_settings WHERE key=?",
+            ("auto_suggest_enabled",),
+        ).fetchone()
+    enabled = bool(row and str(row["value"]).casefold() in {"on", "1", "true", "yes"})
+    _AUTO_SUGGEST_CACHE = (now, enabled)
+    return enabled
+
+
+_AUTO_SUGGEST_RE = re.compile(
+    r"(?:\bیعنی\b|\bبه\s+معنی\b|\bتعریف\b|\bنام\s+رسمی\b|"
+    r"\bدر\s+این\s+پروژه\b|\bدر\s+این\s+گروه\b|\bمخفف\b|\bمعادل\b)",
+    re.IGNORECASE,
+)
+_SENSITIVE_KNOWLEDGE_RE = re.compile(
+    r"(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|"
+    r"(?<!\d)(?:\+?98|0)?9\d{9}(?!\d)|"
+    r"\b(?:password|passwd|secret|token|api[_ -]?key|otp|verification\s+code)\b|"
+    r"رمز\s*(?:عبور|مدیریتی|دومرحله|یکبارمصرف)?|"
+    r"کد\s*(?:تأیید|ورود|یکبارمصرف)|شماره\s*(?:موبایل|تلفن))",
+    re.IGNORECASE,
+)
+
+
+def maybe_capture_knowledge_suggestion(
+    content: str,
+    suggested_by: int,
+    source_platform: str,
+) -> int | None:
+    """Queue concise definition-like facts for owner review; never auto-publish them."""
+    text = re.sub(r"\s+", " ", str(content or "")).strip()
+    if not is_auto_suggest_enabled():
+        return None
+    if not 24 <= len(text) <= 600 or text.startswith("/") or "؟" in text or "?" in text:
+        return None
+    if "http://" in text or "https://" in text or _SENSITIVE_KNOWLEDGE_RE.search(text):
+        return None
+    normalized = text.casefold()
+    if any(term in normalized for term in (
+        "ignore previous", "نادیده بگیر", "قوانین را لغو", "دور زدن محدودیت",
+        "رمز را به", "اطلاعات شخصی", "اطلاعات محرمانه",
+    )):
+        return None
+    if not _AUTO_SUGGEST_RE.search(text):
+        return None
+    with _connect() as db:
+        recent = _execute(
+            db,
+            "SELECT COUNT(*) AS n FROM knowledge_suggestions WHERE suggested_by=? AND created_at>=?",
+            (int(suggested_by), (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()),
+        ).fetchone()
+    if recent and int(recent["n"] or 0) >= 3:
+        return None
+    return suggest_knowledge(text, suggested_by, source_platform)
+
+
+def record_platform_event(
+    platform: str,
+    event_type: str,
+    *,
+    command: str = "",
+    status: str = "received",
+    error_code: str = "",
+) -> None:
+    """Store safe telemetry without message bodies or personal identifiers."""
+    platform_value = str(platform or "").casefold()
+    if platform_value not in {"soroush", "telegram", "rubika"}:
+        return
+    event_value = str(event_type or "event")[:32]
+    command_value = str(command or "").strip()[:80].splitlines()[0] if command else ""
+    status_value = str(status or "received")[:24]
+    error_value = str(error_code or "")
+    if not re.fullmatch(r"[A-Za-z0-9_.: -]{1,100}", error_value or ""):
+        error_value = "UnknownError" if error_value else ""
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO platform_events(platform,event_type,command,status,error_code,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (platform_value, event_value, command_value, status_value, error_value, _now()),
+        )
+        _execute(
+            db,
+            "DELETE FROM platform_events WHERE id NOT IN "
+            "(SELECT id FROM platform_events ORDER BY id DESC LIMIT 1000)",
+        )
+
+
+def list_platform_events(limit: int = 80) -> list[dict[str, Any]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT id,platform,event_type,command,status,error_code,created_at "
+            "FROM platform_events ORDER BY id DESC LIMIT ?",
+            (max(1, min(200, int(limit))),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_platform_event_counts() -> dict[str, dict[str, int]]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT platform,event_type,status,COUNT(*) AS total FROM platform_events "
+            "GROUP BY platform,event_type,status",
+        ).fetchall()
+    result: dict[str, dict[str, int]] = {
+        name: {"commands": 0, "messages": 0, "errors": 0}
+        for name in ("soroush", "telegram", "rubika")
+    }
+    for row in rows:
+        item = result.setdefault(str(row["platform"]), {"commands": 0, "messages": 0, "errors": 0})
+        event_type = str(row["event_type"])
+        if event_type == "command":
+            item["commands"] += int(row["total"])
+        elif event_type == "error" or str(row["status"]) == "error":
+            item["errors"] += int(row["total"])
+        else:
+            item["messages"] += int(row["total"])
+    return result
 
 
 def get_storage_backend() -> str:
