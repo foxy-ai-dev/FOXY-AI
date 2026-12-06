@@ -122,13 +122,8 @@ async def _reply_prepared_with_thinking(message: Any, final_text: str) -> None:
 async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
     if not prompt:
         return
-    route, prepared = route_message(prompt)
-    if route == "ignore":
-        return
-    if route == "ready" and prepared:
-        await _reply_prepared_with_thinking(message, prepared)
-        logger.info("Soroush fast reply selected: mode=prepared")
-        return
+    # This helper is called only after an explicit AI activation in group chat.
+    # Do not route the substantive AI prompt through the fast-reply filter.
     started_at = time.monotonic()
     status_message = None
     try:
