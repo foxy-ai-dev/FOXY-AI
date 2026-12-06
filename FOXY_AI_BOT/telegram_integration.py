@@ -39,7 +39,7 @@ from response_router import route_message
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
-    normalize_group_text, persian_date_text, tehran_time_text,
+    normalize_group_text, persian_date_text, tehran_time_text, is_suspicious_hang_code,
 )
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
@@ -1398,7 +1398,9 @@ async def _is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user = update.effective_user
     if not chat or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP} or not user:
         return False
-    if _is_owner(user.id) or is_group_manager(_chat_key(chat.id), user.id):
+    settings = get_group_settings(_chat_key(chat.id))
+    special_users = {str(item) for item in (settings.get("special_users") or [])}
+    if _is_owner(user.id) or is_group_manager(_chat_key(chat.id), user.id) or str(user.id) in special_users:
         return True
     key = (chat.id, user.id)
     now = time.monotonic()
@@ -1719,7 +1721,38 @@ async def group_unpin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.effective_message.reply_text("برداشتن سنجاق نشد؛ مجوز Pin Messages را بررسی کن.")
 
 
+async def _set_group_type_lock(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str, lock_key: str) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    if lock_key not in LOCK_LABELS:
+        await update.effective_message.reply_text("نوع قفل شناخته نشد. برای دیدن انواع قفل، «لیست قفل» را بفرست.")
+        return
+    chat_id = _chat_key(update.effective_chat.id)
+    settings = get_group_settings(chat_id)
+    try:
+        locks = set(str(item) for item in json.loads(str(settings.get("locked_types") or "[]")))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        locks = set()
+    if action == "lock":
+        locks.add(lock_key)
+    else:
+        locks.discard(lock_key)
+    set_group_setting(chat_id, "locked_types", json.dumps(sorted(locks), ensure_ascii=False))
+    log_action(chat_id, update.effective_user.id, None, "typed-lock", f"{action}:{lock_key}")
+    label = LOCK_LABELS[lock_key]
+    await update.effective_message.reply_text(
+        f"🔒 قفل «{label}» فعال شد؛ پیام‌های منطبق حذف و کاربر متخلف مسدود می‌شود."
+        if action == "lock" else f"🔓 قفل «{label}» برداشته شد."
+    )
+
+
 async def group_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    args = " ".join(context.args or []).strip()
+    if args:
+        parsed = parse_lock_instruction("قفل " + args)
+        if parsed:
+            await _set_group_type_lock(update, context, "lock", parsed[1])
+            return
     if not await _require_group_admin(update, context):
         return
     chat_id = _chat_key(update.effective_chat.id)
@@ -1740,6 +1773,12 @@ async def group_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def group_unlock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    args = " ".join(context.args or []).strip()
+    if args:
+        parsed = parse_lock_instruction("باز " + args)
+        if parsed:
+            await _set_group_type_lock(update, context, "unlock", parsed[1])
+            return
     if not await _require_group_admin(update, context):
         return
     chat_id = _chat_key(update.effective_chat.id)
