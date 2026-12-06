@@ -1620,37 +1620,92 @@ async def remove_exempt_user(message):
 
 
 async def soft_mute_user(message):
-    await _set_user_group_flag(message, "soft_muted_users", True, "🔇 سکوت داخلی برای کاربر ثبت شد؛ پیام‌های بعدی او توسط FOXY حذف می‌شوند، مشروط به مجوز حذف پیام.")
+    if not await _need_mod(message):
+        return
+    target_id = _target_id_with_argument(message)
+    if target_id is None:
+        await message.reply("برای سکوت، روی پیام کاربر ریپلای کن.")
+        return
+    muted, error_type = await _native_soroush_mute(_chat_id(message), target_id, minutes=None)
+    if muted:
+        log_action(_chat_id(message), _uid(message), target_id, "mute", "Soroush native permanent mute")
+        await message.reply("🔇 سکوت واقعی سروش برای این کاربر فعال شد.")
+        return
+    _save_internal_ban(_chat_id(message), target_id, True)
+    log_action(_chat_id(message), _uid(message), target_id, "soft-mute", error_type or "native mute unavailable")
+    await message.reply("⚠️ سکوت رسمی سروش انجام نشد؛ محرومیت داخلی FOXY فعال شد و پیام‌های بعدی حذف می‌شوند.")
 
 
 async def soft_unmute_user(message):
-    await _set_user_group_flag(message, "soft_muted_users", False, "🔊 سکوت داخلی کاربر برداشته شد.")
+    if not await _need_mod(message):
+        return
+    target_id = _target_id_with_argument(message)
+    if target_id is None:
+        await message.reply("برای حذف سکوت، روی پیام کاربر ریپلای کن.")
+        return
+    client = getattr(bot, "client", None)
+    if callable(getattr(client, "unban_member", None)):
+        ok, error_type = await _native_soroush_unban(_chat_id(message), target_id)
+        if not ok:
+            await message.reply(
+                "رفع سکوت رسمی سروش انجام نشد؛ محدودیت داخلی حفظ شد. "
+                f"خطا: {error_type or 'نامشخص'}"
+            )
+            return
+    settings = get_group_settings(_chat_id(message))
+    muted = _group_user_list(settings, "soft_muted_users")
+    muted.discard(int(target_id))
+    _save_json_setting(_chat_id(message), "soft_muted_users", sorted(muted))
+    mutes = _load_json_setting(settings, "soft_mutes", dict)
+    mutes.pop(str(target_id), None)
+    _save_json_setting(_chat_id(message), "soft_mutes", mutes)
+    log_action(_chat_id(message), _uid(message), int(target_id), "unmute", "Soroush native unmute")
+    await message.reply("🔊 سکوت کاربر برداشته شد.")
 
 
 async def soft_ban_user(message):
-    await _set_user_group_flag(
-        message, "soft_muted_users", True,
-        "⛔ محرومیت داخلی FOXY برای این کاربر فعال شد؛ پیام‌های بعدی او حذف می‌شوند. "
-        "در حساب شخصی سروش، این جایگزین بن رسمی است.",
-    )
+    if not await _need_mod(message):
+        return
+    target_id = _target_id_with_argument(message)
+    if target_id is None:
+        await message.reply("برای بن، روی پیام کاربر ریپلای کن یا «بن شناسه» را بفرست.")
+        return
+    ok, error_type = await _native_soroush_ban(_chat_id(message), target_id)
+    if ok:
+        settings = get_group_settings(_chat_id(message))
+        values = _group_user_list(settings, "soft_muted_users")
+        values.discard(int(target_id))
+        _save_json_setting(_chat_id(message), "soft_muted_users", sorted(values))
+        log_action(_chat_id(message), _uid(message), int(target_id), "ban", "Soroush native ban_member succeeded")
+        await message.reply("⛔ کاربر با قابلیت رسمی سروش از گروه مسدود شد.")
+        return
+    _save_internal_ban(_chat_id(message), target_id, True)
+    log_action(_chat_id(message), _uid(message), int(target_id), "soft-ban", error_type or "native ban unavailable")
+    await message.reply("⚠️ بن رسمی سروش انجام نشد؛ محرومیت داخلی FOXY فعال شد و پیام‌های بعدی حذف می‌شوند.")
 
 
 async def soft_unban_user(message):
     if not await _need_mod(message):
         return
-    target_id = _target_id(message)
+    target_id = _target_id_with_argument(message)
     if target_id is None:
-        await message.reply("برای «آن بن»، روی پیام کاربر ریپلای کن.")
+        await message.reply("برای آن‌بن، روی پیام کاربر ریپلای کن یا «آن بن شناسه» را بفرست.")
         return
+    client = getattr(bot, "client", None)
+    if callable(getattr(client, "unban_member", None)):
+        ok, error_type = await _native_soroush_unban(_chat_id(message), target_id)
+        if not ok:
+            await message.reply(f"آن‌بن رسمی سروش ناموفق بود؛ محرومیت داخلی حفظ شد. خطا: {error_type or 'نامشخص'}")
+            return
     settings = get_group_settings(_chat_id(message))
     muted = _group_user_list(settings, "soft_muted_users")
-    muted.discard(target_id)
+    muted.discard(int(target_id))
     _save_json_setting(_chat_id(message), "soft_muted_users", sorted(muted))
     mutes = _load_json_setting(settings, "soft_mutes", dict)
     mutes.pop(str(target_id), None)
     _save_json_setting(_chat_id(message), "soft_mutes", mutes)
-    log_action(_chat_id(message), _uid(message), target_id, "soft_unban", "internal ban removed")
-    await message.reply("✅ محرومیت داخلی کاربر برداشته شد.")
+    log_action(_chat_id(message), _uid(message), int(target_id), "unban", "Soroush native unban_member")
+    await message.reply("✅ مسدودی و محدودیت داخلی کاربر برداشته شد.")
 
 
 async def _set_group_profile_value(message, key: str, value: str, label: str) -> None:
