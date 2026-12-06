@@ -42,6 +42,7 @@ _ID_RE = re.compile(r"(?<!\w)@[A-Za-z0-9_]{3,}|(?:آیدی|ایدی|شناسه)\
 _ENGLISH_RE = re.compile(r"[A-Za-z]{2,}")
 _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 _HASHTAG_RE = re.compile(r"(?<!\w)#\w+")
+_DIGIT_TRANSLATION = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
 def normalize_group_text(value: str) -> str:
@@ -108,6 +109,7 @@ def match_locked_message(
         return None
     value = str(text or "")
     lowered = value.casefold()
+    numeric_value = value.translate(_DIGIT_TRANSLATION)
     media = {str(item).casefold() for item in (media_types or [])}
     if locks.intersection({"all", "group"}):
         return "all"
@@ -136,7 +138,7 @@ def match_locked_message(
         return "text"
     if "link" in locks and _LINK_RE.search(value):
         return "link"
-    if "id" in locks and _ID_RE.search(value):
+    if "id" in locks and _ID_RE.search(numeric_value):
         return "id"
     if "english" in locks and _ENGLISH_RE.search(value):
         return "english"
@@ -146,9 +148,9 @@ def match_locked_message(
         return "code"
     if "emoji" in locks and _EMOJI_RE.search(value):
         return "emoji"
-    if "phone" in locks and _PHONE_RE.search(value):
+    if "phone" in locks and _PHONE_RE.search(numeric_value):
         return "phone"
-    if "number" in locks and re.search(r"\d", value):
+    if "number" in locks and re.search(r"\d", numeric_value):
         return "number"
     if "hashtag" in locks and _HASHTAG_RE.search(value):
         return "hashtag"
