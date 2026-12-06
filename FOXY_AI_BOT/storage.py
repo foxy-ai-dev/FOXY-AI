@@ -681,26 +681,26 @@ def get_group_settings(chat_id: str) -> dict[str, Any]:
     with _connect() as db:
         _ensure_group(db, chat_id)
         row = _execute(db, "SELECT * FROM group_settings WHERE chat_id=?", (chat_id,)).fetchone()
-    data = dict(row)
-    if not int(data.get("speaker_enabled", 1) or 0):
-        deadline = str(data.get("speaker_reenable_at") or "")
-        expired = not deadline
-        if deadline:
-            try:
-                expires = datetime.fromisoformat(deadline)
-                if expires.tzinfo is None:
-                    expires = expires.replace(tzinfo=timezone.utc)
-                expired = datetime.now(timezone.utc) >= expires
-            except ValueError:
-                expired = True
-        if expired:
-            _execute(
-                db,
-                "UPDATE group_settings SET speaker_enabled=1,speaker_reenable_at='' WHERE chat_id=?",
-                (chat_id,),
-            )
-            data["speaker_enabled"] = 1
-            data["speaker_reenable_at"] = ""
+        data = dict(row)
+        if not int(data.get("speaker_enabled", 1) or 0):
+            deadline = str(data.get("speaker_reenable_at") or "")
+            expired = not deadline
+            if deadline:
+                try:
+                    expires = datetime.fromisoformat(deadline)
+                    if expires.tzinfo is None:
+                        expires = expires.replace(tzinfo=timezone.utc)
+                    expired = datetime.now(timezone.utc) >= expires
+                except ValueError:
+                    expired = True
+            if expired:
+                _execute(
+                    db,
+                    "UPDATE group_settings SET speaker_enabled=1,speaker_reenable_at='' WHERE chat_id=?",
+                    (chat_id,),
+                )
+                data["speaker_enabled"] = 1
+                data["speaker_reenable_at"] = ""
     return data
 
 
