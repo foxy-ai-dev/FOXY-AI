@@ -317,7 +317,7 @@ async function refreshStatus(){
   $("kpi-processed").textContent=s.events_processed||0;
   $("kpi-failed").textContent=s.events_failed||0;
   $("kpi-reconnect").textContent=s.reconnect_count||0;
-  const needsLogin=["login_required","error","disconnected","setup_required","storage_unavailable","code_required","password_required"].includes(s.status)&&!isConnected;
+  const needsLogin=["login_required","login_starting","error","disconnected","setup_required","storage_unavailable","code_required","password_required"].includes(s.status)&&!isConnected;
   $("login-card").classList.toggle("hidden",!needsLogin);
   $("admin-login").classList.add("hidden");
   $("phone-section").classList.toggle("hidden",!needsLogin||["code_required","password_required"].includes(s.status));
