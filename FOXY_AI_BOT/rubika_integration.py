@@ -564,29 +564,51 @@ class RubikaClient:
         except Exception as exc:
             logger.exception("Rubika group settings initialization failed (%s)", type(exc).__name__)
 
-    async def _activate_group(self, chat_id: str, sender_id: str, message_id: str) -> None:
-        installed, owner_id = claim_group_install(_group_key(chat_id), sender_id)
+    async def _activate_group(
+        self, chat_id: str, sender_id: str, message_id: str, owner_name: str = ""
+    ) -> None:
+        group_key = _group_key(chat_id)
+        installed, owner_id = claim_group_install(group_key, sender_id)
         if not installed:
             if str(owner_id) == str(sender_id):
+                set_group_setting(group_key, "speaker_enabled", 1)
                 await self.send_message(
                     chat_id,
-                    "✅ FOXY قبلاً در این گروه نصب شده و مدیریت اصلی همین‌جا برای تو محفوظ است.",
+                    "✅ FOXY از قبل در این گروه نصب شده بود؛ پاسخ‌گویی هوشمند دوباره روشن شد. 🦊",
+                    message_id,
+                )
+            else:
+                await self.send_message(
+                    chat_id,
+                    "ℹ️ FOXY قبلاً در این گروه نصب شده است؛ مالک داخلی گروه تغییر نکرده.",
                     message_id,
                 )
             return
-        set_group_setting(_group_key(chat_id), "speaker_enabled", 1)
-        set_group_setting(_group_key(chat_id), "welcome_enabled", 1)
-        await self.send_message(
-            chat_id,
-            "🦊 FOXY AI با موفقیت در این گروه نصب شد!\n\n"
-            "👑 تو به‌عنوان مالک اصلی FOXY در این گروه ثبت شدی؛ این نقش فقط برای همین گروه است.\n"
-            "🛡 برای مدیرکردن یک نفر، روی پیام او ریپلای کن و «ادمین کردن» را بفرست؛ برای لغو، «حذف ادمین» را بفرست.\n"
-            "🤖 هوش مصنوعی گروه روشن است و به پیام‌های عادی پاسخ می‌دهد. برای کنترلش بنویس «هوش مصنوعی خاموش» یا «هوش مصنوعی روشن».\n"
+
+        set_group_setting(group_key, "speaker_enabled", 1)
+        set_group_setting(group_key, "welcome_enabled", 1)
+        owner_name = (owner_name or sender_id).strip()[:80]
+        welcome = (
+            "🦊 سلام! من FOXY AI هستم و با موفقیت در این گروه نصب شدم.\n\n"
+            f"👑 رئیست کیه؟ «{owner_name}»؛ چون اولین نفر «نصب» را فرستاد، مالک داخلی FOXY در این گروه ثبت شد.\n"
+            "🛡 این نقش فقط برای تنظیمات داخلی FOXY است و مدیر واقعی پیام‌رسان را تغییر نمی‌دهد.\n"
+            "🤖 پاسخ‌گویی هوشمند روشن شد و پیام‌های متنی دریافتی گروه را پردازش می‌کنم.\n"
             "🎮 بازی‌های گروهی: «بازی حدس عدد» و «بازی کلمات».\n"
-            "برای راهنما بنویس «راهنما»."
-            " برای دریافت پیام‌های همه اعضا، گزینه دریافت همه پیام‌های گروه را در تنظیمات BotFather روبیکا فعال کن.",
-            message_id,
+            "برای راهنما بنویس «راهنما». 🦊✨"
         )
+        await self.send_message(chat_id, welcome, message_id)
+        gif_path = Path(__file__).resolve().parent / "assets" / "foxy_installed.gif"
+        try:
+            if gif_path.is_file():
+                await self.upload_file(
+                    chat_id, gif_path.name, gif_path.read_bytes(),
+                    caption="🦊✨ من نصب شدم! FOXY AI آماده‌ست.",
+                    reply_to_message_id=message_id or None,
+                )
+            else:
+                logger.warning("Rubika installation GIF asset is missing")
+        except Exception as exc:
+            logger.warning("Rubika installation GIF send failed (%s)", type(exc).__name__)
 
     async def _report_to_owners(self, report: str) -> int:
         delivered = 0
@@ -1578,6 +1600,15 @@ class RubikaClient:
         is_group = not is_private
 
         text = str(message.get("text") or message.get("caption") or "").strip()
+        media_present = any(
+            message.get(key) not in (None, False, "", [], {})
+            for key in ("photo", "video", "document", "file", "voice", "audio", "sticker", "animation")
+        )
+        logger.info(
+            "Rubika incoming update: chat_type=%s has_text=%s has_caption=%s has_media=%s",
+            "private" if is_private else "group", bool(message.get("text")),
+            bool(message.get("caption")), media_present,
+        )
         command, args = _parse_command(text)
         if not command:
             resolved = resolve_persian_command(text)
@@ -1590,10 +1621,16 @@ class RubikaClient:
             # explicitly types «نصب»; joining alone never activates it.
             if not int(group_settings.get("group_installed") or 0):
                 if command in {"/install", "/installgroup"}:
-                    await self._activate_group(chat_id, sender_id, message_id)
+                    await self._activate_group(
+                        chat_id, sender_id, message_id,
+                        str(message.get("sender_name") or message.get("first_name") or sender_id),
+                    )
                 return
             if command in {"/install", "/installgroup"}:
-                await self._activate_group(chat_id, sender_id, message_id)
+                await self._activate_group(
+                    chat_id, sender_id, message_id,
+                    str(message.get("sender_name") or message.get("first_name") or sender_id),
+                )
                 return
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
                 return
