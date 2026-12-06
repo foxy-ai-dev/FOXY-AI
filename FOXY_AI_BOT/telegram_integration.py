@@ -1102,16 +1102,11 @@ async def _is_group_local_owner(update: Update) -> bool:
     return _is_owner(user.id) or str(settings.get("group_owner_id") or "") == str(user.id)
 
 
-async def _update_group_user_list(
-    update: Update, *, key: str, enabled: bool, owner_only: bool = False
+async def _update_group_user_list_owner(
+    update: Update, key: str, enabled: bool
 ) -> None:
     message, chat, user = update.effective_message, update.effective_chat, update.effective_user
-    if not message or not chat or not user or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
-        return
-    if not await (_is_group_local_owner(update) if owner_only else _require_group_admin(update, update._foxy_context if hasattr(update, "_foxy_context") else None)):
-        # _require_group_admin needs the real context; owner-only calls use no native API.
-        if owner_only:
-            await message.reply_text("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند این فهرست را تغییر دهد.")
+    if not message or not chat or not user:
         return
     target = _reply_target(update)
     if not target:
@@ -1137,14 +1132,14 @@ async def group_special_add(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if not await _is_group_local_owner(update):
         await update.effective_message.reply_text("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند کاربر ویژه تعیین کند.")
         return
-    await _update_group_user_list(update, key="special_users", enabled=True, owner_only=True)
+    await _update_group_user_list_owner(update, "special_users", True)
 
 
 async def group_special_remove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _is_group_local_owner(update):
         await update.effective_message.reply_text("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند ویژه را حذف کند.")
         return
-    await _update_group_user_list(update, key="special_users", enabled=False, owner_only=True)
+    await _update_group_user_list_owner(update, "special_users", False)
 
 
 async def group_exempt_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
