@@ -58,12 +58,6 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: python learning_mode_smoke.py
 
-      - name: Persistent owner-only learning mode smoke test
-        env:
-          DATABASE_PATH: "/tmp/foxy-learning-mode.sqlite3"
-        working-directory: FOXY_AI_BOT
-        run: python learning_mode_smoke.py
-
       - name: Panel features, safe learning and diagnostics smoke test
         env:
           DATABASE_PATH: "/tmp/foxy-panel-features.sqlite3"
