@@ -81,7 +81,7 @@ function msg(t,k=""){const e=$("status");e.textContent=t;e.className="status "+k
 async function post(path,data){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(data)});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.detail||"درخواست انجام نشد");return d}
 function showPanel(){ $("admin").classList.add("hidden"); refresh(); }
 $("admin-button").onclick=async()=>{const b=$("admin-button");b.disabled=true;try{await post("/api/foxy-userbot/admin",{password:$("admin-password").value});$("admin-password").value="";showPanel();}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
-$("start").onclick=async()=>{const b=$("start");b.disabled=true;try{const d=await post("/api/foxy-userbot/login/start",{phone:$("phone").value.trim()});msg(d.message||"درخواست ورود فرستاده شد.");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
+$("start").onclick=async()=>{const b=$("start");b.disabled=true;try{const d=await post("/api/foxy-userbot/login/start",{phone:$("phone").value.trim()});msg(d.message||"درخواست ورود ثبت شد؛ منتظر پاسخ سروش بمان.");await refresh();}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 $("send-code").onclick=async()=>{const b=$("send-code");b.disabled=true;try{await post("/api/foxy-userbot/login/code",{code:$("code").value.trim()});$("code").value="";msg("کد ارسال شد؛ در حال بررسی...");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 $("send-password").onclick=async()=>{const b=$("send-password");b.disabled=true;try{await post("/api/foxy-userbot/login/password",{password:$("twofa").value});$("twofa").value="";msg("رمز ارسال شد؛ در حال بررسی...");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 async function refresh(){try{const r=await fetch("/api/foxy-userbot/status",{cache:"no-store",credentials:"same-origin"});if(r.status===401){$("admin").classList.remove("hidden");$("phone-section").classList.add("hidden");return;}const s=await r.json();$("phone-section").classList.toggle("hidden",!["login_required","error","disconnected","setup_required","storage_unavailable"].includes(s.status));$("code-section").classList.toggle("hidden",s.status!=="code_required");$("password-section").classList.toggle("hidden",s.status!=="password_required");$("connected-section").classList.toggle("hidden",s.status!=="connected");const aiText=s.ai?.configured?"موتور هوش مصنوعی تنظیم شده":"تنظیمات هوش مصنوعی ناقص است";const eventText="پیام‌های دریافتی: "+(s.events_received||0)+" | پردازش موفق: "+(s.events_processed||0);const lastText=s.last_event_at?"آخرین پیام: "+s.last_event_at:"هنوز پیامی از سروش دریافت نشده";msg([s.message||"در حال اجرا...",aiText,eventText,lastText].join(" | "),s.status==="connected"?"ok":s.status==="error"?"err":"");if(s.status==="connected")$("account").textContent="حساب متصل: "+(s.account_name||"سروش‌پلاس")+" | شناسه: "+(s.account_id||"");}catch(e){msg("ارتباط با سرویس برقرار نشد.","err")}}
@@ -486,15 +486,19 @@ class HostedUserBot:
                 detail="کلید رمزگذاری نشست در Render معتبر نیست؛ ورود را تا اصلاح آن شروع نکن.",
             ) from exc
         self.stopping = False
+        await self.set_state(
+            "login_starting",
+            "در حال آماده‌سازی اتصال به سروش؛ لطفاً صفحه را باز نگه دار.",
+        )
         self.login_task = asyncio.create_task(self._authenticate(phone))
 
     async def _authenticate(self, phone: str) -> None:
-        client = build_client()
-        self.client = client
+        client = None
+        self.client = None
         loop = asyncio.get_running_loop()
         self.code_future = loop.create_future()
         self.password_future = loop.create_future()
-        stage = "validate_encryption_key"
+        stage = "create_client"
 
         async def get_code() -> str:
             await self.set_state("code_required", "کد ورود ارسال شد؛ آن را فقط در همین پنل وارد کن.")
@@ -509,7 +513,13 @@ class HostedUserBot:
             return await self.password_future
 
         try:
+            stage = "create_client"
+            client = build_client()
+            self.client = client
+
+            stage = "validate_encryption_key"
             _fernet()
+
             stage = "authenticate_account"
             # SplusLib 2.1.0's wrapper returns is_user_authorized() without
             # awaiting it. Call the underlying documented start coroutine and
@@ -670,7 +680,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
         _check_host(request, require_origin=True)
         body = await request.json()
         await manager.begin_login(str(body.get("phone") or "").strip())
-        return {"ok": True, "message": "درخواست ورود آغاز شد."}
+        return {"ok": True, "message": "درخواست ورود ثبت شد؛ در حال آماده‌سازی اتصال به سروش..."}
 
     @app.post("/api/foxy-userbot/login/code")
     async def login_code(request: Request):
