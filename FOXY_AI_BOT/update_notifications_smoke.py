@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     init_db()
 
     assert current_release_id() == "smoke-release-1"
-    assert "با موفقیت دانلود و نصب شد" in UPDATE_COMPLETE_MESSAGE
+    assert "FOXY AI به‌روزرسانی شد" in UPDATE_COMPLETE_MESSAGE
     assert "قابلیت‌های جدید" in UPDATE_COMPLETE_MESSAGE
     assert all(feature in UPDATE_COMPLETE_MESSAGE for feature in RELEASE_FEATURES)
     assert "در حال به‌روزرسانی" in UPDATE_IN_PROGRESS_MESSAGE
