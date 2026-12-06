@@ -31,7 +31,7 @@ from telegram.ext import (
     filters,
 )
 
-from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request
+from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request, invalidate_training_context_cache
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
@@ -1789,6 +1789,8 @@ async def approve_suggestion(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.effective_message.reply_text("شناسه پیشنهاد را بنویس؛ مثال: تأیید پیشنهاد ۱۲")
         return
     ok = approve_knowledge_suggestion(int(raw), int(update.effective_user.id))
+    if ok:
+        invalidate_training_context_cache()
     await update.effective_message.reply_text(
         "✅ پیشنهاد تأیید شد و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است."
     )
@@ -1838,6 +1840,7 @@ async def teachprompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.effective_message.reply_text("متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه.")
     else:
         set_training_prompt(prompt)
+        invalidate_training_context_cache()
         await update.effective_message.reply_text("✅ دستورالعمل مشترک ذخیره شد و از گفتگوی بعدی در هر سه پیام‌رسان اعمال می‌شود.")
 
 async def teach(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1853,6 +1856,7 @@ async def teach(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text("هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد.")
     else:
         item_id = add_shared_knowledge(content, _telegram_user_key(update.effective_user.id))
+        invalidate_training_context_cache()
         await update.effective_message.reply_text(f"✅ این مورد به دانش مشترک هر دو ربات اضافه شد. شناسه: {item_id}")
 
 
@@ -1875,6 +1879,8 @@ async def unlearn(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text("استفاده: /unlearn شناسه")
     else:
         ok = delete_shared_knowledge(int(raw))
+        if ok:
+            invalidate_training_context_cache()
         await update.effective_message.reply_text("مورد دانش حذف شد. ✅" if ok else "چنین شناسه‌ای پیدا نشد.")
 
 
