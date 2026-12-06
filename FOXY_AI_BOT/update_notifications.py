@@ -19,6 +19,27 @@ def _delivery_chat_id(platform: str, chat_id: str | int) -> str:
     return value
 
 
+async def _record_delivery_error(platform: str, exc: BaseException) -> None:
+    """Store a safe per-platform error code without chat IDs or message content."""
+    detail = str(exc)
+    if not re.fullmatch(r"[A-Z0-9_ -]{1,100}", detail or ""):
+        detail = type(exc).__name__
+    try:
+        from storage import record_platform_event
+        await asyncio.to_thread(
+            record_platform_event,
+            platform,
+            "error",
+            status="error",
+            error_code=detail,
+        )
+    except Exception as telemetry_exc:
+        logger.debug(
+            "Platform delivery error telemetry unavailable: platform=%s error_type=%s",
+            platform, type(telemetry_exc).__name__,
+        )
+
+
 async def send_release_notice_once(
     platform: str,
     chat_id: str | int,
@@ -36,6 +57,7 @@ async def send_release_notice_once(
         if not claim_release_notice(platform, delivery_id, release_id):
             return False
     except Exception as exc:
+        await _record_delivery_error(platform, exc)
         logger.warning(
             "Release notice reservation failed: platform=%s error_type=%s",
             platform, type(exc).__name__,
@@ -56,6 +78,7 @@ async def send_release_notice_once(
         safe_detail = str(exc)
         if not re.fullmatch(r"[A-Z0-9_ -]{1,100}", safe_detail or ""):
             safe_detail = type(exc).__name__
+        await _record_delivery_error(platform, exc)
         logger.warning(
             "Release notice delivery failed: platform=%s reason=%s",
             platform, safe_detail,
