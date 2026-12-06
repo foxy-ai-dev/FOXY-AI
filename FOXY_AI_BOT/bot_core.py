@@ -1224,7 +1224,14 @@ async def warn(message):
     chat_id = _chat_id(message)
     count = add_warning(chat_id, target_id)
     log_action(chat_id, _uid(message), target_id, "warn", f"count={count}")
-    suffix = "\nتعداد اخطار به حد تعیین‌شده رسید؛ مدیران گروه باید بررسی کنند." if count >= WARNING_LIMIT else ""
+    if count >= WARNING_LIMIT:
+        settings = get_group_settings(chat_id)
+        mutes = _load_json_setting(settings, "soft_mutes", dict)
+        mutes[str(target_id)] = int(time.time()) + 24 * 60 * 60
+        _save_json_setting(chat_id, "soft_mutes", mutes)
+        suffix = "\\n⛔ حد اخطار تکمیل شد؛ سکوت داخلی ۲۴ ساعته فعال شد."
+    else:
+        suffix = ""
     await message.reply(f"⚠️ برای {_target_name(message)} اخطار ثبت شد. تعداد: {count}/{WARNING_LIMIT}{suffix}")
 
 
@@ -1453,16 +1460,23 @@ async def _set_user_group_flag(message: Any, setting_key: str, enabled: bool, su
     await message.reply(success_text)
 
 
+async def _need_group_owner(message: Any) -> bool:
+    settings = get_group_settings(_chat_id(message))
+    owner_id = str(settings.get("group_owner_id") or "")
+    if _is_owner(_uid(message)) or (owner_id and owner_id == str(_uid(message))):
+        return True
+    await message.reply("این دستور فقط برای مالک داخلی همین گروه یا مالک اصلی FOXY فعال است.")
+    return False
+
+
 async def add_special_user(message):
-    if not _is_group(message) or not _is_owner(_uid(message)):
-        await message.reply("فقط مالک اصلی FOXY می‌تواند کاربر ویژه تعیین کند.")
+    if not _is_group(message) or not await _need_group_owner(message):
         return
     await _set_user_group_flag(message, "special_users", True, "⭐ کاربر به فهرست ویژهٔ همین گروه اضافه شد.")
 
 
 async def remove_special_user(message):
-    if not _is_group(message) or not _is_owner(_uid(message)):
-        await message.reply("فقط مالک اصلی FOXY می‌تواند دسترسی ویژه را حذف کند.")
+    if not _is_group(message) or not await _need_group_owner(message):
         return
     await _set_user_group_flag(message, "special_users", False, "دسترسی ویژهٔ کاربر در این گروه حذف شد.")
 
@@ -1481,6 +1495,32 @@ async def soft_mute_user(message):
 
 async def soft_unmute_user(message):
     await _set_user_group_flag(message, "soft_muted_users", False, "🔊 سکوت داخلی کاربر برداشته شد.")
+
+
+async def soft_ban_user(message):
+    await _set_user_group_flag(
+        message, "soft_muted_users", True,
+        "⛔ محرومیت داخلی FOXY برای این کاربر فعال شد؛ پیام‌های بعدی او حذف می‌شوند. "
+        "در حساب شخصی سروش، این جایگزین بن رسمی است.",
+    )
+
+
+async def soft_unban_user(message):
+    if not await _need_mod(message):
+        return
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای «آن بن»، روی پیام کاربر ریپلای کن.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    muted = _group_user_list(settings, "soft_muted_users")
+    muted.discard(target_id)
+    _save_json_setting(_chat_id(message), "soft_muted_users", sorted(muted))
+    mutes = _load_json_setting(settings, "soft_mutes", dict)
+    mutes.pop(str(target_id), None)
+    _save_json_setting(_chat_id(message), "soft_mutes", mutes)
+    log_action(_chat_id(message), _uid(message), target_id, "soft_unban", "internal ban removed")
+    await message.reply("✅ محرومیت داخلی کاربر برداشته شد.")
 
 
 async def _set_group_profile_value(message, key: str, value: str, label: str) -> None:
@@ -1614,6 +1654,21 @@ async def clear_group_rules(message):
     set_group_setting(_chat_id(message), "rules", "")
     log_action(_chat_id(message), _uid(message), None, "rules", "cleared")
     await message.reply("قوانین گروه پاک شد.")
+
+
+async def date_feature(message) -> None:
+    await message.reply("📅 تاریخ شمسی تهران: " + persian_date_text())
+
+
+async def time_feature(message) -> None:
+    await message.reply("🕒 ساعت تهران: " + tehran_time_text(seconds=True))
+
+
+async def voice_call_unavailable(message) -> None:
+    await message.reply(
+        "ℹ️ شروع یا پایان ویس‌کال از طریق API ربات این پیام‌رسان در نسخهٔ فعلی پشتیبانی نمی‌شود؛ "
+        "تماس صوتی را از خود برنامهٔ پیام‌رسان مدیریت کن."
+    )
 
 
 async def set_group_speaker(message, enabled: bool) -> None:
