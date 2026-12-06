@@ -23,6 +23,10 @@ from mini_game import (
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from response_router import route_message
+from group_controls import (
+    LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
+    match_locked_message, parse_lock_instruction, persian_date_text, tehran_time_text,
+)
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
@@ -204,26 +208,6 @@ def _is_moderator(user_id: int | None) -> bool:
 
 # Group-local permissions are stored separately from real Soroush roles.
 _PENDING_OWNER_TRANSFERS: dict[str, tuple[int, int, float]] = {}
-_LOCK_LABELS = {
-    "text": "متن", "id": "آیدی", "link": "لینک", "sticker": "استیکر",
-    "voice": "ویس", "video": "ویدیو", "audio": "آهنگ", "photo": "عکس",
-    "animation": "گیف", "document": "فایل", "english": "کلمات انگلیسی",
-    "reply": "ریپلای", "forward": "فوروارد", "emoji": "ایموجی", "code": "کد",
-    "bad_words": "فحش و واژه‌های فیلترشده", "poll": "نظرسنجی",
-    "number": "عدد", "phone": "شماره موبایل", "hashtag": "هشتگ", "all": "کل گروه",
-}
-_LOCK_ALIASES = {
-    "متن": "text", "ایدی": "id", "آیدی": "id", "شناسه": "id",
-    "لینک": "link", "استیکر": "sticker", "ویس": "voice",
-    "ویدیو": "video", "فیلم": "video", "آهنگ": "audio", "موزیک": "audio",
-    "عکس": "photo", "تصویر": "photo", "گیف": "animation", "فایل": "document",
-    "کلمات انگلیسی": "english", "انگلیسی": "english", "ریپلای": "reply",
-    "پاسخ": "reply", "فوروارد": "forward", "ایموجی": "emoji", "کد": "code",
-    "فحش": "bad_words", "فحاشی": "bad_words", "نظرسنجی": "poll",
-    "عدد": "number", "شماره موبایل": "phone", "شماره": "phone",
-    "هشتگ": "hashtag", "گروه": "all", "کل گروه": "all",
-}
-
 
 def _load_json_setting(settings: dict, key: str, expected_type):
     raw = settings.get(key, "")
@@ -297,62 +281,33 @@ def _present_message_field(message: Any, raw: dict, *names: str) -> bool:
 
 
 def _group_message_lock_reason(message: Any, settings: dict, text: str) -> str | None:
-    """Return one enabled soft-lock category matched by this Soroush message."""
+    """Match the shared list of Soroush group locks against this message."""
     locks = set(str(x) for x in _load_json_setting(settings, "locked_types", list))
     if not locks:
         return None
     raw = _message_payload(message)
-    if "all" in locks:
-        return "all"
-
-    checks = [
-        ("photo", ("photo",)),
-        ("video", ("video",)),
-        ("audio", ("audio",)),
-        ("voice", ("voice",)),
-        ("sticker", ("sticker",)),
-        ("animation", ("animation", "gif")),
-        ("document", ("document", "file")),
-        ("poll", ("poll",)),
-    ]
-    for key, fields in checks:
-        if key in locks and _present_message_field(message, raw, *fields):
-            return key
-
-    if "reply" in locks and getattr(message, "reply_to_message", None):
-        return "reply"
-    if "forward" in locks and any(
+    media_types = []
+    for key in ("photo", "image", "video", "audio", "voice", "voice_note",
+                "sticker", "animation", "gif", "document", "file"):
+        if _present_message_field(message, raw, key):
+            media_types.append(key)
+    is_forward = any(
         _present_message_field(message, raw, field)
         for field in ("forward_from", "forward_from_chat", "forward_origin", "forward_sender_name")
-    ):
-        return "forward"
-
-    content = text or str(getattr(message, "caption", "") or "")
-    if not content:
-        return None
-    if "text" in locks:
-        return "text"
-    if "link" in locks and _LINK_RE.search(content):
-        return "link"
-    if "id" in locks and re.search(r"(?<!\w)@[A-Za-z0-9_]{3,}|(?:آیدی|ایدی|شناسه)\s*[:：]?\s*\d{5,}", content, re.I):
-        return "id"
-    if "english" in locks and re.search(r"[A-Za-z]{2,}", content):
-        return "english"
-    if "code" in locks and (chr(96) * 3 in content or re.search(r"(?m)^\s{4,}\S", content)):
-        return "code"
-    if "emoji" in locks and re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", content):
-        return "emoji"
-    if "phone" in locks and re.search(r"(?<!\d)(?:\+98|0098|0)9\d{9}(?!\d)", content):
-        return "phone"
-    if "number" in locks and re.search(r"\d", content):
-        return "number"
-    if "hashtag" in locks and re.search(r"(?<!\w)#\w+", content):
-        return "hashtag"
-    if "bad_words" in locks:
-        words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
-        if any(word in content.casefold() for word in words):
-            return "bad_words"
-    return None
+    )
+    is_edit = any(
+        getattr(message, field, None) not in (None, False, "", [], {})
+        for field in ("edit_date", "edited_at", "edit_time")
+    )
+    is_poll = _present_message_field(message, raw, "poll")
+    bad_words = [x for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+    return match_locked_message(
+        locks, text or str(getattr(message, "caption", "") or ""),
+        media_types=media_types,
+        is_reply=bool(getattr(message, "reply_to_message", None)),
+        is_forward=is_forward, is_edit=is_edit, is_poll=is_poll,
+        bad_words=bad_words,
+    )
 
 
 async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str) -> bool:
