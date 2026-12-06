@@ -825,6 +825,9 @@ jobs:
           import time
           from unittest.mock import AsyncMock
           import rubika_integration as ri
+          # Release notices are covered by update_notifications_smoke.py; isolate
+          # adapter behavior here so existing assertions focus on AI/moderation.
+          ri.send_release_notice_once = AsyncMock(return_value=False)
           from storage import (
               init_db, get_memories, get_group_settings, get_group_message_count,
               set_group_setting,
