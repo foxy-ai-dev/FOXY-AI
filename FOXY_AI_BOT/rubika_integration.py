@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 
-from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request
+from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request, invalidate_training_context_cache
 from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
@@ -768,6 +768,8 @@ class RubikaClient:
                 reply = "شناسه پیشنهاد را بنویس؛ مثال: تأیید پیشنهاد ۱۲"
             else:
                 ok = approve_knowledge_suggestion(int(args), _stable_user_id(sender_id))
+                if ok:
+                    invalidate_training_context_cache()
                 reply = "✅ پیشنهاد تأیید شد و به دانش مشترک اضافه شد." if ok else "پیشنهاد پیدا نشد یا قبلاً بررسی شده است."
             await self.send_message(chat_id, reply, message_id)
             return True
@@ -788,6 +790,7 @@ class RubikaClient:
                 reply = "متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه."
             else:
                 set_training_prompt(args)
+                invalidate_training_context_cache()
                 reply = "✅ دستورالعمل مشترک ذخیره شد و از گفتگوی بعدی در هر سه پیام‌رسان اعمال می‌شود."
             await self.send_message(chat_id, reply, message_id)
             return True
@@ -800,6 +803,7 @@ class RubikaClient:
                 reply = "هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد."
             else:
                 item_id = add_shared_knowledge(args, user_key)
+                invalidate_training_context_cache()
                 reply = f"✅ این مورد به دانش مشترک FOXY AI اضافه شد. شناسه: {item_id}"
             await self.send_message(chat_id, reply, message_id)
             return True
@@ -818,6 +822,8 @@ class RubikaClient:
                 reply = "استفاده: /unlearn شناسه"
             else:
                 ok = delete_shared_knowledge(int(args))
+                if ok:
+                    invalidate_training_context_cache()
                 reply = "مورد دانش حذف شد. ✅" if ok else "چنین شناسه‌ای پیدا نشد."
             await self.send_message(chat_id, reply, message_id)
             return True
