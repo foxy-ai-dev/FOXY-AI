@@ -1872,7 +1872,10 @@ class RubikaClient:
             return
         if command in {"/start", "/install", "/installgroup"}:
             if command in {"/install", "/installgroup"}:
-                await self._activate_group(chat_id, sender_id, str(message.get("message_id") or ""))
+                await self._activate_group(
+                    chat_id, sender_id, str(message.get("message_id") or ""),
+                    str(message.get("sender_name") or message.get("first_name") or sender_id),
+                )
             return
         if command in {"/help", "/commands", "/about"}:
             await self.send_message(
