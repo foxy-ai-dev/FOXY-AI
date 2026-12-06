@@ -1558,7 +1558,19 @@ async def group_warn(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     chat_id = _chat_key(update.effective_chat.id)
     count = add_warning(chat_id, target.id)
     log_action(chat_id, update.effective_user.id, target.id, "warn", f"count={count}")
-    suffix = " به حد هشدار رسید؛ مدیران باید بررسی کنند." if count >= WARNING_LIMIT else ""
+    suffix = ""
+    if count >= WARNING_LIMIT:
+        until = datetime.now(timezone.utc) + timedelta(hours=24)
+        try:
+            await context.bot.restrict_chat_member(
+                update.effective_chat.id, target.id,
+                permissions=ChatPermissions.no_permissions(),
+                until_date=until,
+            )
+            suffix = " ⛔ حد اخطار تکمیل شد؛ سکوت ۲۴ ساعته اعمال شد."
+            log_action(chat_id, update.effective_user.id, target.id, "auto-mute", "warning limit reached")
+        except TelegramError:
+            suffix = " ⚠️ حد اخطار تکمیل شد؛ ولی ربات مجوز سکوت‌کردن عضو را ندارد."
     await update.effective_message.reply_text(f"⚠️ برای {target.full_name} اخطار ثبت شد: {count}/{WARNING_LIMIT}.{suffix}")
 
 
@@ -1680,15 +1692,35 @@ async def group_unmute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def group_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
-    target_message = getattr(update.effective_message, "reply_to_message", None)
+    message = update.effective_message
+    chat = update.effective_chat
+    raw_count = _args(context)
+    if raw_count:
+        try:
+            count = max(1, min(100, int(raw_count.split()[0])))
+        except (ValueError, TypeError):
+            await message.reply_text("برای حذف گروهی تعداد ۱ تا ۱۰۰ را وارد کن؛ مثال: حذف پیام ۳۰")
+            return
+        deleted = 0
+        # Telegram message IDs are monotonically increasing, but gaps are normal.
+        for offset in range(count):
+            try:
+                await context.bot.delete_message(chat.id, message.message_id - offset)
+                deleted += 1
+            except TelegramError:
+                continue
+        log_action(_chat_key(chat.id), update.effective_user.id, None, "bulk-delete", f"deleted={deleted}")
+        await context.bot.send_message(chat.id, f"🧹 حذف گروهی پایان یافت؛ {deleted} پیام حذف شد.")
+        return
+    target_message = getattr(message, "reply_to_message", None)
     if not target_message:
-        await update.effective_message.reply_text("برای حذف، روی پیام موردنظر ریپلای کن و /del بزن.")
+        await message.reply_text("برای حذف یک پیام، روی آن ریپلای کن؛ برای حذف گروهی بنویس «حذف پیام ۳۰».")
         return
     try:
         await target_message.delete()
-        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, getattr(target_message.from_user, "id", None), "delete")
+        log_action(_chat_key(chat.id), update.effective_user.id, getattr(target_message.from_user, "id", None), "delete")
     except TelegramError:
-        await update.effective_message.reply_text("حذف نشد؛ مجوز Delete Messages را بررسی کن.")
+        await message.reply_text("حذف نشد؛ مجوز Delete Messages را بررسی کن.")
 
 
 async def group_pin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2041,17 +2073,51 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
     user = update.effective_user
     if not message or not chat or not user or user.is_bot:
         return False
-    increment_group_messages(_chat_key(chat.id))
-    record_group_user_message(_chat_key(chat.id), int(user.id))
+    chat_key = _chat_key(chat.id)
+    increment_group_messages(chat_key)
+    record_group_user_message(chat_key, int(user.id))
     if await _is_group_admin(update, context):
         return False
-    settings = get_group_settings(_chat_key(chat.id))
+    settings = get_group_settings(chat_key)
+    exempt = {str(item) for item in (settings.get("exempt_users") or [])}
+    if str(user.id) in exempt:
+        return False
+
     text = (message.text or message.caption or "").strip()
-    if settings.get("antilink") and _GROUP_LINK_RE.search(text):
+    try:
+        locked_types = json.loads(str(settings.get("locked_types") or "[]"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        locked_types = []
+    bad_words = [x.strip() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+    media_types = []
+    for field in ("photo", "video", "audio", "voice", "video_note", "document", "sticker", "animation"):
+        if getattr(message, field, None):
+            media_types.append(field)
+    is_forward = bool(
+        getattr(message, "forward_origin", None)
+        or getattr(message, "forward_date", None)
+        or getattr(message, "forward_from", None)
+        or getattr(message, "forward_from_chat", None)
+    )
+    is_edit = bool(getattr(message, "edit_date", None))
+    locked_reason = match_locked_message(
+        locked_types, text, media_types=media_types,
+        is_reply=bool(getattr(message, "reply_to_message", None)),
+        is_forward=is_forward, is_edit=is_edit,
+        is_poll=bool(getattr(message, "poll", None)), bad_words=bad_words,
+    )
+    action = ""
+    auto_ban = False
+    if locked_reason:
+        action = "lock:" + locked_reason
+        auto_ban = True
+    elif is_suspicious_hang_code(text):
+        action = "hang_code"
+        auto_ban = True
+    elif settings.get("antilink") and _GROUP_LINK_RE.search(text):
         action = "antilink"
-    else:
-        action = ""
-    if not action and settings.get("antispam"):
+        auto_ban = True
+    elif settings.get("antispam"):
         key = (chat.id, user.id)
         now = time.monotonic()
         window = _GROUP_RECENT[key]
@@ -2070,11 +2136,26 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
         normalized = " ".join(text.casefold().split())
         if normalized and any(old == normalized for _, old in list(window)[:-1]):
             action = "antirepeat"
-    if not action:
-        bad_words = [x.casefold() for x in str(settings.get("bad_words", "")).splitlines() if x.strip()]
+    if not action and bad_words:
         lowered = text.casefold()
-        if any(word in lowered for word in bad_words):
+        if any(word.casefold() in lowered for word in bad_words):
             action = "badword"
+    if not action:
+        muted = {str(item) for item in (settings.get("soft_muted_users") or [])}
+        if str(user.id) in muted:
+            action = "soft_mute"
+        else:
+            raw_expiry = None
+            try:
+                mutes = json.loads(str(settings.get("soft_mutes") or "{}"))
+                raw_expiry = mutes.get(str(user.id)) if isinstance(mutes, dict) else None
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raw_expiry = None
+            try:
+                if raw_expiry is not None and float(raw_expiry) > time.time():
+                    action = "soft_mute"
+            except (TypeError, ValueError):
+                pass
     if not action:
         return False
     try:
@@ -2082,7 +2163,28 @@ async def _moderate_group_message(update: Update, context: ContextTypes.DEFAULT_
     except TelegramError:
         logger.info("Group moderation filter could not delete a message (action=%s)", action)
         return False
-    log_action(_chat_key(chat.id), None, user.id, f"{action}-delete")
+
+    if auto_ban:
+        try:
+            await context.bot.ban_chat_member(chat.id, user.id)
+            log_action(chat_key, None, user.id, f"{action}-ban")
+            logger.info("Telegram moderation auto-ban completed: action=%s", action)
+        except TelegramError as exc:
+            # Do not claim a ban when the API did not accept it. Fall back to a
+            # 24-hour restriction where possible, retaining the message deletion.
+            try:
+                await context.bot.restrict_chat_member(
+                    chat.id, user.id,
+                    permissions=ChatPermissions.no_permissions(),
+                    until_date=datetime.now(timezone.utc) + timedelta(hours=24),
+                )
+                log_action(chat_key, None, user.id, f"{action}-temp-mute")
+                logger.warning("Telegram auto-ban unavailable; temporary mute applied: %s", type(exc).__name__)
+            except TelegramError:
+                logger.warning("Telegram lock deleted message but could not ban/mute: %s", type(exc).__name__)
+                log_action(chat_key, None, user.id, f"{action}-delete-only")
+    else:
+        log_action(chat_key, None, user.id, f"{action}-delete")
     return True
 
 
