@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO)
 def _known_release_targets(platform: str, owner_ids) -> list[str]:
     try:
         init_db()
-        groups = list_installed_group_chat_ids(platform, limit=50)
+        groups = list_installed_group_chat_ids(platform, limit=20)
     except Exception as exc:
         logger.warning(
             "Could not load installed groups for release notice: platform=%s error_type=%s",
@@ -322,7 +322,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="FOXY AI Multi-Platform Bot",
-    version="1.3.0",
+    version="1.3.1",
     lifespan=lifespan,
     # The hosted platform currently injects an OpenTelemetry logger provider
     # whose get_logger signature is incompatible with FastAPI's native ASGI
