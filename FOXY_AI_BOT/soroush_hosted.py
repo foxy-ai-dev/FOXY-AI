@@ -668,7 +668,7 @@ manager = HostedUserBot()
 
 def _soroush_release_targets() -> list[str]:
     try:
-        groups = list_installed_group_chat_ids("soroush", limit=50)
+        groups = list_installed_group_chat_ids("soroush", limit=20)
     except Exception as exc:
         logger.warning("Could not load Soroush groups for release notice (%s)", type(exc).__name__)
         groups = []
