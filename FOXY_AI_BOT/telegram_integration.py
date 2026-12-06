@@ -37,6 +37,10 @@ from mini_game import start_group_number_game, start_group_word_game, answer_gro
 from persian_commands import resolve_persian_command
 from response_router import route_message
 from search_service import search as web_search
+from group_controls import (
+    LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
+    normalize_group_text, persian_date_text, tehran_time_text,
+)
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
@@ -84,6 +88,7 @@ _GROUP_LINK_RE = re.compile(r"(?:https?://|www\.|t\.me/|telegram\.me/)", re.IGNO
 _GROUP_RECENT: dict[tuple[int, int], deque[tuple[float, str]]] = defaultdict(deque)
 _ADMIN_CACHE: dict[tuple[int, int], tuple[float, bool]] = {}
 _ADMIN_CACHE_TTL = 12.0
+_PENDING_GROUP_OWNER_TRANSFERS: dict[int, tuple[int, float]] = {}
 
 
 def _telegram_user_key(user_id: int) -> int:
