@@ -654,6 +654,28 @@ def add_history(chat_id: str, user_id: int, role: str, content: str) -> None:
         )
 
 
+def add_history_exchange(chat_id: str, user_id: int, prompt: str, reply: str) -> None:
+    """Persist one complete AI turn in a single transaction and connection."""
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO history(chat_id,user_id,role,content,created_at) VALUES(?,?,?,?,?)",
+            (chat_id, user_id, "user", str(prompt)[:3000], _now()),
+        )
+        _execute(
+            db,
+            "INSERT INTO history(chat_id,user_id,role,content,created_at) VALUES(?,?,?,?,?)",
+            (chat_id, user_id, "assistant", str(reply)[:3000], _now()),
+        )
+        keep = MAX_AI_HISTORY * 2
+        _execute(
+            db,
+            "DELETE FROM history WHERE chat_id=? AND user_id=? AND id NOT IN "
+            "(SELECT id FROM history WHERE chat_id=? AND user_id=? ORDER BY id DESC LIMIT ?)",
+            (chat_id, user_id, chat_id, user_id, keep),
+        )
+
+
 def get_history(chat_id: str, user_id: int) -> list[dict[str, str]]:
     with _connect() as db:
         rows = _execute(
