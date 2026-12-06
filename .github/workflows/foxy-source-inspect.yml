@@ -28,6 +28,11 @@ jobs:
       - name: Compile Python source
         run: python -m compileall -q FOXY_AI_BOT
 
+      - name: Resilient web search smoke test
+        working-directory: FOXY_AI_BOT
+        run: python search_service_smoke.py
+
+
       - name: Persian no-slash command router smoke test
         working-directory: FOXY_AI_BOT
         run: python command_router_smoke.py
