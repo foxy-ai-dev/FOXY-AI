@@ -44,6 +44,9 @@ jobs:
       - name: Fast response router smoke test
         working-directory: FOXY_AI_BOT
         run: python response_router_smoke.py
+      - name: Deployment notification smoke test
+        working-directory: FOXY_AI_BOT
+        run: python update_notifications_smoke.py
  
       - name: Full AI mode and creator identity smoke test
         working-directory: FOXY_AI_BOT
@@ -822,6 +825,9 @@ jobs:
           import time
           from unittest.mock import AsyncMock
           import rubika_integration as ri
+          # Release notices are covered by update_notifications_smoke.py; isolate
+          # adapter behavior here so existing assertions focus on AI/moderation.
+          ri.send_release_notice_once = AsyncMock(return_value=False)
           from storage import (
               init_db, get_memories, get_group_settings, get_group_message_count,
               set_group_setting,

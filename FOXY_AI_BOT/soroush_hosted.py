@@ -26,7 +26,9 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from settings import DATABASE_URL, RENDER_EXTERNAL_URL
+from settings import DATABASE_URL, RENDER_EXTERNAL_URL, OWNER_IDS
+from storage import list_installed_group_chat_ids
+from update_notifications import notify_release_targets, notify_update_in_progress_targets
 from soroush_userbot import DATA_DIR, SESSION_NAME, build_client, register_handlers
 
 logger = logging.getLogger("foxy.hosted_soroush")
@@ -240,6 +242,7 @@ class HostedUserBot:
         self.login_task: asyncio.Task | None = None
         self.runner_task: asyncio.Task | None = None
         self.sync_task: asyncio.Task | None = None
+        self.release_notice_task: asyncio.Task | None = None
         self.code_future: asyncio.Future | None = None
         self.password_future: asyncio.Future | None = None
         self.save_lock = asyncio.Lock()
@@ -437,6 +440,11 @@ class HostedUserBot:
                     account_id=str(me.get("id", "")),
                 )
                 logger.info("Soroush UserBot socket connected; event handler is active")
+                if self.release_notice_task is None or self.release_notice_task.done():
+                    self.release_notice_task = asyncio.create_task(
+                        _announce_soroush_release(),
+                        name="foxy-soroush-release-announcement",
+                    )
 
                 # run_until_disconnected is the library's documented event loop.
                 # A periodic get_me check detects half-open sockets without reading
@@ -638,6 +646,13 @@ class HostedUserBot:
         if not self.password_future.done():
             self.password_future.set_result(password)
 
+    async def cancel_release_announcement(self) -> None:
+        task = self.release_notice_task
+        self.release_notice_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def shutdown(self) -> None:
         self.stopping = True
         if self.client is not None:
@@ -647,7 +662,11 @@ class HostedUserBot:
                 logger.warning("Final session snapshot failed (%s)", type(exc).__name__)
             await self._safe_stop(self.client)
 
-        tasks = [task for task in (self.sync_task, self.runner_task, self.login_task) if task and not task.done()]
+        tasks = [
+            task for task in (
+                self.sync_task, self.runner_task, self.login_task, self.release_notice_task
+            ) if task and not task.done()
+        ]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -655,9 +674,39 @@ class HostedUserBot:
         self.client = None
         self.runner_task = None
         self.sync_task = None
+        self.release_notice_task = None
 
 
 manager = HostedUserBot()
+
+
+def _soroush_release_targets() -> list[str]:
+    try:
+        groups = list_installed_group_chat_ids("soroush", limit=20)
+    except Exception as exc:
+        logger.warning("Could not load Soroush groups for release notice (%s)", type(exc).__name__)
+        groups = []
+    return list(dict.fromkeys([*groups, *(str(item) for item in OWNER_IDS)]))
+
+
+async def _soroush_send_notice(chat_id: str, text: str):
+    client = manager.client
+    if client is None or not manager.is_connected():
+        raise RuntimeError("Soroush UserBot is not connected")
+    destination = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
+    return await client.send_message(destination, text)
+
+
+async def _announce_soroush_release(*, in_progress: bool = False) -> None:
+    if manager.client is None or not manager.is_connected():
+        return
+    targets = _soroush_release_targets()
+    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
+    sent, failed = await notifier("soroush", targets, _soroush_send_notice)
+    logger.info(
+        "FOXY Soroush deployment notice: stage=%s sent=%s failed=%s",
+        "in_progress" if in_progress else "complete", sent, failed,
+    )
 
 
 def install_hosted_userbot(app: FastAPI) -> None:
@@ -832,6 +881,11 @@ def install_hosted_userbot(app: FastAPI) -> None:
         try:
             yield
         finally:
+            await manager.cancel_release_announcement()
+            try:
+                await _announce_soroush_release(in_progress=True)
+            except Exception as exc:
+                logger.warning("Soroush shutdown notice failed (%s)", type(exc).__name__)
             await manager.shutdown()
 
     previous = app.router.lifespan_context

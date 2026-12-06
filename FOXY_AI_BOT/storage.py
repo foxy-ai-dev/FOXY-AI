@@ -155,6 +155,13 @@ def init_db() -> None:
                 expires_at BIGINT NOT NULL,
                 PRIMARY KEY(platform,chat_id,user_id)
             )""",
+            """CREATE TABLE IF NOT EXISTS release_notice_deliveries (
+                platform TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                release_id TEXT NOT NULL,
+                notified_at TEXT NOT NULL,
+                PRIMARY KEY(platform,chat_id,release_id)
+            )""",
             """CREATE TABLE IF NOT EXISTS learning_documents (
                 id BIGSERIAL PRIMARY KEY,
                 filename TEXT NOT NULL UNIQUE,
@@ -335,6 +342,13 @@ def init_db() -> None:
                 expires_at INTEGER NOT NULL,
                 PRIMARY KEY(platform,chat_id,user_id)
             );
+            CREATE TABLE IF NOT EXISTS release_notice_deliveries (
+                platform TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                release_id TEXT NOT NULL,
+                notified_at TEXT NOT NULL,
+                PRIMARY KEY(platform,chat_id,release_id)
+            );
             CREATE TABLE IF NOT EXISTS learning_documents (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 filename TEXT NOT NULL UNIQUE,
@@ -451,6 +465,75 @@ def init_db() -> None:
         for column, definition in migrations.items():
             if column not in existing_columns:
                 db.execute(f"ALTER TABLE group_settings ADD COLUMN {column} {definition}")
+
+
+def has_release_notice(platform: str, chat_id: str, release_id: str) -> bool:
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT 1 FROM release_notice_deliveries WHERE platform=? AND chat_id=? AND release_id=? LIMIT 1",
+            (str(platform), str(chat_id), str(release_id)),
+        ).fetchone()
+    return row is not None
+
+
+def claim_release_notice(platform: str, chat_id: str, release_id: str) -> bool:
+    """Atomically reserve a notice before sending it so concurrent updates cannot duplicate it."""
+    with _connect() as db:
+        cursor = _execute(
+            db,
+            "INSERT INTO release_notice_deliveries(platform,chat_id,release_id,notified_at) "
+            "VALUES(?,?,?,?) ON CONFLICT(platform,chat_id,release_id) DO NOTHING",
+            (str(platform), str(chat_id), str(release_id), _now()),
+        )
+        return cursor.rowcount > 0
+
+
+def unclaim_release_notice(platform: str, chat_id: str, release_id: str) -> None:
+    """Allow a later retry only when the platform send failed."""
+    with _connect() as db:
+        _execute(
+            db,
+            "DELETE FROM release_notice_deliveries WHERE platform=? AND chat_id=? AND release_id=?",
+            (str(platform), str(chat_id), str(release_id)),
+        )
+
+
+def mark_release_notice(platform: str, chat_id: str, release_id: str) -> None:
+    # Compatibility helper for migrations/tests that mark a delivery explicitly.
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO release_notice_deliveries(platform,chat_id,release_id,notified_at) "
+            "VALUES(?,?,?,?) ON CONFLICT(platform,chat_id,release_id) DO NOTHING",
+            (str(platform), str(chat_id), str(release_id), _now()),
+        )
+
+
+def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
+    """Return recently-known platform group IDs that explicitly installed FOXY."""
+    safe_limit = max(1, min(200, int(limit)))
+    if platform == "telegram":
+        condition = "chat_id LIKE 'telegram:%'"
+    elif platform == "rubika":
+        condition = "chat_id LIKE 'rubika:%'"
+    elif platform == "soroush":
+        condition = "chat_id NOT LIKE 'telegram:%' AND chat_id NOT LIKE 'rubika:%'"
+    else:
+        raise ValueError("Unsupported platform")
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT chat_id FROM group_settings "
+            f"WHERE group_installed=1 AND {condition} ORDER BY chat_id LIMIT ?",
+            (safe_limit,),
+        ).fetchall()
+    result = []
+    prefix = f"{platform}:"
+    for row in rows:
+        value = str(row["chat_id"])
+        result.append(value[len(prefix):] if value.startswith(prefix) else value)
+    return result
 
 
 def add_memory(user_id: int, note: str) -> None:

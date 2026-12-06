@@ -23,6 +23,7 @@ from mini_game import (
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from response_router import extract_wake_prompt, route_message, process_ai_activation
+from update_notifications import send_release_notice_once
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
@@ -2752,6 +2753,7 @@ async def catch_all(message):
         if resolve_persian_command(text) and resolve_persian_command(text)[0] == "/install":
             await install_group(message)
             return
+        await send_release_notice_once("soroush", chat_id, message.reply)
         # Welcome new members only after the group owner has explicitly installed FOXY.
         member_list = (
             getattr(message, "new_chat_members", None)
@@ -2868,6 +2870,8 @@ async def catch_all(message):
     # remain as compatibility aliases but are no longer needed by users.
     if user_id is None:
         return
+    # Private conversations receive the release note once after a deploy.
+    await send_release_notice_once("soroush", chat_id, message.reply)
     if text.startswith("/"):
         await _dispatch_persian_menu(message, text)
         return

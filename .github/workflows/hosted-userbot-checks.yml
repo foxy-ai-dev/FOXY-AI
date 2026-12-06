@@ -20,3 +20,5 @@ jobs:
         run: python FOXY_AI_BOT/soroush_hosted_smoke.py
       - name: Fast reply, explicit AI activation and persistent learning smoke test
         run: python FOXY_AI_BOT/response_router_smoke.py
+      - name: Deployment notification smoke test
+        run: python FOXY_AI_BOT/update_notifications_smoke.py
