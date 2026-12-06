@@ -130,7 +130,7 @@ def extract_ai_prompt(text: str) -> str | None:
     match = pattern.match(lookup)
     if not match:
         return None
-    return original[match.end():].lstrip(" \\t\\r\\n،,:؛.!؟-").strip()
+    return original[match.end():].lstrip(" \t\r\n،,:؛.!؟-").strip()
 
 
 def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
