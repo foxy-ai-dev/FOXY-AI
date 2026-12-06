@@ -85,5 +85,31 @@ assert "async def close_http_client()" in (root / "ai_service.py").read_text(enc
 assert "FOXY AI هستم" in (root / "response_router.py").read_text(encoding="utf-8")
 assert "await self.delete_message(chat_id, status_id)" in rubika
 
+# The owner learning interface is part of the authenticated web dashboard only.
+for route in (
+    "/api/foxy-learning/prompt", "/api/foxy-learning/clear",
+    "/api/foxy-learning/documents",
+):
+    assert route in hosted, f"Missing owner-only learning route: {route}"
+for item in (
+    "def learning_prompt_get", "def learning_prompt_save",
+    "def learning_prompt_clear", "def learning_documents_get",
+    "def learning_documents_save", "def learning_documents_delete",
+    "_require_admin(request)", "require_origin=True",
+    "آموزش فاکسی با موفقیت ذخیره شد", "یادگرفتن فاکسی",
+):
+    assert item in hosted, f"Missing admin learning feature/security check: {item}"
+assert "maxlength=\\"500000\\"" in hosted
+assert "500 * 1024 * 1024" in (root / "storage.py").read_text(encoding="utf-8")
+assert "def set_training_prompt(" in (root / "storage.py").read_text(encoding="utf-8")
+assert "def search_learning_documents(" in (root / "storage.py").read_text(encoding="utf-8")
+assert "search_learning_documents" in (root / "ai_service.py").read_text(encoding="utf-8")
+for name, source in (
+    ("Soroush", core), ("Telegram", telegram), ("Rubika", rubika),
+):
+    assert "process_ai_activation" in source, f"{name} adapter is missing explicit AI activation"
+    assert "route_message(" in source, f"{name} adapter is missing fast response routing"
+
 print("Soroush UserBot feature bridge and legacy webhook removal checks passed.")
+print("Owner-only training dashboard, persistent storage, RAG and explicit AI routing checks passed.")
 print("Telegram/Rubika Bot API adapters remain enabled.")
