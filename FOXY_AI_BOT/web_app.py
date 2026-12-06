@@ -404,7 +404,3 @@ async def telegram_webhook(secret: str, request: Request):
         logger.exception("Telegram webhook processing failed: %r", exc)
         raise HTTPException(status_code=500, detail="Telegram update processing failed") from exc
 
-
-# Password-protected hosted personal-account panel (separate from Bot API).
-from soroush_hosted import install_hosted_soroush
-install_hosted_soroush(app)
