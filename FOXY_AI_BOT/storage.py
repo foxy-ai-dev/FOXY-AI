@@ -1343,7 +1343,11 @@ def reject_knowledge_suggestion(item_id: int) -> bool:
         return cur.rowcount > 0
 
 
+_AUTO_SUGGEST_CACHE: tuple[float, bool] | None = None
+
+
 def set_auto_suggest_enabled(enabled: bool) -> None:
+    global _AUTO_SUGGEST_CACHE
     with _connect() as db:
         _execute(
             db,
@@ -1351,16 +1355,23 @@ def set_auto_suggest_enabled(enabled: bool) -> None:
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             ("auto_suggest_enabled", "on" if enabled else "off"),
         )
+    _AUTO_SUGGEST_CACHE = (time.monotonic(), bool(enabled))
 
 
 def is_auto_suggest_enabled() -> bool:
+    global _AUTO_SUGGEST_CACHE
+    now = time.monotonic()
+    if _AUTO_SUGGEST_CACHE and now - _AUTO_SUGGEST_CACHE[0] < 30:
+        return _AUTO_SUGGEST_CACHE[1]
     with _connect() as db:
         row = _execute(
             db,
             "SELECT value FROM learning_settings WHERE key=?",
             ("auto_suggest_enabled",),
         ).fetchone()
-    return bool(row and str(row["value"]).casefold() in {"on", "1", "true", "yes"})
+    enabled = bool(row and str(row["value"]).casefold() in {"on", "1", "true", "yes"})
+    _AUTO_SUGGEST_CACHE = (now, enabled)
+    return enabled
 
 
 _AUTO_SUGGEST_RE = re.compile(
