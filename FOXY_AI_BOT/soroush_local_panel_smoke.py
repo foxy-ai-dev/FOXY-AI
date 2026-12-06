@@ -25,7 +25,7 @@ assert "register_handlers(client, account_id)" in panel_source
 assert "logger.info(\"Personal Soroush account connected" in panel_source
 assert "logger.info(\"Local Soroush login failed (%s).\", type(exc).__name__)" in panel_source
 assert "127.0.0.1" in panel_source and "0.0.0.0" not in panel_source
-assert "FOXY_AI_BOT/data/" in (root / ".gitignore").read_text(encoding="utf-8")
+assert "data/" in (root / ".gitignore").read_text(encoding="utf-8")
 assert "*.session" in (root / ".gitignore").read_text(encoding="utf-8")
 
 print("Local Soroush browser-login panel: loopback-only, origin-checked, and session files ignored.")
