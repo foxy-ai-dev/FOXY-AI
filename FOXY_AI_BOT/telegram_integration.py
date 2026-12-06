@@ -81,6 +81,7 @@ from storage import (
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
+_GROUP_INSTALL_NOTICE_SENT: set[str] = set()
 
 # Hosted Telegram Bot API download limit for bots.
 MAX_TELEGRAM_DOWNLOAD_BYTES = 20 * 1024 * 1024
@@ -961,6 +962,16 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             resolved = resolve_persian_command(text)
             if resolved and resolved[0] in {"/install", "/installgroup"}:
                 await installgroup_command(update, context)
+            elif text and _chat_key(chat.id) not in _GROUP_INSTALL_NOTICE_SENT:
+                try:
+                    await message.reply_text(
+                        "🦊 من به این گروه اضافه شده‌ام، اما هنوز فعال نشده‌ام.\n"
+                        "برای راه‌اندازی، فقط عبارت «نصب» را بفرست تا پاسخ‌گویی هوشمند فعال شود."
+                    )
+                    _GROUP_INSTALL_NOTICE_SENT.add(_chat_key(chat.id))
+                    logger.info("Telegram group activation notice delivered")
+                except TelegramError:
+                    logger.exception("Could not send Telegram group activation notice")
             return
         logger.info(
             "Telegram group text handler matched: has_text=%s has_caption=%s",
