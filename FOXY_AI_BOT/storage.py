@@ -782,7 +782,7 @@ def set_bot_setting(key: str, value: str) -> None:
         )
 
 
-TRAINING_PROMPT_MAX_CHARS = 120_000
+TRAINING_PROMPT_MAX_CHARS = 500_000
 LEARNING_STORAGE_QUOTA_BYTES = 500 * 1024 * 1024
 LEARNING_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024
 
@@ -985,8 +985,8 @@ def _normalize_learning_text(value: str) -> str:
             "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
         })
     )
-    normalized = re.sub(r"[\\u064b-\\u065f\\u0670]", "", normalized)
-    normalized = re.sub(r"[\\u200c\\u200d\\u200e\\u200f]", " ", normalized)
+    normalized = re.sub(r"[\u064b-\u065f\u0670]", "", normalized)
+    normalized = re.sub(r"[\u200c\u200d\u200e\u200f]", " ", normalized)
     return " ".join(normalized.casefold().split())
 
 
