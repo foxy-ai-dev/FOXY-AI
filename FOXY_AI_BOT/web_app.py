@@ -13,6 +13,7 @@ from settings import (
     RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET,
 )
 from telegram_integration import telegram_application
+from ai_service import close_http_client, health_status as ai_health_status
 from rubika_integration import RubikaClient
 from soroush_hosted import manager as hosted_userbot_manager, install_hosted_userbot
 
@@ -237,6 +238,10 @@ async def lifespan(app: FastAPI):
                 await telegram_application.shutdown()
             except Exception as exc:
                 logger.warning("Telegram application shutdown failed: %r", exc)
+        try:
+            await close_http_client()
+        except Exception as exc:
+            logger.warning("AI HTTP client shutdown failed (%s)", type(exc).__name__)
 
 
 
@@ -264,7 +269,8 @@ async def health():
         "service": "FOXY AI",
         "telegram_enabled": bool(TELEGRAM_BOT_TOKEN),
         "rubika_enabled": _rubika_client is not None,
-        "soroush_userbot": hosted_userbot_manager.status(),
+        "soroush_userbot": hosted_userbot_manager.public_status(),
+        "ai": ai_health_status(),
     }
 
 

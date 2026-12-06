@@ -6,7 +6,7 @@ import contextvars
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 from dotenv import load_dotenv
 
@@ -199,7 +199,13 @@ def _reply_event_id(event: Any) -> Any:
     return None
 
 
-def register_handlers(client: SplusClient, account_id: int, account_info: dict | None = None):
+def register_handlers(
+    client: SplusClient,
+    account_id: int,
+    account_info: dict | None = None,
+    on_event: Callable[[str, str | None], None] | None = None,
+):
+    """Attach incoming messages to FOXY and report metadata-only health events."""
     import bot_core as core
     from storage import init_db
 
@@ -207,18 +213,44 @@ def register_handlers(client: SplusClient, account_id: int, account_info: dict |
     account_id = int(account_id)
     core.bot = _SoroushBotBridge(client, account_id, account_info)
 
+    def notify(stage: str, error_type: str | None = None) -> None:
+        if on_event is None:
+            return
+        try:
+            on_event(stage, error_type)
+        except Exception as exc:
+            logger.debug("UserBot health callback failed (%s)", type(exc).__name__)
+
     @client.on_message(incoming=True)
     async def on_message(event: Any):
         if bool(getattr(event, "is_me", False)) or bool(getattr(event, "is_channel", False)):
             return
-        sender_id = _as_int(getattr(event, "sender_id", None))
+
+        sender = getattr(event, "from_user", None)
+        sender_id = _as_int(
+            getattr(event, "sender_id", None) or getattr(sender, "id", None)
+        )
         if sender_id is None or sender_id == account_id:
             return
-        if not (bool(getattr(event, "is_group", False)) or bool(getattr(event, "is_private", False))):
+
+        is_group = bool(getattr(event, "is_group", False))
+        is_private = bool(getattr(event, "is_private", False))
+        if not (is_group or is_private):
             return
+
         chat_id = getattr(event, "chat_id", None)
         if chat_id is None:
             return
+
+        text = getattr(event, "raw_text", None) or getattr(event, "text", None)
+        caption = getattr(event, "caption", None)
+        logger.info(
+            "Soroush incoming event: chat_type=%s has_text=%s has_caption=%s",
+            "group" if is_group else "private",
+            bool(text),
+            bool(caption),
+        )
+        notify("received")
 
         reply_event = getattr(event, "reply_to_message", None)
         if callable(reply_event):
@@ -235,17 +267,21 @@ def register_handlers(client: SplusClient, account_id: int, account_info: dict |
         token = _CURRENT_MESSAGE.set(message)
         try:
             await core.catch_all(message)
+            notify("processed")
         except errors.FloodWaitError as exc:
             wait = getattr(exc, "seconds", None) or getattr(exc, "retry_after", None) or 5
+            notify("error", type(exc).__name__)
             logger.warning("Soroush UserBot rate limit; retry after %s seconds", wait)
         except errors.SplusError as exc:
+            notify("error", type(exc).__name__)
             logger.warning("Soroush UserBot API failure (%s)", type(exc).__name__)
-        except Exception:
+        except Exception as exc:
+            notify("error", type(exc).__name__)
             logger.exception("Unexpected Soroush UserBot message handler failure")
         finally:
             _CURRENT_MESSAGE.reset(token)
 
-    logger.info("Soroush UserBot connected to the shared FOXY feature engine")
+    logger.info("Soroush UserBot incoming-message handler registered")
     return on_message
 
 

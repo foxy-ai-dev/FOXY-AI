@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -83,7 +84,7 @@ $("admin-button").onclick=async()=>{const b=$("admin-button");b.disabled=true;tr
 $("start").onclick=async()=>{const b=$("start");b.disabled=true;try{const d=await post("/api/foxy-userbot/login/start",{phone:$("phone").value.trim()});msg(d.message||"درخواست ورود فرستاده شد.");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 $("send-code").onclick=async()=>{const b=$("send-code");b.disabled=true;try{await post("/api/foxy-userbot/login/code",{code:$("code").value.trim()});$("code").value="";msg("کد ارسال شد؛ در حال بررسی...");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 $("send-password").onclick=async()=>{const b=$("send-password");b.disabled=true;try{await post("/api/foxy-userbot/login/password",{password:$("twofa").value});$("twofa").value="";msg("رمز ارسال شد؛ در حال بررسی...");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
-async function refresh(){try{const r=await fetch("/api/foxy-userbot/status",{cache:"no-store",credentials:"same-origin"});if(r.status===401){$("admin").classList.remove("hidden");$("phone-section").classList.add("hidden");return;}const s=await r.json();$("phone-section").classList.toggle("hidden",!["login_required","error","disconnected","setup_required","storage_unavailable"].includes(s.status));$("code-section").classList.toggle("hidden",s.status!=="code_required");$("password-section").classList.toggle("hidden",s.status!=="password_required");$("connected-section").classList.toggle("hidden",s.status!=="connected");msg(s.message||"در حال اجرا...",s.status==="connected"?"ok":s.status==="error"?"err":"");if(s.status==="connected")$("account").textContent="حساب متصل: "+(s.account_name||"سروش‌پلاس")+" | شناسه: "+(s.account_id||"");}catch(e){msg("ارتباط با سرویس برقرار نشد.","err")}}
+async function refresh(){try{const r=await fetch("/api/foxy-userbot/status",{cache:"no-store",credentials:"same-origin"});if(r.status===401){$("admin").classList.remove("hidden");$("phone-section").classList.add("hidden");return;}const s=await r.json();$("phone-section").classList.toggle("hidden",!["login_required","error","disconnected","setup_required","storage_unavailable"].includes(s.status));$("code-section").classList.toggle("hidden",s.status!=="code_required");$("password-section").classList.toggle("hidden",s.status!=="password_required");$("connected-section").classList.toggle("hidden",s.status!=="connected");const aiText=s.ai?.configured?"موتور هوش مصنوعی تنظیم شده":"تنظیمات هوش مصنوعی ناقص است";const eventText="پیام‌های دریافتی: "+(s.events_received||0)+" | پردازش موفق: "+(s.events_processed||0);const lastText=s.last_event_at?"آخرین پیام: "+s.last_event_at:"هنوز پیامی از سروش دریافت نشده";msg([s.message||"در حال اجرا...",aiText,eventText,lastText].join(" | "),s.status==="connected"?"ok":s.status==="error"?"err":"");if(s.status==="connected")$("account").textContent="حساب متصل: "+(s.account_name||"سروش‌پلاس")+" | شناسه: "+(s.account_id||"");}catch(e){msg("ارتباط با سرویس برقرار نشد.","err")}}
 setInterval(()=>{if($("admin").classList.contains("hidden"))refresh()},5000);
 </script></body></html>"""
 
@@ -119,10 +120,16 @@ def _require_admin(request: Request) -> str:
 
 
 def _fernet() -> Fernet:
+    """Load and validate the session encryption key without exposing its value."""
     key = os.getenv("FOXY_USERBOT_SESSION_KEY", "").strip()
     if not key:
         raise RuntimeError("FOXY_USERBOT_SESSION_KEY is not configured")
-    return Fernet(key.encode("ascii"))
+    try:
+        return Fernet(key.encode("ascii"))
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise RuntimeError(
+            "FOXY_USERBOT_SESSION_KEY is invalid; generate a Fernet key and set it in Render"
+        ) from exc
 
 
 def _connect_db():
@@ -206,6 +213,12 @@ class HostedUserBot:
         self.password_future: asyncio.Future | None = None
         self.save_lock = asyncio.Lock()
         self.stopping = False
+        self.events_received = 0
+        self.events_processed = 0
+        self.events_failed = 0
+        self.last_event_at = ""
+        self.last_error = ""
+        self.reconnect_count = 0
         self.state: dict[str, Any] = {
             "status": "setup_required",
             "message": "اتصال PostgreSQL و کلید رمزگذاری نشست باید در Render آماده باشند.",
@@ -214,10 +227,53 @@ class HostedUserBot:
         }
 
     def is_active(self) -> bool:
-        return self.client is not None and self.runner_task is not None and not self.runner_task.done()
+        return (
+            self.client is not None
+            and self.runner_task is not None
+            and not self.runner_task.done()
+        )
 
-    def status(self) -> dict[str, str]:
-        return {key: str(self.state.get(key, "")) for key in ("status", "message", "account_name", "account_id")}
+    def is_connected(self) -> bool:
+        if not self.is_active():
+            return False
+        try:
+            return bool(self.client._client.is_connected())
+        except Exception:
+            return False
+
+    def status(self) -> dict[str, Any]:
+        return {
+            **{
+                key: str(self.state.get(key, ""))
+                for key in ("status", "message", "account_name", "account_id")
+            },
+            "connected": self.is_connected(),
+            "events_received": self.events_received,
+            "events_processed": self.events_processed,
+            "events_failed": self.events_failed,
+            "last_event_at": self.last_event_at,
+            "last_error": self.last_error,
+            "reconnect_count": self.reconnect_count,
+        }
+
+    def public_status(self) -> dict[str, Any]:
+        """A reduced health summary; never expose account IDs or names publicly."""
+        return {
+            "status": str(self.state.get("status", "unknown")),
+            "connected": self.is_connected(),
+            "events_received": self.events_received,
+            "last_event_at": self.last_event_at,
+        }
+
+    def record_event(self, stage: str, error_type: str | None = None) -> None:
+        if stage == "received":
+            self.events_received += 1
+            self.last_event_at = datetime.now(timezone.utc).isoformat()
+        elif stage == "processed":
+            self.events_processed += 1
+        elif stage == "error":
+            self.events_failed += 1
+            self.last_error = str(error_type or "MessageHandlerError")[:80]
 
     async def set_state(self, status: str, message: str, **extra: Any) -> None:
         self.state.update({"status": status, "message": message, **extra})
@@ -226,26 +282,59 @@ class HostedUserBot:
         async with self.save_lock:
             await asyncio.to_thread(_store_session)
 
-    async def startup(self) -> None:
-        if not DATABASE_URL or not os.getenv("FOXY_USERBOT_SESSION_KEY"):
-            await self.set_state("setup_required", "برای ذخیره امن نشست، DATABASE_URL و کلید رمزگذاری لازم است.")
+    async def _safe_stop(self, client) -> None:
+        if client is None:
             return
         try:
+            if getattr(client, "_started", False):
+                await client.stop()
+            else:
+                low_level = getattr(client, "_client", None)
+                if low_level is not None and low_level.is_connected():
+                    await low_level.disconnect()
+        except Exception as exc:
+            logger.debug("UserBot disconnect cleanup failed (%s)", type(exc).__name__)
+
+    async def startup(self) -> None:
+        if not DATABASE_URL:
+            await self.set_state("setup_required", "اتصال DATABASE_URL برای ذخیره امن نشست لازم است.")
+            return
+        try:
+            # Validate encryption before trying to restore or accepting a phone/OTP.
+            _fernet()
             await asyncio.to_thread(_ensure_table)
             restored = await asyncio.to_thread(_restore_session)
-        except Exception as exc:
-            logger.warning("Hosted UserBot storage unavailable (%s)", type(exc).__name__)
-            await self.set_state("storage_unavailable", "پایگاه داده یا کلید رمزگذاری در دسترس نیست.")
+        except InvalidToken:
+            logger.warning("Stored UserBot session cannot be decrypted with the configured key")
+            await self.set_state(
+                "login_required",
+                "نشست قبلی با کلید فعلی باز نشد؛ حساب را دوباره از پنل متصل کن.",
+            )
             return
+        except Exception as exc:
+            logger.warning("Hosted UserBot storage setup failed (%s)", type(exc).__name__)
+            if "FOXY_USERBOT_SESSION_KEY is invalid" in str(exc):
+                await self.set_state(
+                    "setup_required",
+                    "کلید رمزگذاری نشست معتبر نیست؛ یک Fernet key معتبر در Render تنظیم کن.",
+                )
+            else:
+                await self.set_state(
+                    "storage_unavailable",
+                    "پایگاه داده یا کلید رمزگذاری در دسترس نیست؛ تنظیمات Render را بررسی کن.",
+                )
+            return
+
         if not restored:
             await self.set_state("login_required", "رمز مدیریتی پنل را وارد کن و سپس حساب را متصل کن.")
             return
+
         client = build_client()
         self.client = client
         try:
             await client._client.connect()
             if not await client._client.is_user_authorized():
-                await client.stop()
+                await self._safe_stop(client)
                 self.client = None
                 await self.set_state("login_required", "نشست قبلی معتبر نیست؛ دوباره وارد شو.")
                 return
@@ -254,58 +343,149 @@ class HostedUserBot:
             if not isinstance(me, dict) or me.get("is_bot") is True:
                 raise RuntimeError("Stored identity is not a personal account")
             await self.activate(client, me)
-            await self.set_state("connected", "نشست ذخیره‌شده بازیابی شد؛ FOXY متصل است.",
-                                 account_name=self._name(me), account_id=str(me.get("id", "")))
+            await self.set_state(
+                "connected",
+                "نشست ذخیره‌شده بازیابی شد؛ FOXY به حساب شخصی متصل است.",
+                account_name=self._name(me),
+                account_id=str(me.get("id", "")),
+            )
+            logger.info("Hosted UserBot session restored and handlers registered")
         except Exception as exc:
             logger.warning("Could not resume hosted UserBot session (%s)", type(exc).__name__)
-            try:
-                await client.stop()
-            except Exception:
-                pass
+            await self._safe_stop(client)
             self.client = None
             await self.set_state("login_required", "نشست قبلی بازیابی نشد؛ دوباره وارد شو.")
 
     @staticmethod
     def _name(me: dict[str, Any]) -> str:
-        return " ".join(x for x in (str(me.get("first_name") or ""), str(me.get("last_name") or "")) if x).strip() or "حساب شخصی"
+        return " ".join(
+            x for x in (str(me.get("first_name") or ""), str(me.get("last_name") or "")) if x
+        ).strip() or "حساب شخصی"
 
     async def activate(self, client, me: dict[str, Any]) -> None:
-        register_handlers(client, int(me["id"]))
+        # Attach once. The same handlers remain registered across socket reconnects.
+        register_handlers(client, int(me["id"]), me, on_event=self.record_event)
         self.client = client
-        self.runner_task = asyncio.create_task(client.run_until_disconnected())
+        if self.runner_task is None or self.runner_task.done():
+            self.runner_task = asyncio.create_task(
+                self._connection_supervisor(client, me),
+                name="foxy-soroush-connection-supervisor",
+            )
+        if self.sync_task is None or self.sync_task.done():
+            self.sync_task = asyncio.create_task(
+                self._sync_loop(),
+                name="foxy-soroush-session-snapshot",
+            )
 
-        def finished(task: asyncio.Task) -> None:
-            if self.stopping or task.cancelled():
-                return
+    async def _connection_supervisor(self, client, me: dict[str, Any]) -> None:
+        """Watch the Soroush socket and reconnect after transient network failures."""
+        low_level = client._client
+        attempt = 0
+        while not self.stopping and self.client is client:
+            watch_task: asyncio.Task | None = None
             try:
-                task.exception()
-            except Exception:
-                pass
-            asyncio.create_task(self.set_state(
-                "disconnected",
-                "اتصال UserBot قطع شد؛ ممکن است سرویس رایگان Render خوابیده یا راه‌اندازی مجدد شده باشد."
-            ))
+                if not low_level.is_connected():
+                    await low_level.connect()
 
-        self.runner_task.add_done_callback(finished)
-        self.sync_task = asyncio.create_task(self._sync_loop())
+                if not await low_level.is_user_authorized():
+                    await self.set_state(
+                        "login_required",
+                        "نشست سروش دیگر مجاز نیست؛ لازم است دوباره وارد حساب شوی.",
+                    )
+                    await self._safe_stop(client)
+                    self.client = None
+                    return
+
+                client._started = True
+                attempt = 0
+                self.last_error = ""
+                await self.set_state(
+                    "connected",
+                    "اتصال سروش برقرار است؛ FOXY پیام‌های این حساب را بررسی می‌کند.",
+                    account_name=self._name(me),
+                    account_id=str(me.get("id", "")),
+                )
+                logger.info("Soroush UserBot socket connected; event handler is active")
+
+                # run_until_disconnected is the library's documented event loop.
+                # A periodic get_me check detects half-open sockets without reading
+                # chat content or collecting messages outside this account.
+                watch_task = asyncio.create_task(client.run_until_disconnected())
+                while not self.stopping and not watch_task.done():
+                    try:
+                        await asyncio.wait_for(asyncio.shield(watch_task), timeout=90)
+                    except asyncio.TimeoutError:
+                        if not low_level.is_connected():
+                            break
+                        await asyncio.wait_for(client.get_me(), timeout=20)
+
+                if self.stopping:
+                    return
+                if watch_task.done():
+                    # Propagate a socket exception to the reconnect handler.
+                    await watch_task
+                raise ConnectionError("Soroush connection ended")
+
+            except asyncio.CancelledError:
+                if watch_task is not None and not watch_task.done():
+                    watch_task.cancel()
+                    await asyncio.gather(watch_task, return_exceptions=True)
+                raise
+            except Exception as exc:
+                if watch_task is not None and not watch_task.done():
+                    watch_task.cancel()
+                    await asyncio.gather(watch_task, return_exceptions=True)
+                if self.stopping or self.client is not client:
+                    return
+
+                attempt += 1
+                self.reconnect_count += 1
+                self.last_error = type(exc).__name__
+                delay = min(60, 2 ** min(attempt, 6))
+                logger.warning(
+                    "Soroush UserBot connection lost; reconnect attempt=%s delay=%ss error=%s",
+                    attempt,
+                    delay,
+                    type(exc).__name__,
+                )
+                await self.set_state(
+                    "reconnecting",
+                    f"اتصال سروش قطع شد؛ تلاش مجدد خودکار در {delay} ثانیه انجام می‌شود.",
+                    account_name=self._name(me),
+                    account_id=str(me.get("id", "")),
+                )
+                await asyncio.sleep(delay)
 
     async def _sync_loop(self) -> None:
         while not self.stopping and self.client is not None:
-            await asyncio.sleep(25)
+            await asyncio.sleep(90)
             try:
                 await self.save_session()
             except Exception as exc:
+                self.last_error = type(exc).__name__
                 logger.warning("Session snapshot failed (%s)", type(exc).__name__)
 
     async def begin_login(self, phone: str) -> None:
         if self.login_task and not self.login_task.done():
             raise HTTPException(status_code=409, detail="یک فرایند ورود در حال انجام است.")
         if self.is_active():
-            raise HTTPException(status_code=409, detail="حسابی از قبل متصل است.")
+            raise HTTPException(status_code=409, detail="حسابی از قبل متصل یا در حال بازیابی است.")
         if self.state["status"] in {"setup_required", "storage_unavailable"}:
             raise HTTPException(status_code=503, detail=self.state["message"])
         if not re.fullmatch(r"\+[1-9]\d{6,14}", phone):
             raise HTTPException(status_code=400, detail="شماره را با کد کشور و علامت + وارد کن.")
+        try:
+            _fernet()
+        except Exception as exc:
+            await self.set_state(
+                "setup_required",
+                "کلید رمزگذاری نشست معتبر نیست؛ در Render یک Fernet key معتبر تنظیم کن.",
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="کلید رمزگذاری نشست در Render معتبر نیست؛ ورود را تا اصلاح آن شروع نکن.",
+            ) from exc
+        self.stopping = False
         self.login_task = asyncio.create_task(self._authenticate(phone))
 
     async def _authenticate(self, phone: str) -> None:
@@ -314,43 +494,84 @@ class HostedUserBot:
         loop = asyncio.get_running_loop()
         self.code_future = loop.create_future()
         self.password_future = loop.create_future()
+        stage = "validate_encryption_key"
 
         async def get_code() -> str:
-            await self.set_state("code_required", "کد ورود ارسال شد؛ آن را همین‌جا وارد کن.")
+            await self.set_state("code_required", "کد ورود ارسال شد؛ آن را فقط در همین پنل وارد کن.")
+            if self.code_future is None:
+                raise RuntimeError("Login code callback is no longer active")
             return await self.code_future
 
         async def get_password() -> str:
-            await self.set_state("password_required", "رمز دومرحله‌ای را وارد کن.")
+            await self.set_state("password_required", "رمز دومرحله‌ای را فقط در همین پنل وارد کن.")
+            if self.password_future is None:
+                raise RuntimeError("Login password callback is no longer active")
             return await self.password_future
 
         try:
-            await client._client.start(
+            _fernet()
+            stage = "authenticate_account"
+            authorized = await client.start(
                 phone=phone,
                 password=get_password,
                 code_callback=get_code,
                 max_attempts=5,
             )
-            client._started = True
+            if not authorized:
+                raise RuntimeError("Soroush did not authorize the personal account")
+
+            stage = "read_account_identity"
             me = await client.get_me()
             if not isinstance(me, dict) or me.get("is_bot") is True:
-                raise RuntimeError("Account is not a personal account")
+                raise RuntimeError("Authenticated identity is not a personal account")
             expected = re.sub(r"\D", "", phone)
             actual = re.sub(r"\D", "", str(me.get("phone") or ""))
             if expected and actual and expected.lstrip("0") != actual.lstrip("0"):
                 raise RuntimeError("Authenticated account does not match phone")
+
+            stage = "encrypt_and_save_session"
+            if not SESSION_FILE.exists():
+                raise RuntimeError("Soroush session file was not created")
             await self.save_session()
+
+            stage = "register_message_handler"
             await self.activate(client, me)
-            await self.set_state("connected", "ورود موفق بود؛ FOXY با حساب شخصی متصل شد.",
-                                 account_name=self._name(me), account_id=str(me.get("id", "")))
-            logger.info("Hosted UserBot connected (account id=%s)", me.get("id"))
+            await self.set_state(
+                "connected",
+                "ورود موفق بود؛ حساب شخصی متصل شد و دریافت پیام فعال است.",
+                account_name=self._name(me),
+                account_id=str(me.get("id", "")),
+            )
+            logger.info("Hosted Soroush UserBot authenticated; handlers registered")
         except Exception as exc:
-            logger.warning("Hosted UserBot login failed (%s)", type(exc).__name__)
-            try:
-                await client.stop()
-            except Exception:
-                pass
+            logger.warning(
+                "Hosted UserBot login failed at stage=%s exception_type=%s",
+                stage,
+                type(exc).__name__,
+            )
+            await self._safe_stop(client)
             self.client = None
-            await self.set_state("error", "ورود انجام نشد؛ شماره و کد را بررسی کن و دوباره تلاش کن.")
+            self.runner_task = None
+            if self.sync_task is not None:
+                self.sync_task.cancel()
+                await asyncio.gather(self.sync_task, return_exceptions=True)
+                self.sync_task = None
+
+            if stage == "encrypt_and_save_session":
+                await self.set_state(
+                    "storage_unavailable",
+                    "ورود انجام شد، اما ذخیره امن نشست در PostgreSQL کامل نشد؛ تنظیمات DATABASE_URL و کلید Fernet را بررسی کن.",
+                )
+            elif stage == "validate_encryption_key":
+                await self.set_state(
+                    "setup_required",
+                    "کلید رمزگذاری نشست معتبر نیست؛ یک Fernet key معتبر در Render تنظیم کن.",
+                )
+            else:
+                await self.set_state(
+                    "error",
+                    "اتصال کامل نشد. مرحله خطا در گزارش سرور ثبت شده؛ وضعیت پنل را بررسی کن و دوباره وارد شو.",
+                )
         finally:
             self.code_future = None
             self.password_future = None
@@ -373,24 +594,21 @@ class HostedUserBot:
 
     async def shutdown(self) -> None:
         self.stopping = True
-        if self.sync_task:
-            self.sync_task.cancel()
-            await asyncio.gather(self.sync_task, return_exceptions=True)
         if self.client is not None:
             try:
                 await self.save_session()
             except Exception as exc:
                 logger.warning("Final session snapshot failed (%s)", type(exc).__name__)
-            try:
-                await self.client.stop()
-            except Exception:
-                pass
-        tasks = [t for t in (self.runner_task, self.login_task) if t and not t.done()]
+            await self._safe_stop(self.client)
+
+        tasks = [task for task in (self.sync_task, self.runner_task, self.login_task) if task and not task.done()]
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self.client = None
+        self.runner_task = None
+        self.sync_task = None
 
 
 manager = HostedUserBot()
@@ -435,7 +653,11 @@ def install_hosted_userbot(app: FastAPI) -> None:
     @app.get("/api/foxy-userbot/status")
     async def userbot_status(request: Request):
         _require_admin(request)
-        return JSONResponse(manager.status(), headers={"Cache-Control": "no-store"})
+        from ai_service import health_status as ai_health_status
+        return JSONResponse(
+            {**manager.status(), "ai": ai_health_status()},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/foxy-userbot/login/start")
     async def login_start(request: Request):

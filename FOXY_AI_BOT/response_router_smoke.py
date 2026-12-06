@@ -17,6 +17,11 @@ for phrase in READY_CASES:
     mode, reply = route_message(phrase)
     assert mode == "ready" and isinstance(reply, str) and reply, (phrase, mode, reply)
 
+for greeting in ("سلام", "سَلام؟", "سلام فاکسی", "درود"):
+    mode, reply = route_message(greeting)
+    assert mode == "ready" and "FOXY AI" in reply or mode == "ready" and "فاکسی" in reply
+    assert "راهنما" in reply and "/ask" not in reply
+
 THINK_CASES = (
     "چرا آسمان آبی است؟",
     "یه برنامه پایتون برای مرتب کردن فایل‌ها بنویس",

@@ -24,7 +24,8 @@ for item in (
     "FOXY_USERBOT_ADMIN_PASSWORD", "FOXY_USERBOT_SESSION_KEY", "Fernet",
     "foxy_soroush_userbot_session", "secure=True", "httponly=True",
     'samesite="strict"', "require_origin=True", "PRAGMA integrity_check",
-    "max_attempts=5",
+    "max_attempts=5", "_connection_supervisor", "encrypt_and_save_session",
+    "await client.start(", "reconnect_count", "last_event_at",
 ):
     assert item in hosted, f"Missing required security feature: {item}"
 
@@ -36,7 +37,9 @@ for route in (
     assert route in hosted, f"Missing route: {route}"
 
 assert "install_hosted_userbot(app)" in web
-assert "hosted_userbot_manager.status()" in web
+assert "hosted_userbot_manager.public_status()" in web
+assert "ai_health_status()" in web
+assert "await close_http_client()" in web
 assert "_remove_legacy_soroush_webhook" not in web
 assert 'os.getenv("BOT_TOKEN"' not in web
 assert "attapy" not in web
@@ -76,6 +79,9 @@ for name, source in (("Telegram", telegram), ("Rubika", rubika)):
     assert "🤔 در حال فکر کردن..." in source, f"{name} adapter is missing the thinking status"
 
 assert "status_message.edit_text(final_text[:3900]" in telegram
+assert "async def health_status()" in (root / "ai_service.py").read_text(encoding="utf-8")
+assert "async def close_http_client()" in (root / "ai_service.py").read_text(encoding="utf-8")
+assert "FOXY AI هستم" in (root / "response_router.py").read_text(encoding="utf-8")
 assert "await self.edit_message(chat_id, status_id, first_chunk)" in rubika
 
 print("Soroush UserBot feature bridge and legacy webhook removal checks passed.")

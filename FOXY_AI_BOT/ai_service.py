@@ -2,18 +2,48 @@ import asyncio
 import json
 import threading
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
 from settings import AI_API_KEY, AI_API_URL, AI_MODEL, AI_TIMEOUT, SYSTEM_PROMPT
 from storage import get_history, get_memories, add_history, get_training_prompt, get_shared_knowledge
 
-# Keep one asynchronous HTTP connection pool for the whole process.
+# Reuse one asynchronous HTTP connection pool for the whole process.
 _HTTP_CLIENT = httpx.AsyncClient(
     timeout=httpx.Timeout(AI_TIMEOUT, connect=min(8.0, float(AI_TIMEOUT))),
     limits=httpx.Limits(max_connections=100, max_keepalive_connections=40, keepalive_expiry=120.0),
     headers={"Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
 )
+
+
+def health_status() -> dict[str, object]:
+    """Return safe AI configuration diagnostics without exposing credentials."""
+    endpoint = urlsplit(AI_API_URL)
+    return {
+        "configured": bool(AI_API_KEY and AI_MODEL),
+        "api_key_set": bool(AI_API_KEY),
+        "model_set": bool(AI_MODEL),
+        "endpoint_host": endpoint.hostname or "invalid",
+        "timeout_seconds": AI_TIMEOUT,
+    }
+
+
+def _http_client() -> httpx.AsyncClient:
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT.is_closed:
+        _HTTP_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(AI_TIMEOUT, connect=min(8.0, float(AI_TIMEOUT))),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=40, keepalive_expiry=120.0),
+            headers={"Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
+        )
+    return _HTTP_CLIENT
+
+
+async def close_http_client() -> None:
+    """Close the shared HTTP pool cleanly during application shutdown."""
+    if not _HTTP_CLIENT.is_closed:
+        await _HTTP_CLIENT.aclose()
 
 # Owner prompt and approved shared knowledge change rarely. Cache them briefly
 # to avoid opening two database connections for every user message.
@@ -39,7 +69,7 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
     if not AI_API_KEY or not AI_MODEL:
         raise RuntimeError("AI_NOT_CONFIGURED")
     try:
-        response = await _HTTP_CLIENT.post(
+        response = await _http_client().post(
             AI_API_URL,
             json={"model": AI_MODEL, "messages": messages, "temperature": 0.7},
             headers={"Authorization": f"Bearer {AI_API_KEY}"},
