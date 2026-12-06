@@ -1079,6 +1079,49 @@ async def group_poll_close(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     await update.effective_message.reply_text(close_group_poll(_chat_key(chat.id)))
 
 
+async def group_date_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text("📅 تاریخ شمسی تهران: " + persian_date_text())
+
+
+async def group_time_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text("🕒 ساعت تهران: " + tehran_time_text(seconds=True))
+
+
+async def group_voice_call_unavailable(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text(
+        "ℹ️ Telegram Bot API در نسخهٔ فعلی امکان شروع یا پایان ویس‌چت گروه را برای ربات فراهم نمی‌کند؛ "
+        "تماس صوتی را از خود برنامهٔ تلگرام شروع یا متوقف کن."
+    )
+
+
+async def group_show_locks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if not chat:
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    locks = _group_json_list(settings, "locked_types")
+    if not locks:
+        await update.effective_message.reply_text("🔓 هیچ قفل نوع پیامی فعال نیست.")
+        return
+    labels = [LOCK_LABELS.get(str(key), str(key)) for key in locks]
+    await update.effective_message.reply_text("🔒 قفل‌های فعال گروه:\n" + "\n".join(f"• {label}" for label in labels))
+
+
+async def group_link_warning(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    value = (context.args or [""])[0].strip().casefold()
+    if value not in {"on", "off", "روشن", "خاموش"}:
+        await update.effective_message.reply_text("استفاده: «اخطار لینک روشن» یا «اخطار لینک خاموش»")
+        return
+    enabled = value in {"on", "روشن"}
+    set_group_setting(_chat_key(update.effective_chat.id), "link_warn", 1 if enabled else 0)
+    log_action(_chat_key(update.effective_chat.id), update.effective_user.id, None, "link_warn", value)
+    await update.effective_message.reply_text(
+        "⚠️ اخطار خودکار لینک روشن شد." if enabled else "اخطار خودکار لینک خاموش شد."
+    )
+
+
 async def group_profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not message or not chat or not user:
