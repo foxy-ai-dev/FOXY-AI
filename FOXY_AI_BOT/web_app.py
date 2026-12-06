@@ -15,6 +15,7 @@ from settings import (
 from bot_core import bot
 from telegram_integration import telegram_application
 from rubika_integration import RubikaClient
+from soroush_hosted import manager as hosted_userbot_manager, install_hosted_userbot
 
 logging.basicConfig(level=logging.INFO)
 
@@ -48,6 +49,9 @@ _rubika_client: RubikaClient | None = None
 
 
 async def _dispatch_soroush_update(update: dict, update_id: object) -> None:
+    if hosted_userbot_manager.is_active():
+        logger.info("Soroush Bot API update ignored because hosted UserBot is active: update_id=%s", update_id)
+        return
     try:
         await bot.process_update(update)
         logger.info("Soroush update dispatched: update_id=%s", update_id)
@@ -404,3 +408,7 @@ async def telegram_webhook(secret: str, request: Request):
         logger.exception("Telegram webhook processing failed: %r", exc)
         raise HTTPException(status_code=500, detail="Telegram update processing failed") from exc
 
+
+
+# Password-protected personal-account UserBot panel on the same Render site.
+install_hosted_userbot(app)
