@@ -13,10 +13,16 @@ import json
 import re
 import time
 import unicodedata
+import threading
 
 from settings import DATABASE_PATH, DATABASE_URL, MAX_AI_HISTORY
 
 USE_POSTGRES = DATABASE_URL.lower().startswith(("postgres://", "postgresql://"))
+
+# All adapters share this module in one process. Serialize schema creation and
+# run migrations once before any asynchronous platform tasks can query tables.
+_DB_INITIALIZED = False
+_DB_INIT_LOCK = threading.Lock()
 
 
 @contextmanager
@@ -69,7 +75,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def init_db() -> None:
+def _init_db_schema() -> None:
     """Create all tables without deleting existing data."""
     if USE_POSTGRES:
         statements = [
@@ -540,6 +546,18 @@ def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
         value = str(row["chat_id"])
         result.append(value[len(prefix):] if value.startswith(prefix) else value)
     return result
+
+
+def init_db() -> None:
+    """Initialize the shared schema once per process, safely across adapters."""
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
+    with _DB_INIT_LOCK:
+        if _DB_INITIALIZED:
+            return
+        _init_db_schema()
+        _DB_INITIALIZED = True
 
 
 def add_memory(user_id: int, note: str) -> None:
