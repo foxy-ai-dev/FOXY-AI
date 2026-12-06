@@ -620,8 +620,8 @@ async def start(message):
     if owner_now == user_id:
         text = (
             "سلام مدیر! 🦊\n\n"
-            "تو مالک اصلی FOXY AI هستی. از منوی فارسی می‌توانی پنل مالک را باز کنی.\n"
-            "در پنل مالک، تنظیم دستورالعمل، آموزش دانش و بررسی پیشنهادها را انجام بده.\n"
+            "تو مالک اصلی FOXY AI هستی.\n"
+            "برای مدیریت اتصال سروش و بخش «یادگرفتن فاکسی» وارد پنل امن شو: https://foxy-ai-arzd.onrender.com/soroush-login\n"
             "برای راهنما، گزینهٔ «راهنما» را بزن."
         )
     else:
@@ -2424,10 +2424,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/challenge": challenge_command, "/ask": ask, "/ai": ask,
             "/search": search_command, "/research": research_command,
             "/remember": remember, "/memory": memory, "/forget": forget,
-            "/clearhistory": clearhistory, "/ownerpanel": owner_panel,
-            "/teachprompt": teach_prompt, "/showprompt": show_training_prompt,
-            "/teach": teach, "/knowledge": knowledge, "/unlearn": unlearn,
-            "/learning": learning_mode_command,
+            "/clearhistory": clearhistory,
             "/suggest": suggest, "/suggestions": suggestions, "/approve": approve_suggestion,
             "/reject": reject_suggestion, "/admin": admin_panel, "/grouphelp": admin_panel,
             "/antilink": antilink, "/antispam": antispam, "/antirepeat": antirepeat,
@@ -2538,15 +2535,10 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("شوخی", joke, "none"),
         ("شناسه من", myid, "none"),
         ("وضعیت پایگاه داده", db_status, "none"),
-        ("پنل مالک", owner_panel, "none"),
         ("یادداشت ها", memory, "none"),
         ("ذخیره یادداشت", remember, "args"),
         ("فراموشی", forget, "none"),
         ("پاک کردن تاریخچه", clearhistory, "none"),
-        ("تنظیم دستورالعمل", teach_prompt, "args"),
-        ("نمایش دستورالعمل", show_training_prompt, "none"),
-        ("آموزش", teach, "args"),
-        ("حذف دانش", unlearn, "args"),
         ("پیشنهاد دانش", suggest, "args"),
         ("تأیید پیشنهاد", approve_suggestion, "args"),
         ("رد پیشنهاد", reject_suggestion, "args"),
@@ -2667,7 +2659,6 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     if resolved:
         command, args = resolved
         shared_handlers = {
-            "/learning": learning_mode_command,
             "/help": help_command,
             "/about": about,
             "/status": status,
@@ -2683,12 +2674,6 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/memory": memory,
             "/forget": forget,
             "/clearhistory": clearhistory,
-            "/ownerpanel": owner_panel,
-            "/teachprompt": teach_prompt,
-            "/showprompt": show_training_prompt,
-            "/teach": teach,
-            "/knowledge": knowledge,
-            "/unlearn": unlearn,
             "/suggest": suggest,
             "/suggestions": suggestions,
             "/approve": approve_suggestion,
