@@ -2265,6 +2265,54 @@ class RubikaClient:
         message: dict[str, Any],
         args: str,
     ) -> None:
+        message_id = str(message.get("message_id") or "")
+
+        if command in {"/special", "/unspecial", "/exempt", "/unexempt"}:
+            await self._update_group_member_list(command, chat_id, sender_id, message, args)
+            return
+        if command in {
+            "/setnickname", "/setoriginal", "/removenickname", "/removeoriginal",
+            "/nickname", "/original",
+        }:
+            await self._group_profile_setting(command, chat_id, sender_id, message, args)
+            return
+        if command in {"/ownertransfer", "/acceptowner"}:
+            await self._group_owner_transfer_command(command, chat_id, sender_id, message)
+            return
+        if command in {
+            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+            "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+        }:
+            await self._run_shared_user_feature(
+                command, chat_id, sender_id, message_id, args, group_mode=True
+            )
+            return
+        if command == "/date":
+            await self.send_message(chat_id, "📅 تاریخ شمسی تهران: " + persian_date_text(), message_id)
+            return
+        if command == "/time":
+            await self.send_message(chat_id, "🕒 ساعت تهران: " + tehran_time_text(seconds=True), message_id)
+            return
+        if command in {"/locktype", "/unlocktype"}:
+            await self._set_group_type_lock(
+                "lock" if command == "/locktype" else "unlock",
+                args.strip(), chat_id, sender_id, message,
+            )
+            return
+        if command == "/locklist":
+            locks = _safe_json_settings(_group_key(chat_id)).get("locked_types", [])
+            labels = [LOCK_LABELS.get(str(item), str(item)) for item in locks]
+            await self.send_message(
+                chat_id,
+                "🔒 قفل‌های فعال گروه:\\n" + ("\\n".join(f"• {item}" for item in labels) if labels else "هیچ قفلی فعال نیست."),
+                message_id,
+            )
+            return
+        if command == "/linkwarn":
+            if await self._require_group_admin(chat_id, sender_id, message_id):
+                value = (args.split() or [""])[0].strip().casefold()
+                await self._set_group_toggle(chat_id, sender_id, message_id, "link_warn", "اخطار لینک", value)
+            return
         if command == "/challenge":
             sender_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
             reply = handle_challenge(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, args)
@@ -2370,10 +2418,11 @@ class RubikaClient:
         if command in {
             "/admin", "/grouphelp", "/warn", "/warnings", "/clearwarns",
             "/ban", "/kick", "/unban", "/mute", "/unmute", "/del",
-            "/pin", "/unpin", "/lock", "/unlock", "/locklist", "/linkwarn",
-            "/antilink", "/antispam", "/antirepeat", "/badwords", "/setrules", "/clearrules",
-            "/rules", "/welcome", "/setwelcome", "/report", "/announce",
-            "/modlog", "/groupstats", "/groupinfo", "/invite",
+            "/pin", "/unpin", "/lock", "/unlock", "/locktype", "/unlocktype",
+            "/locklist", "/linkwarn", "/antilink", "/antispam", "/antirepeat",
+            "/badwords", "/setrules", "/clearrules", "/rules", "/welcome",
+            "/setwelcome", "/report", "/announce", "/modlog", "/groupstats",
+            "/groupinfo", "/invite", "/date", "/time",
             "/poll", "/vote", "/pollresults", "/pollclose", "/profile", "/rank",
             "/special", "/unspecial", "/exempt", "/unexempt",
             "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
