@@ -698,6 +698,10 @@ async def _soroush_send_notice(chat_id: str, text: str):
 
 
 async def _announce_soroush_release(*, in_progress: bool = False) -> None:
+    # Let the UserBot's receive loop finish attaching after a fresh reconnect
+    # before the first outbound release fan-out begins.
+    if not in_progress:
+        await asyncio.sleep(1.5)
     if manager.client is None or not manager.is_connected():
         return
     targets = _soroush_release_targets()

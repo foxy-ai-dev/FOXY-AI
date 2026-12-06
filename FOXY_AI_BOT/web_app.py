@@ -62,7 +62,11 @@ async def _announce_telegram_release(*, in_progress: bool = False) -> None:
 async def _announce_rubika_release(*, in_progress: bool = False) -> None:
     if _rubika_client is None:
         return
-    targets = _known_release_targets("rubika", RUBIKA_OWNER_IDS)
+    # Rubika's Bot API rejects proactively addressing raw owner user IDs in
+    # deployments where no private chat_id has been established. Group IDs
+    # come from persisted, successfully-used chat IDs; private chats receive
+    # their release note on the first message after the service returns.
+    targets = _known_release_targets("rubika", ())
     notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
     sent, failed = await notifier("rubika", targets, _rubika_send_notice)
     logger.info(

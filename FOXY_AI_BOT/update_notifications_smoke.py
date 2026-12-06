@@ -104,6 +104,24 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
         assert sent_count == 2 and failed_count == 0
         assert {item[0] for item in sent} == {"-100301", "-100302"}
 
+        active = 0
+        max_active = 0
+
+        async def ordered_sender(chat_id: str, message: str):
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.02)
+            sent.append((chat_id, message))
+            active -= 1
+
+        sent.clear()
+        sent_count, failed_count = await notify_release_targets(
+            "soroush", ["group-1", "group-2", "group-3"], ordered_sender
+        )
+        assert sent_count == 3 and failed_count == 0
+        assert max_active == 1, "Soroush completion broadcasts should be sequential"
+
         sent.clear()
         sent_count, failed_count = await notify_update_in_progress_targets(
             "soroush", ["group-1", "group-2"], record_send
