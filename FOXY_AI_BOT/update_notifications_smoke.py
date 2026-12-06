@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
         assert result is True
         assert has_release_notice("telegram", "telegram:-100100", "smoke-release-1")
         assert len(sent) == 1
-        assert "دانلود و نصب شد" in sent[0][1]
+        assert "FOXY AI به‌روزرسانی شد" in sent[0][1]
 
         duplicate = await send_release_notice_once(
             "telegram", "-100100", lambda text: record_send("-100100", text)
