@@ -60,8 +60,8 @@ def parse_lock_instruction(value: str) -> tuple[str, str] | None:
     text = normalize_group_text(value)
     if not text:
         return None
-    if text.startswith("بن لینک قفل"):
-        return "lock", "link"
+    if text in {"بن لینک قفل", "بن لینک باز"}:
+        return ("lock" if text.endswith("قفل") else "unlock"), "link"
     for prefix, action in (("قفل ", "lock"), ("باز ", "unlock")):
         if text.startswith(prefix):
             key = LOCK_ALIASES.get(text[len(prefix):].strip())
