@@ -308,7 +308,7 @@ jobs:
                   reply=AsyncMock(),
               )
               await bc.group_rank(rank_message)
-              assert "مالک اصلی FOXY" in rank_message.reply.await_args.args[0]
+              assert "مالک داخلی همین گروه" in rank_message.reply.await_args.args[0]
 
           asyncio.run(verify_soroush_group_feature_layer())
 
