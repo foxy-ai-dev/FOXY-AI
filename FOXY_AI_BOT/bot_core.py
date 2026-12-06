@@ -2866,12 +2866,12 @@ async def catch_all(message):
             return
         await _reply_group_ai(message, prompt, chat_id, user_id)
         return
-    # Private conversations receive the release note once after a deploy.
-    await send_release_notice_once("soroush", chat_id, message.reply)
     # Persian menu labels are available in private chat too; all slash commands
     # remain as compatibility aliases but are no longer needed by users.
     if user_id is None:
         return
+    # Private conversations receive the release note once after a deploy.
+    await send_release_notice_once("soroush", chat_id, message.reply)
     if text.startswith("/"):
         await _dispatch_persian_menu(message, text)
         return
