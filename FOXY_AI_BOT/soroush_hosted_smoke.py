@@ -99,7 +99,7 @@ for item in (
     "آموزش فاکسی با موفقیت ذخیره شد", "یادگرفتن فاکسی",
 ):
     assert item in hosted, f"Missing admin learning feature/security check: {item}"
-assert "maxlength=\\"500000\\"" in hosted
+assert 'maxlength="500000"' in hosted
 assert "500 * 1024 * 1024" in (root / "storage.py").read_text(encoding="utf-8")
 assert "def set_training_prompt(" in (root / "storage.py").read_text(encoding="utf-8")
 assert "def search_learning_documents(" in (root / "storage.py").read_text(encoding="utf-8")
