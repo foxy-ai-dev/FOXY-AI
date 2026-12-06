@@ -161,6 +161,12 @@ _ALIAS_ITEMS: Final[tuple[tuple[str, str, str], ...]] = (
     ("دانلود", "/download", ""),
     ("نصب گروه", "/install", ""),
     ("راهنمای نصب گروه", "/installgroup", ""),
+    # Explicit command-list phrases always use the prewritten help response.
+    ("لیست دستور", "/help", ""),
+    ("فهرست دستور", "/help", ""),
+    ("لیست دستورات", "/help", ""),
+    ("فهرست دستورات", "/help", ""),
+    ("لیست کامل دستور", "/help", ""),
     # Common Persian equivalents. The resolver still matches only at message start.
     ("دستورات", "/help", ""),
     ("فرمان ها", "/help", ""),
