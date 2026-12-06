@@ -294,8 +294,9 @@ def build_client() -> SplusClient:
 
 def register_handlers(client: SplusClient, account_id: int):
     """Attach the FOXY message pipeline to an already-authorized personal account."""
-        @client.on_message(incoming=True)
-        async def on_message(event: Any) -> None:
+
+    @client.on_message(incoming=True)
+    async def on_message(event: Any) -> None:
         if getattr(event, "is_me", False) or getattr(event, "is_channel", False):
             return
         sender_id = _sender_id(event)
@@ -319,7 +320,6 @@ def register_handlers(client: SplusClient, account_id: int):
             logger.warning("Soroush message handling failed: %s", type(exc).__name__)
         except Exception as exc:
             logger.exception("Unexpected Soroush message error: %s", type(exc).__name__)
-
 
     return on_message
 
