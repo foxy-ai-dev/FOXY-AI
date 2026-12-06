@@ -502,7 +502,7 @@ async def _telegram_group_read_access_notice(bot, chat) -> str:
             "\n\nℹ️ وضعیت دریافت همه پیام‌های گروه از تلگرام قابل تشخیص نبود. "
             "برای اطمینان، ربات باید مدیر گروه باشد یا Group Privacy آن در BotFather خاموش شود."
         )
-    except TelegramError as exc:
+    except Exception as exc:
         logger.info("Telegram group privacy diagnostics unavailable (%s)", type(exc).__name__)
         return (
             "\n\nℹ️ دسترسی خواندن پیام‌های گروه به‌طور خودکار تأیید نشد؛ "
@@ -912,7 +912,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
     if not message or not chat or not user or user.is_bot:
         return
-    if message.animation and (message.caption or "").strip().casefold() in {
+    if getattr(message, "animation", None) and (message.caption or "").strip().casefold() in {
         "ثبت گیفت", "تنظیم گیفت", "گیفت خوشامدگویی"
     }:
         await capture_welcome_gif(update, context)
@@ -1939,15 +1939,15 @@ async def group_nontext_message(update: Update, context: ContextTypes.DEFAULT_TY
         return
     media_kinds = [
         name for name, present in (
-            ("photo", bool(message.photo)),
-            ("video", bool(message.video)),
-            ("document", bool(message.document)),
-            ("audio", bool(message.audio)),
-            ("voice", bool(message.voice)),
-            ("sticker", bool(message.sticker)),
-            ("animation", bool(message.animation)),
-            ("video_note", bool(message.video_note)),
-            ("location", bool(message.location)),
+            ("photo", bool(getattr(message, "photo", None))),
+            ("video", bool(getattr(message, "video", None))),
+            ("document", bool(getattr(message, "document", None))),
+            ("audio", bool(getattr(message, "audio", None))),
+            ("voice", bool(getattr(message, "voice", None))),
+            ("sticker", bool(getattr(message, "sticker", None))),
+            ("animation", bool(getattr(message, "animation", None))),
+            ("video_note", bool(getattr(message, "video_note", None))),
+            ("location", bool(getattr(message, "location", None))),
         ) if present
     ]
     logger.info("Telegram group non-text message received: media_kinds=%s", ",".join(media_kinds) or "other")
