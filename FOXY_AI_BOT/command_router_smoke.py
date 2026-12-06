@@ -3,6 +3,9 @@ from persian_commands import resolve_persian_command
 
 CASES = {
     "راهنما": ("/help", ""),
+    "حالت یادگیری روشن": ("/learning", "on"),
+    "حالت یادگیری خاموش": ("/learning", "off"),
+    "وضعیت یادگیری": ("/learning", "status"),
     "جستجو اخبار فناوری": ("/search", "اخبار فناوری"),
     "جست‌وجو اخبار فناوری": ("/search", "اخبار فناوری"),
     "جست و جو اخبار فناوری": ("/search", "اخبار فناوری"),

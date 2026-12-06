@@ -23,6 +23,7 @@ from mini_game import (
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from response_router import extract_wake_prompt, route_message
+from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
     match_locked_message, parse_lock_instruction, persian_date_text, tehran_time_text,
@@ -655,28 +656,11 @@ async def telegram_link(message):
 
 @bot.on_message(commands=["verify"])
 async def verify_access(message):
-    user_id = _uid(message)
-    if user_id is None:
-        await message.reply("🔒 عضویت اجباری در دو کانال رسمی برای نسخهٔ سروش فعال است. بدون شناسهٔ کاربری نمی‌توانم عضویتت را بررسی کنم؛ پیام را از حساب خودت بفرست.")
-        return
-    for channel, _link in _SPLUS_REQUIRED_CHANNELS:
-        _SPLUS_MEMBERSHIP_CACHE.pop((int(user_id), channel), None)
-    statuses = []
-    for channel, link in _SPLUS_REQUIRED_CHANNELS:
-        result = await _check_soroush_channel_membership(user_id, channel)
-        statuses.append((link, result))
-    if all(result is True for _, result in statuses):
-        await message.reply("✅ عضویتت در هر دو کانال سروش تأیید شد؛ اکنون می‌توانی از قابلیت‌های FOXY استفاده کنی.")
-    else:
-        missing = [link for link, result in statuses if result is False]
-        unknown = [link for link, result in statuses if result is None]
-        if missing:
-            await message.reply("هنوز عضو این کانال‌ها نیستی:\n" + "\n".join(missing))
-        if unknown:
-            await message.reply("وضعیت عضویت این کانال‌ها قابل بررسی نبود؛ دوباره تلاش کن:\n" + "\n".join(unknown))
+    await message.reply(
+        "✅ عضویت در کانال‌های رسمی برای استفاده از FOXY اجباری نیست. "
+        "می‌توانی بدون عضویت، از دستورات و قابلیت‌های ربات استفاده کنی. 🦊"
+    )
 
-
-@bot.on_message(commands=["myid"])
 async def myid(message):
     user_id = _uid(message)
     if user_id is None:
@@ -976,7 +960,9 @@ async def owner_panel(message):
         f"پیشنهادهای در انتظار: {len(suggestions)} مورد\n\n"
         "تنظیم دستورالعمل متن — تعیین شیوه پاسخ‌گویی\n"
         "نمایش دستورالعمل — دیدن دستورالعمل فعلی\n"
-        "آموزش متن — افزودن دانش مشترک\n"
+        f"حالت یادگیری فعلی: {learning_mode_label()}\n"
+        "حالت یادگیری روشن / حالت یادگیری خاموش — فقط مالک اصلی\n"
+        "آموزش متن — افزودن دانش مشترک (فقط وقتی حالت یادگیری روشن باشد)\n"
         "دانش — فهرست دانش مشترک\n"
         "حذف دانش شناسه — حذف یک مورد دانش\n"
         "پیشنهادها — بررسی پیشنهاد کاربران\n"
@@ -991,6 +977,9 @@ async def owner_panel(message):
 @bot.on_message(commands=["teachprompt"])
 async def teach_prompt(message):
     if not await _need_owner(message):
+        return
+    if not is_learning_mode_enabled():
+        await message.reply("🔒 حالت یادگیری خاموش است. ابتدا «حالت یادگیری روشن» را بفرست.")
         return
     prompt = _args(message)
     if not prompt:
@@ -1011,9 +1000,31 @@ async def show_training_prompt(message):
     await message.reply("📘 دستورالعمل آموزشی فعلی:\n" + (prompt or "هنوز تنظیم نشده است."))
 
 
+@bot.on_message(commands=["learning"])
+async def learning_mode_command(message):
+    if not await _need_owner(message):
+        return
+    value = _args(message).strip().casefold()
+    if value in {"on", "روشن", "فعال", "روشن کن"}:
+        set_learning_mode_enabled(True)
+        await message.reply("🧠✅ حالت یادگیری روشن شد. فقط مالک اصلی FOXY می‌تواند آموزش و دستورالعمل مشترک ثبت کند.")
+        return
+    if value in {"off", "خاموش", "غیرفعال", "خاموش کن"}:
+        set_learning_mode_enabled(False)
+        await message.reply("🔒 حالت یادگیری خاموش شد. دانش قبلی حفظ می‌شود، اما ثبت آموزش جدید متوقف است.")
+        return
+    if value in {"status", "وضعیت", "وضعیت یادگیری", ""}:
+        await message.reply(f"🧠 وضعیت حالت یادگیری: {learning_mode_label()}\\nتغییر این وضعیت فقط برای مالک اصلی مجاز است.")
+        return
+    await message.reply("استفاده: حالت یادگیری روشن | حالت یادگیری خاموش | وضعیت یادگیری")
+
+
 @bot.on_message(commands=["teach"])
 async def teach(message):
     if not await _need_owner(message):
+        return
+    if not is_learning_mode_enabled():
+        await message.reply("🔒 حالت یادگیری خاموش است. ابتدا «حالت یادگیری روشن» را بفرست.")
         return
     content = _args(message)
     if not content:
@@ -1082,6 +1093,9 @@ async def suggestions(message):
 @bot.on_message(commands=["approve"])
 async def approve_suggestion(message):
     if not await _need_owner(message):
+        return
+    if not is_learning_mode_enabled():
+        await message.reply("🔒 حالت یادگیری خاموش است؛ ابتدا «حالت یادگیری روشن» را بفرست.")
         return
     raw = _args(message)
     if not raw.isdigit():
@@ -1918,51 +1932,7 @@ async def _check_soroush_channel_membership(user_id: int, channel: str) -> bool 
 
 
 async def _soroush_membership_gate(message: Any, text: str) -> bool:
-    """Require the two Soroush channels, with explicit help and join-link exceptions."""
-    user_id = _uid(message)
-    if user_id is None or _is_owner(user_id):
-        return True
-
-    normalized = _normalize_menu_text(text)
-    allowed_labels = {
-        "شروع", "راهنما", "دستورات", "کانال", "کانال ها", "عضویت",
-        "بررسی عضویت", "تأیید عضویت", "تایید عضویت",
-    }
-    raw = str(text or "").strip()
-    command = raw.split(maxsplit=1)[0].split("@", 1)[0].casefold() if raw.startswith("/") else ""
-    if normalized in allowed_labels or command in {"/start", "/help", "/commands", "/channels", "/verify"}:
-        return True
-
-    missing: list[str] = []
-    unknown: list[str] = []
-    for channel, link in _SPLUS_REQUIRED_CHANNELS:
-        status = await _check_soroush_channel_membership(user_id, channel)
-        if status is False:
-            missing.append(link)
-        elif status is None:
-            unknown.append(link)
-
-    if missing:
-        await message.reply(
-            "🔒 برای استفاده از FOXY در سروش، ابتدا عضو هر دو کانال رسمی شو و سپس «بررسی عضویت» را بفرست:\n"
-            + "\n".join(f"• {link}" for link in missing)
-        )
-        return False
-    if unknown:
-        if _is_group(message):
-            # Do not silently disable the group bot when Soroush does not expose
-            # a membership RPC. Explicitly missing memberships are still blocked.
-            logger.warning(
-                "Soroush group membership could not be verified; allowing group processing: chat_id=%s",
-                _chat_id(message),
-            )
-            return True
-        await message.reply(
-            "⚠️ فعلاً نتوانستم عضویتت را از سروش تأیید کنم. "
-            "به کانال‌های زیر سر بزن و کمی بعد «بررسی عضویت» را دوباره بفرست:\n"
-            + "\n".join(f"• {link}" for link in unknown)
-        )
-        return False
+    """Channel membership is optional; never block private or group messages."""
     return True
 
 
@@ -2455,6 +2425,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/clearhistory": clearhistory, "/ownerpanel": owner_panel,
             "/teachprompt": teach_prompt, "/showprompt": show_training_prompt,
             "/teach": teach, "/knowledge": knowledge, "/unlearn": unlearn,
+            "/learning": learning_mode_command,
             "/suggest": suggest, "/suggestions": suggestions, "/approve": approve_suggestion,
             "/reject": reject_suggestion, "/admin": admin_panel, "/grouphelp": admin_panel,
             "/antilink": antilink, "/antispam": antispam, "/antirepeat": antirepeat,
@@ -2694,6 +2665,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     if resolved:
         command, args = resolved
         shared_handlers = {
+            "/learning": learning_mode_command,
             "/help": help_command,
             "/about": about,
             "/status": status,
@@ -2857,9 +2829,6 @@ async def catch_all(message):
             return
         if text.startswith("/") or not text:
             return
-        if not bool(settings.get("speaker_enabled", 1)):
-            return
-
         replied = getattr(message, "reply_to_message", None)
         replied_user = getattr(replied, "from_user", None) if replied is not None else None
         account_id = getattr(message, "account_id", None)
@@ -2874,6 +2843,9 @@ async def catch_all(message):
             replied_to_bot=replied_to_foxy,
         )
         if prompt is None:
+            return
+        if not bool(settings.get("speaker_enabled", 1)):
+            await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
         if not prompt:
             prompt = "سلام"
@@ -2907,11 +2879,8 @@ async def catch_all(message):
         if not text:
             await message.reply("بعد از ! متن سؤال را بنویس.")
             return
-    route, prepared = route_message(text)
+    route, _ = route_message(text)
     if route == "ignore":
-        return
-    if route == "ready" and prepared:
-        await _reply_prepared_with_thinking(message, prepared)
         return
     # Show a temporary thinking message, then remove it before sending the
     # final response. The user's original message is never deleted.

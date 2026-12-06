@@ -101,8 +101,15 @@ class _SoroushReplyProxy:
 
 
 class _SoroushMessage:
-    def __init__(self, event: Any, account_id: int, reply_event: Any | None = None):
+    def __init__(
+        self,
+        event: Any,
+        account_id: int,
+        reply_event: Any | None = None,
+        client: SplusClient | None = None,
+    ):
         self.raw_event = event
+        self.client = client
         self.chat_id = getattr(event, "chat_id", None)
         raw_chat = getattr(event, "chat", None)
         self.chat = SimpleNamespace(
@@ -132,8 +139,44 @@ class _SoroushMessage:
         self.account_id = account_id
 
     async def reply(self, text: str, *args, **kwargs):
-        sent = await self.raw_event.reply(str(text)[:MAX_REPLY_LENGTH])
-        return _SoroushSentMessage(sent) if sent is not None else None
+        content = str(text)[:MAX_REPLY_LENGTH]
+        try:
+            sent = await self.raw_event.reply(content)
+            return _SoroushSentMessage(sent) if sent is not None else None
+        except Exception as first_error:
+            error_name = type(first_error).__name__.casefold()
+            error_text = str(first_error).casefold()
+            transient = (
+                "connection" in error_name
+                or "timeout" in error_name
+                or "reset" in error_name
+                or "disconnected" in error_text
+                or "cannot send requests while disconnected" in error_text
+            )
+            if not transient:
+                raise
+            sender = getattr(self.client, "send_message", None)
+            if not callable(sender) or self.chat_id is None:
+                raise
+            logger.warning(
+                "Soroush reply connection failed; retrying via direct chat send: error_type=%s",
+                type(first_error).__name__,
+            )
+            # The hosted socket supervisor reconnects automatically with a short
+            # backoff. Retry after that window and fall back to a normal chat send.
+            await asyncio.sleep(2.2)
+            try:
+                sent = await asyncio.wait_for(
+                    sender(self.chat_id, content),
+                    timeout=12.0,
+                )
+                return _SoroushSentMessage(sent) if sent is not None else None
+            except Exception as retry_error:
+                logger.warning(
+                    "Soroush direct-send retry failed: error_type=%s",
+                    type(retry_error).__name__,
+                )
+                raise retry_error from first_error
 
     async def reply_text(self, text: str, *args, **kwargs):
         return await self.reply(text, *args, **kwargs)
@@ -288,7 +331,7 @@ def register_handlers(
                 except Exception as exc:
                     logger.debug("Could not read the replied-to message (%s)", type(exc).__name__)
 
-        message = _SoroushMessage(event, account_id, reply_event)
+        message = _SoroushMessage(event, account_id, reply_event, client=client)
         token = _CURRENT_MESSAGE.set(message)
         try:
             await core.catch_all(message)

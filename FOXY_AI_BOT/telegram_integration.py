@@ -46,6 +46,7 @@ from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
 )
+from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from settings import (
     AI_API_KEY,
     AI_MODEL,
@@ -1017,7 +1018,7 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/search": search_command, "/research": research_command,
         "/remember": remember, "/memory": memory, "/forget": forget,
         "/clearhistory": clearhistory, "/myid": myid, "/verify": verify,
-        "/ownerpanel": ownerpanel, "/teachprompt": teachprompt, "/showprompt": showprompt,
+        "/ownerpanel": ownerpanel, "/learning": learning_mode_command, "/teachprompt": teachprompt, "/showprompt": showprompt,
         "/teach": teach, "/suggest": suggest, "/suggestions": suggestions,
         "/approve": approve_suggestion, "/reject": reject_suggestion,
         "/knowledge": knowledge, "/unlearn": unlearn, "/dbstatus": dbstatus,
@@ -1153,6 +1154,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
 
         if not int(settings.get("speaker_enabled", 1)):
+            await message.reply_text("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
 
         allowed, notice = allow_ai_request(_chat_key(chat.id), _telegram_user_key(user.id), group_mode=True)
@@ -1664,8 +1666,10 @@ async def ownerpanel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
     await update.effective_message.reply_text(
         "👑 پنل مالک FOXY AI (تلگرام)\n\n"
-        "/teachprompt متن — تنظیم دستورالعمل مشترک\n"
-        "/teach متن — افزودن دانش مشترک\n"
+        f"حالت یادگیری فعلی: {learning_mode_label()}\n"
+        "حالت یادگیری روشن/خاموش: /learning on|off\n"
+        "/teachprompt متن — تنظیم دستورالعمل مشترک (فقط با حالت یادگیری روشن)\n"
+        "/teach متن — افزودن دانش مشترک (فقط با حالت یادگیری روشن)\n"
         "/knowledge — نمایش دانش مشترک\n"
         "/unlearn شناسه — حذف دانش\n"
         "/dbstatus — بررسی دیتابیس"
@@ -1715,6 +1719,9 @@ async def suggestions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def approve_suggestion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await owner_only(update):
         return
+    if not is_learning_mode_enabled():
+        await update.effective_message.reply_text("🔒 حالت یادگیری خاموش است؛ ابتدا «حالت یادگیری روشن» را بفرست.")
+        return
     raw = _args(context)
     if not raw.isdigit():
         await update.effective_message.reply_text("شناسه پیشنهاد را بنویس؛ مثال: تأیید پیشنهاد ۱۲")
@@ -1738,8 +1745,29 @@ async def reject_suggestion(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     )
 
 
+async def learning_mode_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_only(update):
+        return
+    action = _args(context).strip().casefold()
+    if action in {"on", "روشن", "فعال"}:
+        set_learning_mode_enabled(True)
+        reply = "🧠✅ حالت یادگیری روشن شد. فقط مالک اصلی تلگرام می‌تواند آموزش و دستورالعمل مشترک ثبت کند."
+    elif action in {"off", "خاموش", "غیرفعال"}:
+        set_learning_mode_enabled(False)
+        reply = "🔒 حالت یادگیری خاموش شد. دانش قبلی حفظ می‌شود، اما ثبت آموزش جدید متوقف است."
+    elif action in {"status", "وضعیت", ""}:
+        reply = f"🧠 وضعیت حالت یادگیری: {learning_mode_label()}\nتغییر این وضعیت فقط برای مالک اصلی مجاز است."
+    else:
+        reply = "استفاده: حالت یادگیری روشن | حالت یادگیری خاموش | وضعیت یادگیری"
+    await update.effective_message.reply_text(reply)
+
+
+
 async def teachprompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await owner_only(update):
+        return
+    if not is_learning_mode_enabled():
+        await update.effective_message.reply_text("🔒 حالت یادگیری خاموش است. ابتدا «حالت یادگیری روشن» را بفرست.")
         return
     prompt = _args(context)
     if not prompt:
@@ -1748,11 +1776,13 @@ async def teachprompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.effective_message.reply_text("متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه.")
     else:
         set_training_prompt(prompt)
-        await update.effective_message.reply_text("✅ دستورالعمل مشترک ذخیره شد و از گفتگوی بعدی در هر دو پیام‌رسان اعمال می‌شود.")
-
+        await update.effective_message.reply_text("✅ دستورالعمل مشترک ذخیره شد و از گفتگوی بعدی در هر سه پیام‌رسان اعمال می‌شود.")
 
 async def teach(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await owner_only(update):
+        return
+    if not is_learning_mode_enabled():
+        await update.effective_message.reply_text("🔒 حالت یادگیری خاموش است. ابتدا «حالت یادگیری روشن» را بفرست.")
         return
     content = _args(context)
     if not content:
@@ -2682,6 +2712,7 @@ def build_telegram_application() -> Application | None:
         ("clearhistory", clearhistory),
         ("myid", myid),
         ("ownerpanel", ownerpanel),
+        ("learning", learning_mode_command),
         ("teachprompt", teachprompt),
         ("showprompt", showprompt),
         ("teach", teach),

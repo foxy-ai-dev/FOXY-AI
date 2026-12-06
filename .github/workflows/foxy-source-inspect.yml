@@ -45,9 +45,19 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: python response_router_smoke.py
  
-      - name: Local AI reasoning and anti-spam smoke test
+      - name: Full AI mode and creator identity smoke test
         working-directory: FOXY_AI_BOT
         run: python ai_service_smoke.py
+
+      - name: Persistent owner-only learning mode smoke test
+        env:
+          DATABASE_PATH: "/tmp/foxy-learning-mode.sqlite3"
+        working-directory: FOXY_AI_BOT
+        run: python learning_mode_smoke.py
+
+      - name: Soroush disconnect reply retry smoke test
+        working-directory: FOXY_AI_BOT
+        run: python soroush_userbot_smoke.py
 
       - name: Local Soroush browser-login panel smoke test
         working-directory: FOXY_AI_BOT
@@ -173,21 +183,11 @@ jobs:
                       chat=SimpleNamespace(id=987654321, type="private"),
                       reply=AsyncMock(),
                   )
-                  assert await bc._soroush_membership_gate(message, "سلام") is False
-                  blocked_notice = message.reply.await_args.args[0]
-                  assert "برای استفاده از FOXY در سروش" in blocked_notice
-                  message.reply.reset_mock()
-                  await bc.verify_access(message)
-                  assert any(
-                      "هنوز عضو این کانال‌ها نیستی" in call.args[0]
-                      for call in message.reply.await_args_list
-                  )
-                  bc._SPLUS_MEMBERSHIP_CACHE.clear()
-                  bc._check_soroush_channel_membership = AsyncMock(return_value=True)
                   assert await bc._soroush_membership_gate(message, "سلام") is True
-                  message.reply.reset_mock()
+                  assert message.reply.await_count == 0
                   await bc.verify_access(message)
-                  assert "عضویتت در هر دو کانال سروش تأیید شد" in message.reply.await_args.args[0]
+                  assert "عضویت در کانال‌های رسمی" in message.reply.await_args.args[0]
+                  assert "اجباری نیست" in message.reply.await_args.args[0]
               finally:
                   bc._check_soroush_channel_membership = original_check
 

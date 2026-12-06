@@ -36,6 +36,7 @@ from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
     submit_group_idea, owner_ideas_text, mark_idea_done, member_profile,
 )
+from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from settings import (
     AI_API_KEY,
     AI_MODEL,
@@ -695,15 +696,32 @@ class RubikaClient:
 
     async def _owner_command(self, command: str, chat_id: str, sender_id: str, message_id: str, args: str) -> bool:
         user_key = _stable_user_id(sender_id)
-        if command in {"/ownerpanel", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus", "/suggestions", "/approve", "/reject"}:
+        if command in {"/ownerpanel", "/learning", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus", "/suggestions", "/approve", "/reject"}:
             if not _is_owner(sender_id):
                 await self.send_message(chat_id, "این دستور فقط برای مالک روبیکا FOXY AI فعال است.", message_id)
                 return True
+        if command == "/learning":
+            value = args.strip().casefold()
+            if value in {"on", "روشن", "فعال"}:
+                set_learning_mode_enabled(True)
+                reply = "🧠✅ حالت یادگیری روشن شد. فقط مالک اصلی روبیکا می‌تواند آموزش و دستورالعمل مشترک ثبت کند."
+            elif value in {"off", "خاموش", "غیرفعال"}:
+                set_learning_mode_enabled(False)
+                reply = "🔒 حالت یادگیری خاموش شد. دانش قبلی حفظ می‌شود، اما ثبت آموزش جدید متوقف است."
+            elif value in {"status", "وضعیت", ""}:
+                reply = f"🧠 وضعیت حالت یادگیری: {learning_mode_label()}\nتغییر این وضعیت فقط برای مالک اصلی مجاز است."
+            else:
+                reply = "استفاده: حالت یادگیری روشن | حالت یادگیری خاموش | وضعیت یادگیری"
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
         if command == "/ownerpanel":
             await self.send_message(
                 chat_id,
                 "👑 پنل مالک FOXY AI (روبیکا)\n\n"
-                "/teachprompt متن — تنظیم دستورالعمل مشترک\n"
+                f"حالت یادگیری فعلی: {learning_mode_label()}\n"
+                "/learning on|off — روشن/خاموش کردن حالت یادگیری\n"
+                "/teachprompt متن — تنظیم دستورالعمل مشترک (فقط در حالت یادگیری روشن)\n"
                 "/teach متن — افزودن دانش مشترک\n"
                 "/knowledge — نمایش دانش مشترک\n"
                 "/unlearn شناسه — حذف دانش\n"
@@ -731,7 +749,9 @@ class RubikaClient:
             await self._reply_long(chat_id, reply, message_id)
             return True
         if command == "/approve":
-            if not args.isdigit():
+            if not is_learning_mode_enabled():
+                reply = "🔒 حالت یادگیری خاموش است؛ ابتدا «حالت یادگیری روشن» را بفرست."
+            elif not args.isdigit():
                 reply = "شناسه پیشنهاد را بنویس؛ مثال: تأیید پیشنهاد ۱۲"
             else:
                 ok = approve_knowledge_suggestion(int(args), _stable_user_id(sender_id))
@@ -747,8 +767,10 @@ class RubikaClient:
             await self.send_message(chat_id, reply, message_id)
             return True
         if command == "/teachprompt":
-            if not args:
-                reply = "مثال: /teachprompt همیشه فارسی روان و کوتاه جواب بده."
+            if not is_learning_mode_enabled():
+                reply = "🔒 حالت یادگیری خاموش است. ابتدا «حالت یادگیری روشن» را بفرست."
+            elif not args:
+                reply = "مثال: تنظیم دستورالعمل همیشه فارسی روان و کوتاه جواب بده."
             elif len(args) > 2500:
                 reply = "متن آموزشی خیلی طولانی است؛ حداکثر ۲۵۰۰ نویسه."
             else:
@@ -757,8 +779,10 @@ class RubikaClient:
             await self.send_message(chat_id, reply, message_id)
             return True
         if command == "/teach":
-            if not args:
-                reply = "مثال: /teach نام رسمی سازنده ربات FOXY AI است."
+            if not is_learning_mode_enabled():
+                reply = "🔒 حالت یادگیری خاموش است. ابتدا «حالت یادگیری روشن» را بفرست."
+            elif not args:
+                reply = "مثال: آموزش نام رسمی سازنده ربات FOXY AI است."
             elif len(args) > 1200:
                 reply = "هر مورد دانش حداکثر ۱۲۰۰ نویسه باشد."
             else:
@@ -1285,6 +1309,9 @@ class RubikaClient:
             command, chat_id, sender_id, message_id, args, group_mode=True
         ):
             return True
+        if command == "/learning":
+            await self._owner_command(command, chat_id, sender_id, message_id, args)
+            return
         if command in {"/special", "/unspecial", "/exempt", "/unexempt"}:
             await self._update_group_member_list(command, chat_id, sender_id, message, args)
             return
@@ -2177,6 +2204,7 @@ class RubikaClient:
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
             if not settings.get("speaker_enabled", 1):
+                await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.", message_id)
                 return
             route, prepared = route_message(prompt)
             if route == "ignore":
@@ -2456,7 +2484,7 @@ class RubikaClient:
             "/groupinfo", "/invite", "/date", "/time",
             "/poll", "/vote", "/pollresults", "/pollclose", "/profile", "/rank",
             "/special", "/unspecial", "/exempt", "/unexempt",
-            "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
+            "/learning", "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
             "/removenickname", "/removeoriginal", "/nickname", "/original",
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency",
             "/gold", "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",

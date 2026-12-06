@@ -1,8 +1,7 @@
-"""Fast local routing for common chat messages.
+"""Filter empty/noise messages and route substantive chat to the configured AI.
 
-The router deliberately uses lightweight rules instead of calling an LLM to
-decide whether an LLM is needed. This keeps small-talk replies near-instant
-and reserves model calls for messages that need actual reasoning.
+FOXY no longer returns prepared local answers: ordinary addressed messages use
+the AI provider so the user does not receive a reduced/lightweight response.
 """
 from __future__ import annotations
 
@@ -106,10 +105,10 @@ def route_message(text: str) -> tuple[str, str | None]:
 
     for category, aliases in _ALIASES.items():
         if normalized in aliases:
-            return "ready", random.choice(_READY_RESPONSES[category])
+            return "think", None
 
     if re.fullmatch(r"(?:خ{2,}|ه{3,}|هه+)", normalized):
-        return "ready", random.choice(_READY_RESPONSES["laughter"])
+        return "think", None
 
     # These are usually acknowledgements, not requests; replying to them can
     # create endless bot/user response loops in busy group chats.
