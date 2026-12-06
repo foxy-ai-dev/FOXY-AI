@@ -107,7 +107,8 @@ def init_db() -> None:
                 group_installed INTEGER NOT NULL DEFAULT 0,
                 group_owner_id TEXT NOT NULL DEFAULT '',
                 group_admins TEXT NOT NULL DEFAULT '[]',
-                welcome_gif_id TEXT NOT NULL DEFAULT ''
+                welcome_gif_id TEXT NOT NULL DEFAULT '',
+                voice_call_slug TEXT NOT NULL DEFAULT ''
             )""",
             """CREATE TABLE IF NOT EXISTS warnings (
                 chat_id TEXT NOT NULL,
@@ -229,6 +230,7 @@ def init_db() -> None:
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_owner_id TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_admins TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_gif_id TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS voice_call_slug TEXT NOT NULL DEFAULT ''",
             ):
                 db.execute(statement)
         return
@@ -377,6 +379,7 @@ def init_db() -> None:
             "group_owner_id": "TEXT NOT NULL DEFAULT ''",
             "group_admins": "TEXT NOT NULL DEFAULT '[]'",
             "welcome_gif_id": "TEXT NOT NULL DEFAULT ''",
+            "voice_call_slug": "TEXT NOT NULL DEFAULT ''",
         }
         for column, definition in migrations.items():
             if column not in existing_columns:
@@ -470,7 +473,7 @@ def set_group_setting(chat_id: str, key: str, value: Any) -> None:
         "bad_words", "previous_permissions", "rules", "speaker_enabled",
         "locked_types", "special_users", "exempt_users", "soft_muted_users", "soft_mutes",
         "nicknames", "originals", "link_warn", "group_installed",
-        "group_owner_id", "group_admins", "welcome_gif_id",
+        "group_owner_id", "group_admins", "welcome_gif_id", "voice_call_slug",
     }:
         raise ValueError("Invalid group setting")
     with _connect() as db:
