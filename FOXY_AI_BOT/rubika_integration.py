@@ -2131,14 +2131,6 @@ class RubikaClient:
                 )
             except Exception as exc:
                 logger.debug("Rubika diagnostics write failed (%s)", type(exc).__name__)
-        elif is_group and text:
-            try:
-                await asyncio.to_thread(
-                    maybe_capture_knowledge_suggestion,
-                    text, _stable_user_id(sender_id), "rubika",
-                )
-            except Exception as exc:
-                logger.debug("Rubika learning suggestion capture skipped (%s)", type(exc).__name__)
 
         if is_group:
             group_settings = get_group_settings(_group_key(chat_id))
@@ -2169,6 +2161,14 @@ class RubikaClient:
                     str(message.get("sender_name") or message.get("first_name") or sender_id),
                 )
                 return
+            if not command and text:
+                try:
+                    await asyncio.to_thread(
+                        maybe_capture_knowledge_suggestion,
+                        text, _stable_user_id(sender_id), "rubika",
+                    )
+                except Exception as exc:
+                    logger.debug("Rubika learning suggestion capture skipped (%s)", type(exc).__name__)
             await send_release_notice_once(
                 "rubika", chat_id, lambda notice: self.send_message(chat_id, notice, message_id)
             )
