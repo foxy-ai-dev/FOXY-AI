@@ -27,17 +27,31 @@ async def send_release_notice_once(
 ) -> bool:
     """Send the installed-release message once per platform/chat/release."""
     from release_info import current_release_id
-    from storage import has_release_notice, mark_release_notice
+    from storage import claim_release_notice, unclaim_release_notice
 
     delivery_id = _delivery_chat_id(platform, chat_id)
     release_id = current_release_id()
     try:
-        if has_release_notice(platform, delivery_id, release_id):
+        if not claim_release_notice(platform, delivery_id, release_id):
             return False
+    except Exception as exc:
+        logger.warning(
+            "Release notice reservation failed: platform=%s error_type=%s",
+            platform, type(exc).__name__,
+        )
+        return False
+
+    try:
         await asyncio.wait_for(sender(UPDATE_COMPLETE_MESSAGE), timeout=timeout)
-        mark_release_notice(platform, delivery_id, release_id)
         return True
     except Exception as exc:
+        try:
+            unclaim_release_notice(platform, delivery_id, release_id)
+        except Exception as cleanup_exc:
+            logger.warning(
+                "Release notice retry marker cleanup failed: platform=%s error_type=%s",
+                platform, type(cleanup_exc).__name__,
+            )
         logger.warning(
             "Release notice delivery failed: platform=%s error_type=%s",
             platform, type(exc).__name__,
