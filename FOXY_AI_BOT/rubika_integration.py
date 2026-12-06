@@ -1325,10 +1325,25 @@ class RubikaClient:
                 or (message.get("sender_name") if target_id == sender_id else target_id)
                 or target_id
             )
-            target_key = _stable_user_id(target_id)
+            group_settings = _safe_json_settings(chat_key)
+            special_users = {str(item) for item in group_settings.get("special_users", [])}
+            exempt_users = {str(item) for item in group_settings.get("exempt_users", [])}
+            if _is_owner(target_id):
+                role = "👑 مالک اصلی FOXY"
+            elif str(group_settings.get("group_owner_id") or "") == str(target_id):
+                role = "👑 مالک داخلی همین گروه"
+            elif is_group_manager(chat_key, _stable_user_id(target_id)) or _is_admin(target_id):
+                role = "🛡 مدیر داخلی یا مدیر مورداعتماد FOXY"
+            elif str(target_id) in special_users:
+                role = "⭐ کاربر ویژهٔ همین گروه"
+            elif str(target_id) in exempt_users:
+                role = "🟢 کاربر معاف از فیلترهای همین گروه"
+            else:
+                role = "👤 کاربر عادی"
             await self.send_message(
                 chat_id,
-                member_profile(chat_key, target_key, target_name, platform_user_id=target_key),
+                f"🏅 مقام {target_name} در FOXY:\\n{role}\\n"
+                "این مقام، نقش داخلی FOXY است و رتبهٔ رسمی حساب روبیکا را تغییر نمی‌دهد.",
                 message_id,
             )
             return
