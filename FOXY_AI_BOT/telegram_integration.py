@@ -527,7 +527,7 @@ async def _send_default_install_animation(context: ContextTypes.DEFAULT_TYPE, ch
             logger.warning("Telegram installation GIF asset is missing")
             return False
         return True
-    except (TelegramError, OSError) as exc:
+    except Exception as exc:
         logger.warning("Telegram installation GIF send failed (%s)", type(exc).__name__)
         return False
 
