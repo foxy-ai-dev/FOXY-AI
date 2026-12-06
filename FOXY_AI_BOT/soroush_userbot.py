@@ -1,7 +1,7 @@
 """Local FOXY runner for a Soroush Plus personal account (UserBot).
 
-The phone, login code and 2FA password are entered locally in this terminal.
-The SplusLib session is stored under FOXY_AI_BOT/data and must never be shared.
+Authentication is handled locally. The SplusLib session is stored under
+FOXY_AI_BOT/data and must never be uploaded or shared.
 """
 from __future__ import annotations
 
@@ -292,6 +292,38 @@ def build_client() -> SplusClient:
     )
 
 
+def register_handlers(client: SplusClient, account_id: int):
+    """Attach the FOXY message pipeline to an already-authorized personal account."""
+        @client.on_message(incoming=True)
+        async def on_message(event: Any) -> None:
+        if getattr(event, "is_me", False) or getattr(event, "is_channel", False):
+            return
+        sender_id = _sender_id(event)
+        if sender_id is None or sender_id == account_id:
+            return
+        text = str(getattr(event, "raw_text", "") or "").strip()
+        chat_id = str(getattr(event, "chat_id", "") or "")
+        if not text or not chat_id:
+            return
+
+        try:
+            if getattr(event, "is_group", False):
+                increment_group_messages(chat_id)
+                record_group_user_message(chat_id, sender_id)
+                await _handle_group_message(event, chat_id, sender_id, text)
+            elif getattr(event, "is_private", False):
+                await _handle_private_message(event, chat_id, sender_id, text)
+        except errors.FloodWaitError as exc:
+            logger.warning("Soroush rate limit: wait %s seconds.", exc.seconds)
+        except errors.SplusError as exc:
+            logger.warning("Soroush message handling failed: %s", type(exc).__name__)
+        except Exception as exc:
+            logger.exception("Unexpected Soroush message error: %s", type(exc).__name__)
+
+
+    return on_message
+
+
 async def main() -> None:
     init_db()
     client = build_client()
@@ -314,32 +346,7 @@ async def main() -> None:
         logger.info("FOXY is connected to a personal Soroush account (account id=%s).", account_id)
         logger.info("The local .session file is a credential. Do not share or upload it.")
 
-        @client.on_message(incoming=True)
-        async def on_message(event: Any) -> None:
-            if getattr(event, "is_me", False) or getattr(event, "is_channel", False):
-                return
-            sender_id = _sender_id(event)
-            if sender_id is None or sender_id == account_id:
-                return
-            text = str(getattr(event, "raw_text", "") or "").strip()
-            chat_id = str(getattr(event, "chat_id", "") or "")
-            if not text or not chat_id:
-                return
-
-            try:
-                if getattr(event, "is_group", False):
-                    increment_group_messages(chat_id)
-                    record_group_user_message(chat_id, sender_id)
-                    await _handle_group_message(event, chat_id, sender_id, text)
-                elif getattr(event, "is_private", False):
-                    await _handle_private_message(event, chat_id, sender_id, text)
-            except errors.FloodWaitError as exc:
-                logger.warning("Soroush rate limit: wait %s seconds.", exc.seconds)
-            except errors.SplusError as exc:
-                logger.warning("Soroush message handling failed: %s", type(exc).__name__)
-            except Exception as exc:
-                logger.exception("Unexpected Soroush message error: %s", type(exc).__name__)
-
+        register_handlers(client, account_id)
         print("\n✅ ورود موفق بود. FOXY اکنون با حساب شخصی سروش‌پلاس اجرا می‌شود.")
         print("برای توقف برنامه، در همین پنجره Ctrl+C را بزن.")
         await client.run_until_disconnected()
