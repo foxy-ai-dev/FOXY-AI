@@ -523,6 +523,14 @@ def init_db() -> None:
         if _DB_INITIALIZED:
             return
         _init_db_schema()
+        with _connect() as db:
+            _execute(
+                db,
+                "CREATE TABLE IF NOT EXISTS notification_throttles ("
+                "platform TEXT NOT NULL, chat_id TEXT NOT NULL, notice_type TEXT NOT NULL, "
+                "sent_at TEXT NOT NULL, PRIMARY KEY(platform,chat_id,notice_type))",
+                (),
+            )
         _DB_INITIALIZED = True
 
 
@@ -555,6 +563,38 @@ def unclaim_release_notice(platform: str, chat_id: str, release_id: str) -> None
             db,
             "DELETE FROM release_notice_deliveries WHERE platform=? AND chat_id=? AND release_id=?",
             (str(platform), str(chat_id), str(release_id)),
+        )
+
+
+def claim_notification_window(
+    platform: str,
+    chat_id: str,
+    notice_type: str,
+    interval_seconds: int = 600,
+) -> bool:
+    """Atomically reserve a persistent notification window for one platform/chat."""
+    interval = max(1, int(interval_seconds))
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat(timespec="seconds")
+    cutoff_text = (now - timedelta(seconds=interval)).isoformat(timespec="seconds")
+    with _connect() as db:
+        cursor = _execute(
+            db,
+            "INSERT INTO notification_throttles(platform,chat_id,notice_type,sent_at) "
+            "VALUES(?,?,?,?) ON CONFLICT(platform,chat_id,notice_type) DO UPDATE "
+            "SET sent_at=excluded.sent_at WHERE notification_throttles.sent_at<=?",
+            (str(platform), str(chat_id), str(notice_type), now_text, cutoff_text),
+        )
+        return cursor.rowcount > 0
+
+
+def release_notification_window(platform: str, chat_id: str, notice_type: str) -> None:
+    """Release a notification reservation when delivery fails or is cancelled."""
+    with _connect() as db:
+        _execute(
+            db,
+            "DELETE FROM notification_throttles WHERE platform=? AND chat_id=? AND notice_type=?",
+            (str(platform), str(chat_id), str(notice_type)),
         )
 
 
@@ -760,6 +800,21 @@ def claim_group_install(chat_id: str, user_id: str | int) -> tuple[bool, str]:
             (chat_id,),
         ).fetchone()
     return bool(cursor.rowcount > 0), str(row["group_owner_id"] or "") if row else ""
+
+
+def revoke_group_install(chat_id: str) -> bool:
+    """Disable only this group's FOXY activation while preserving its moderation data."""
+    chat_id = str(chat_id).strip()
+    if not chat_id:
+        return False
+    with _connect() as db:
+        cursor = _execute(
+            db,
+            "UPDATE group_settings SET group_installed=0, group_owner_id='', group_admins='[]' "
+            "WHERE chat_id=? AND COALESCE(group_installed,0)<>0",
+            (chat_id,),
+        )
+    return cursor.rowcount > 0
 
 
 def is_group_manager(chat_id: str, user_id: str | int | None) -> bool:
