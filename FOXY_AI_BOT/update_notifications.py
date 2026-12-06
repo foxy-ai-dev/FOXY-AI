@@ -60,7 +60,12 @@ async def send_release_notice_once(
 ) -> bool:
     """Send the installed-release message once per platform/chat/release."""
     from release_info import current_release_id
-    from storage import claim_release_notice, unclaim_release_notice
+    from storage import (
+        claim_release_notice,
+        unclaim_release_notice,
+        claim_notification_window,
+        release_notification_window,
+    )
 
     delivery_id = _delivery_chat_id(platform, chat_id)
     release_id = current_release_id()
@@ -108,11 +113,27 @@ async def send_update_in_progress(
     *,
     timeout: float = 4.0,
 ) -> bool:
-    """Best-effort notice immediately before the current process stops."""
+    """Best-effort restart notice, limited to once every ten minutes per chat."""
+    from storage import claim_notification_window, release_notification_window
+
+    delivery_id = _delivery_chat_id(platform, chat_id)
+    notice_type = "update-in-progress"
     try:
+        if not claim_notification_window(platform, delivery_id, notice_type, 600):
+            return False
         await asyncio.wait_for(sender(UPDATE_IN_PROGRESS_MESSAGE), timeout=timeout)
         return True
+    except asyncio.CancelledError:
+        try:
+            release_notification_window(platform, delivery_id, notice_type)
+        except Exception:
+            pass
+        raise
     except Exception as exc:
+        try:
+            release_notification_window(platform, delivery_id, notice_type)
+        except Exception:
+            pass
         logger.info(
             "Update-in-progress notice unavailable: platform=%s error_type=%s",
             platform, type(exc).__name__,
