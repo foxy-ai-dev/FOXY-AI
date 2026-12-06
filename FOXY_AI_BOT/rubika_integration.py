@@ -27,6 +27,7 @@ from challenge_game import handle_challenge, handle_challenge_answer, has_pendin
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
 from response_router import extract_wake_prompt, route_message, process_ai_activation
+from update_notifications import send_release_notice_once
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -2151,6 +2152,9 @@ class RubikaClient:
                     str(message.get("sender_name") or message.get("first_name") or sender_id),
                 )
                 return
+            await send_release_notice_once(
+                "rubika", chat_id, lambda notice: self.send_message(chat_id, notice, message_id)
+            )
             if await self._moderate_group_message(chat_id, sender_id, message, record_stats=not edited):
                 return
             if command:
@@ -2276,6 +2280,10 @@ class RubikaClient:
             await self.send_message(chat_id, "برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.", message_id)
             return
 
+        if is_private:
+            await send_release_notice_once(
+                "rubika", chat_id, lambda notice: self.send_message(chat_id, notice, message_id)
+            )
         if is_private and command == "/myid":
             await self._private_command(command, chat_id, sender_id, message_id, args)
             return
