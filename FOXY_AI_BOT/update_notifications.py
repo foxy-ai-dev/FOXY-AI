@@ -24,7 +24,7 @@ async def send_release_notice_once(
     chat_id: str | int,
     sender: Sender,
     *,
-    timeout: float = 4.0,
+    timeout: float = 12.0,
 ) -> bool:
     """Send the installed-release message once per platform/chat/release."""
     from release_info import current_release_id
@@ -93,7 +93,7 @@ async def notify_release_targets(
     chat_ids: Iterable[str | int],
     send_message: Callable[[str, str], Awaitable[object]],
     *,
-    max_concurrency: int = 8,
+    max_concurrency: int = 1,
 ) -> tuple[int, int]:
     """Notify known groups/admin chats after a deployment, without duplicates."""
     semaphore = asyncio.Semaphore(max(1, max_concurrency))
