@@ -76,7 +76,7 @@ from storage import (
     maybe_capture_knowledge_suggestion, record_platform_event,
     approve_knowledge_suggestion,
     reject_knowledge_suggestion,
-    claim_group_install, is_group_manager, set_group_admin,
+    claim_group_install, is_group_manager, set_group_admin, revoke_group_install,
 )
 
 logger = logging.getLogger("foxy_ai.rubika")
@@ -2612,7 +2612,9 @@ class RubikaClient:
             if chat_id and event_type == "BotJoined":
                 await self._group_setup(chat_id)
             elif chat_id and event_type == "BotRemoved":
-                logger.info("Rubika bot removed from chat %s", chat_id)
+                revoke_group_install(chat_id)
+                _GROUP_INSTALL_NOTICE_SENT.discard(chat_id)
+                logger.info("Rubika bot removed from chat; group activation revoked: %s", chat_id)
             elif chat_id and event_type == "BotPermissionsChanged":
                 logger.info("Rubika bot permissions changed in chat %s", chat_id)
             return
