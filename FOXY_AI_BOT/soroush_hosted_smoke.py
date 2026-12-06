@@ -41,8 +41,13 @@ assert "_remove_legacy_soroush_webhook" in web
 assert '@app.post("/hook/{secret}")' not in web
 assert "_dispatch_soroush_update" not in web
 assert "from bot_core import bot" not in web
-assert "BOT_TOKEN" not in settings
-assert "BOT_MODE" not in settings and "WEBHOOK_SECRET" not in settings
+setting_names = {
+    line.split("=", 1)[0].strip()
+    for line in settings.splitlines()
+    if "=" in line and not line.lstrip().startswith("#")
+}
+assert "BOT_TOKEN" not in setting_names
+assert "BOT_MODE" not in setting_names and "WEBHOOK_SECRET" not in setting_names
 
 for item in (
     "import bot_core as core", "core.bot = _SoroushBotBridge",
