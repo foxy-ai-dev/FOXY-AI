@@ -136,7 +136,7 @@ for item in (
     "def learning_prompt_clear", "def learning_documents_get",
     "def learning_documents_save", "def learning_documents_delete",
     "_require_admin(request)", "require_origin=True",
-    "آموزش فاکسی با موفقیت ذخیره شد", "یادگرفتن فاکسی",
+    "آموزش فاکسی با موفقیت ذخیره شد", "پیشنهادگیری هوشمند",
 ):
     assert item in hosted, f"Missing admin learning feature/security check: {item}"
 assert 'maxlength="500000"' in hosted
