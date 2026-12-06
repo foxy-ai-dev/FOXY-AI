@@ -43,7 +43,7 @@ if not exist ".env" (
 
 echo.
 echo [3/3] Starting FOXY personal-account session...
-".venv\Scripts\python.exe" soroush_userbot.py
+".venv\Scripts\python.exe" soroush_local_panel.py
 goto done
 
 :failed
