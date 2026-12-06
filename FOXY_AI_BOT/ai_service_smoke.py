@@ -8,16 +8,28 @@ from settings import FOXY_IDENTITY_PROMPT
 assert 1 <= ai._AI_MAX_CONCURRENT <= 6
 
 ai._REQUEST_HISTORY.clear()
-allowed, notice = ai.allow_ai_request("group-smoke", "user-smoke", group_mode=True)
-assert allowed and notice is None
-allowed, _ = ai.allow_ai_request("group-smoke", "user-smoke", group_mode=True)
-assert not allowed, "Rapid repeated wake requests must be throttled"
+assert ai._AI_QUEUE_WAIT_SECONDS >= 2.0, "AI should tolerate a short burst of provider work"
 
-key = ("group-limit-smoke", "user-limit-smoke")
-now = time.monotonic()
-ai._REQUEST_HISTORY[key].extend((now - 11.0, now - 8.0, now - 5.0, now - 2.0))
-allowed, notice = ai.allow_ai_request(*key, group_mode=True)
-assert not allowed and notice and "چند ثانیه مکث کن" in notice
+# The old 4-per-12s and 1s-gap gate silently ignored normal follow-up messages.
+for index in range(8):
+    allowed, notice = ai.allow_ai_request("group-smoke", "user-smoke", group_mode=True)
+    assert allowed and notice is None, f"group request {index + 1} was unexpectedly throttled"
+allowed, notice = ai.allow_ai_request("group-smoke", "user-smoke", group_mode=True)
+assert not allowed and notice and "فاکسی قفل نکرده" in notice, "Rate limits must explain why a message was rejected"
+
+# Private chats have a larger allowance and also return a visible notice at the limit.
+for index in range(12):
+    allowed, _ = ai.allow_ai_request("private-limit-smoke", "user-private-smoke", group_mode=False)
+    assert allowed, f"private request {index + 1} was unexpectedly throttled"
+allowed, notice = ai.allow_ai_request("private-limit-smoke", "user-private-smoke", group_mode=False)
+assert not allowed and notice and notice.strip(), "Private rate limits must never be silent"
+
+# answer() must surface the notice instead of returning an empty string after
+# the thinking indicator is removed by a platform adapter.
+blocked_key = ("blocked-answer-smoke", "user-blocked-smoke")
+ai._REQUEST_HISTORY[blocked_key].extend(time.monotonic() - offset for offset in (1, 2, 3, 4, 5, 6, 7, 8))
+blocked_reply = asyncio.run(ai.answer(*blocked_key, "سؤال", group_mode=True))
+assert blocked_reply and "ضداسپم" in blocked_reply, "Blocked AI requests must produce a visible explanation"
 
 originals = {
     "_chat_completion": ai._chat_completion,
