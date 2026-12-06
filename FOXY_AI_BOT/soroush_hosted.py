@@ -48,6 +48,7 @@ PAGE = r"""<!doctype html>
 .card{background:linear-gradient(155deg,#171a2c,#101321);border:1px solid var(--line);border-radius:24px;padding:26px;box-shadow:0 24px 80px #0008}h2{font-size:19px;margin:0 0 9px}.hint{font-size:13px;color:var(--muted);line-height:1.9;margin:0 0 20px}
 label{display:block;font-size:13px;margin:15px 0 8px}input{width:100%;padding:14px 15px;border:1px solid #343957;background:#0b0e1b;color:white;border-radius:13px;outline:none;font-size:16px}
 button{width:100%;border:0;border-radius:13px;padding:14px;margin-top:16px;background:linear-gradient(100deg,var(--purple),#347fda);color:#fff;font-size:15px;font-weight:bold;cursor:pointer}button:disabled{opacity:.5;cursor:wait}.status{border:1px solid var(--line);background:#0b0e1b;border-radius:14px;padding:14px;margin-top:18px;line-height:1.9;font-size:13px;color:var(--muted);min-height:48px}.status.ok{border-color:#22623f;color:#b9f6cc}.status.err{border-color:#743747;color:#ffc2cb}.hidden{display:none!important}.foot{font-size:11px;color:#898da9;line-height:1.9;margin:17px 4px 0}
+.wrap{width:min(100%,900px)}textarea{width:100%;min-height:320px;resize:vertical;padding:16px;border:1px solid #384061;background:#090d1c;color:#f7f5ff;border-radius:14px;outline:none;font:14px/2 Tahoma,Arial,sans-serif}textarea:focus,input:focus{border-color:var(--blue);box-shadow:0 0 0 3px #36b9ff22}.learning{margin-top:22px;border-top:1px solid var(--line);padding-top:22px}.learning h2{margin-bottom:8px}.learning-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.learning-actions button{margin-top:10px}.learning-actions .secondary{background:#242944;border:1px solid #414a70}.learning-meta,.doc-list{background:#0b0e1b;border:1px solid var(--line);border-radius:13px;padding:12px;margin-top:12px;font-size:12px;line-height:2;color:var(--muted)}.doc-list li{margin:4px 0;overflow-wrap:anywhere}.subhint{font-size:12px;color:var(--muted);line-height:1.9}.connected-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.connected-title button{width:auto;margin:8px 0;padding:11px 16px}.file-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.file-row input{flex:1;min-width:190px}.danger{background:linear-gradient(100deg,#8b294d,#64358f)!important}@media(max-width:600px){body{padding:12px}.card{padding:18px}.learning-actions{grid-template-columns:1fr}textarea{min-height:260px}}
 </style></head>
 <body><div class="wrap">
 <div class="brand"><div class="logo">🦊</div><div><h1>FOXY AI</h1><p>اتصال حساب شخصی سروش‌پلاس روی Render</p></div></div>
@@ -70,7 +71,29 @@ button{width:100%;border:0;border-radius:13px;padding:14px;margin-top:16px;backg
 <label for="twofa">رمز دومرحله‌ای (در صورت فعال بودن)</label><input id="twofa" type="password" autocomplete="current-password" maxlength="256">
 <button id="send-password">تأیید رمز</button>
 </section>
-<section id="connected-section" class="hidden"><div class="status ok">✅ حساب شخصی به FOXY متصل است.</div><p id="account"></p></section>
+<section id="connected-section" class="hidden">
+<div class="connected-title"><div><div class="status ok">✅ اتصال سروش برقرار است.</div><p id="account"></p></div><button id="learning-toggle" type="button">🧠 یادگرفتن فاکسی</button></div>
+</section>
+<section id="learning-section" class="learning hidden">
+<h2>🧠 یادگرفتن فاکسی</h2>
+<p class="hint">دستورالعمل اصلی فاکسی را اینجا ذخیره کن. متن در پایگاه داده مشترک نگهداری می‌شود و در پاسخ‌های بعدی هر سه پیام‌رسان استفاده خواهد شد.</p>
+<label for="training-prompt">پرامپت آموزشی اختصاصی</label>
+<textarea id="training-prompt" maxlength="120000" placeholder="دستورالعمل‌های اختصاصی فاکسی را اینجا قرار بده..."></textarea>
+<div class="learning-actions">
+<button id="training-save" type="button">💾 ذخیره و یادگیری</button>
+<button id="training-view" class="secondary" type="button">مشاهده آموزش ذخیره‌شده</button>
+<button id="training-update" class="secondary" type="button">به‌روزرسانی آموزش</button>
+<button id="training-clear" class="danger" type="button">پاک‌کردن آموزش قبلی</button>
+</div>
+<div id="training-meta" class="learning-meta">وضعیت آموزش هنوز دریافت نشده است.</div>
+<div class="learning" style="margin-top:18px">
+<h2>📚 منابع آموزشی (RAG)</h2>
+<p class="subhint">فایل متنی، Markdown، CSV، JSON و HTML را بارگذاری کن. محتوا قطعه‌بندی می‌شود تا هنگام پاسخ فقط بخش‌های مرتبط بازیابی شوند. سهمیهٔ منطقی برنامه: ۵۰۰ مگابایت؛ ظرفیت واقعی وابسته به فضای دیتابیس متصل است.</p>
+<div class="file-row"><input id="learning-file" type="file" accept=".txt,.md,.csv,.json,.html,.xml,text/plain,text/markdown,application/json"><button id="learning-upload" type="button" style="width:auto">بارگذاری منبع</button></div>
+<div id="documents-meta" class="learning-meta">فهرست منابع هنوز دریافت نشده است.</div>
+<ul id="documents-list" class="doc-list"></ul>
+</div>
+</section>
 <div id="status" class="status" role="status" aria-live="polite">در انتظار ورود مدیریتی...</div>
 </main>
 <p class="foot">ورود در این صفحه یعنی اطلاعات احراز هویت برای اتصال به سرور Render فرستاده می‌شوند. فایل نشست رمزگذاری‌شده نگهداری می‌شود. در پلن رایگان ممکن است سرویس بخوابد و UserBot موقتاً از دسترس خارج شود.</p>
@@ -84,7 +107,15 @@ $("admin-button").onclick=async()=>{const b=$("admin-button");b.disabled=true;tr
 $("start").onclick=async()=>{const b=$("start");b.disabled=true;try{const d=await post("/api/foxy-userbot/login/start",{phone:$("phone").value.trim()});msg(d.message||"درخواست ورود ثبت شد؛ منتظر پاسخ سروش بمان.");await refresh();}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 $("send-code").onclick=async()=>{const b=$("send-code");b.disabled=true;try{await post("/api/foxy-userbot/login/code",{code:$("code").value.trim()});$("code").value="";msg("کد ارسال شد؛ در حال بررسی...");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
 $("send-password").onclick=async()=>{const b=$("send-password");b.disabled=true;try{await post("/api/foxy-userbot/login/password",{password:$("twofa").value});$("twofa").value="";msg("رمز ارسال شد؛ در حال بررسی...");}catch(e){msg(e.message,"err");}finally{b.disabled=false}};
-async function refresh(){try{const r=await fetch("/api/foxy-userbot/status",{cache:"no-store",credentials:"same-origin"});if(r.status===401){$("admin").classList.remove("hidden");$("phone-section").classList.add("hidden");return;}const s=await r.json();$("phone-section").classList.toggle("hidden",!["login_required","error","disconnected","setup_required","storage_unavailable"].includes(s.status));$("code-section").classList.toggle("hidden",s.status!=="code_required");$("password-section").classList.toggle("hidden",s.status!=="password_required");$("connected-section").classList.toggle("hidden",s.status!=="connected");const aiText=s.ai?.configured?"موتور هوش مصنوعی تنظیم شده":"تنظیمات هوش مصنوعی ناقص است";const eventText="پیام‌های دریافتی: "+(s.events_received||0)+" | پردازش موفق: "+(s.events_processed||0);const lastText=s.last_event_at?"آخرین پیام: "+s.last_event_at:"هنوز پیامی از سروش دریافت نشده";msg([s.message||"در حال اجرا...",aiText,eventText,lastText].join(" | "),s.status==="connected"?"ok":s.status==="error"?"err":"");if(s.status==="connected")$("account").textContent="حساب متصل: "+(s.account_name||"سروش‌پلاس")+" | شناسه: "+(s.account_id||"");}catch(e){msg("ارتباط با سرویس برقرار نشد.","err")}}
+async function refresh(){try{const r=await fetch("/api/foxy-userbot/status",{cache:"no-store",credentials:"same-origin"});if(r.status===401){$("admin").classList.remove("hidden");$("phone-section").classList.add("hidden");$("learning-section").classList.add("hidden");return;}const s=await r.json();$("phone-section").classList.toggle("hidden",!["login_required","error","disconnected","setup_required","storage_unavailable"].includes(s.status));$("code-section").classList.toggle("hidden",s.status!=="code_required");$("password-section").classList.toggle("hidden",s.status!=="password_required");$("connected-section").classList.toggle("hidden",s.status!=="connected");if(s.status!=="connected")$("learning-section").classList.add("hidden");const aiText=s.ai?.configured?"موتور هوش مصنوعی تنظیم شده":"تنظیمات هوش مصنوعی ناقص است";const eventText="پیام‌های دریافتی: "+(s.events_received||0)+" | پردازش موفق: "+(s.events_processed||0);const lastText=s.last_event_at?"آخرین پیام: "+s.last_event_at:"هنوز پیامی از سروش دریافت نشده";msg([s.message||"در حال اجرا...",aiText,eventText,lastText].join(" | "),s.status==="connected"?"ok":s.status==="error"?"err":"");if(s.status==="connected")$("account").textContent="حساب متصل: "+(s.account_name||"سروش‌پلاس")+" | شناسه: "+(s.account_id||"");}catch(e){msg("ارتباط با سرویس برقرار نشد.","err")}}
+async function loadTraining(){const r=await fetch("/api/foxy-learning/prompt",{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw new Error(r.status===401?"نشست مدیر منقضی شده؛ دوباره وارد شو.":"دریافت آموزش ناموفق بود.");const d=await r.json();$("training-prompt").value=d.prompt||"";const m=d.meta||{};$("training-meta").textContent=(m.saved?"آموزش ذخیره شده است":"هنوز آموزشی ذخیره نشده است")+" | نسخه: "+(m.version||0)+" | آخرین به‌روزرسانی: "+(m.updated_at||"—")+" | تعداد نویسه: "+(m.length||0);return d}
+async function loadDocuments(){const r=await fetch("/api/foxy-learning/documents",{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw new Error("دریافت فهرست منابع ناموفق بود.");const d=await r.json();$("documents-meta").textContent="مصرف‌شده: "+(d.used_mb||0)+" مگابایت از "+(d.quota_mb||500)+" مگابایت سهمیه منطقی";const ul=$("documents-list");ul.replaceChildren();for(const item of d.documents||[]){const li=document.createElement("li");li.textContent=item.filename+" — "+Math.round((item.size_bytes||0)/1024)+" کیلوبایت — "+(item.chunk_count||0)+" بخش ";const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent="حذف";b.style.width="auto";b.style.padding="5px 10px";b.style.margin="4px";b.onclick=async()=>{if(!confirm("این منبع آموزشی حذف شود؟"))return;try{await post("/api/foxy-learning/documents/delete",{id:item.id});await loadDocuments();msg("منبع آموزشی حذف شد.","ok")}catch(e){msg(e.message,"err")}};li.appendChild(b);ul.appendChild(li)}}
+$("learning-toggle").onclick=async()=>{$("learning-section").classList.toggle("hidden");if(!$("learning-section").classList.contains("hidden")){try{await Promise.all([loadTraining(),loadDocuments()]);}catch(e){msg(e.message,"err")}}};
+$("training-save").onclick=async()=>{const p=$("training-prompt").value;if(!p.trim()){msg("متن آموزش خالی است.","err");return}const b=$("training-save");b.disabled=true;try{const d=await post("/api/foxy-learning/prompt",{prompt:p});await loadTraining();msg(d.message||"آموزش فاکسی با موفقیت ذخیره شد","ok")}catch(e){msg(e.message,"err")}finally{b.disabled=false}};
+$("training-view").onclick=async()=>{try{await loadTraining();msg("آموزش ذخیره‌شده بارگذاری شد.","ok")}catch(e){msg(e.message,"err")}};
+$("training-update").onclick=async()=>{try{await loadTraining();msg("آخرین نسخهٔ ذخیره‌شده دریافت شد. پس از ویرایش، «ذخیره و یادگیری» را بزن.","ok")}catch(e){msg(e.message,"err")}};
+$("training-clear").onclick=async()=>{if(!confirm("آموزش اصلی فاکسی پاک شود؟ این کار روی پاسخ‌های بعدی اثر می‌گذارد."))return;try{const d=await post("/api/foxy-learning/clear",{confirm:"CLEAR"});await loadTraining();msg(d.message||"آموزش پاک شد.","ok")}catch(e){msg(e.message,"err")}};
+$("learning-upload").onclick=async()=>{const file=$("learning-file").files[0];if(!file){msg("ابتدا یک فایل متنی انتخاب کن.","err");return}if(file.size>10*1024*1024){msg("حجم هر فایل در این صفحه حداکثر ۱۰ مگابایت است.","err");return}const b=$("learning-upload");b.disabled=true;try{const content=await file.text();await post("/api/foxy-learning/documents",{filename:file.name,content});$("learning-file").value="";await loadDocuments();msg("منبع آموزشی ذخیره و برای بازیابی آماده شد.","ok")}catch(e){msg(e.message,"err")}finally{b.disabled=false}};
 setInterval(()=>{if($("admin").classList.contains("hidden"))refresh()},5000);
 </script></body></html>"""
 
@@ -696,6 +727,103 @@ def install_hosted_userbot(app: FastAPI) -> None:
         _check_host(request, require_origin=True)
         body = await request.json()
         await manager.submit_password(str(body.get("password") or ""))
+        return {"ok": True}
+
+    @app.get("/api/foxy-learning/prompt")
+    async def learning_prompt_get(request: Request):
+        _require_admin(request)
+        from storage import get_training_prompt, get_training_prompt_meta
+        return JSONResponse(
+            {"prompt": get_training_prompt(), "meta": get_training_prompt_meta()},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/foxy-learning/prompt")
+    async def learning_prompt_save(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import set_training_prompt
+        from ai_service import invalidate_training_context_cache
+        body = await request.json()
+        prompt = str(body.get("prompt") or "")
+        try:
+            meta = set_training_prompt(prompt)
+        except ValueError as exc:
+            code = str(exc)
+            detail = {
+                "TRAINING_PROMPT_EMPTY": "متن آموزش نمی‌تواند خالی باشد.",
+                "TRAINING_PROMPT_TOO_LARGE": "متن آموزش بیش از سقف مجاز ۱۲۰ هزار نویسه است.",
+            }.get(code, "اعتبارسنجی آموزش ناموفق بود.")
+            raise HTTPException(status_code=400, detail=detail) from exc
+        invalidate_training_context_cache()
+        return JSONResponse(
+            {"ok": True, "message": "آموزش فاکسی با موفقیت ذخیره شد", "meta": meta},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/foxy-learning/clear")
+    async def learning_prompt_clear(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        body = await request.json()
+        if body.get("confirm") != "CLEAR":
+            raise HTTPException(status_code=400, detail="تأیید پاک‌کردن معتبر نیست.")
+        from storage import clear_training_prompt
+        from ai_service import invalidate_training_context_cache
+        meta = clear_training_prompt()
+        invalidate_training_context_cache()
+        return {"ok": True, "message": "آموزش قبلی پاک شد.", "meta": meta}
+
+    @app.get("/api/foxy-learning/documents")
+    async def learning_documents_get(request: Request):
+        _require_admin(request)
+        from storage import list_learning_documents
+        data = list_learning_documents()
+        used = int(data.get("used_bytes", 0))
+        quota = int(data.get("quota_bytes", 500 * 1024 * 1024))
+        return JSONResponse({
+            "documents": data.get("documents", []),
+            "used_mb": round(used / (1024 * 1024), 2),
+            "quota_mb": round(quota / (1024 * 1024), 2),
+        }, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/foxy-learning/documents")
+    async def learning_documents_save(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import save_learning_document
+        body = await request.json()
+        filename = Path(str(body.get("filename") or "document.txt")).name
+        suffix = Path(filename).suffix.casefold()
+        if suffix not in {".txt", ".md", ".csv", ".json", ".html", ".xml"}:
+            raise HTTPException(status_code=415, detail="این نوع فایل پشتیبانی نمی‌شود؛ فایل متنی، MD، CSV، JSON یا HTML انتخاب کن.")
+        content = str(body.get("content") or "")
+        if len(content.encode("utf-8")) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="حجم فایل در این پنل حداکثر ۱۰ مگابایت است.")
+        try:
+            result = save_learning_document(filename, content, created_by=0)
+        except ValueError as exc:
+            code = str(exc)
+            detail = {
+                "LEARNING_DOCUMENT_EMPTY": "فایل یا متن خالی است.",
+                "LEARNING_DOCUMENT_TOO_LARGE": "حجم فایل بیش از حد مجاز است.",
+                "LEARNING_STORAGE_QUOTA_EXCEEDED": "سهمیهٔ ذخیره‌سازی آموزشی پر شده است.",
+            }.get(code, "ذخیرهٔ منبع آموزشی ناموفق بود.")
+            raise HTTPException(status_code=400, detail=detail) from exc
+        return JSONResponse({"ok": True, **result}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/foxy-learning/documents/delete")
+    async def learning_documents_delete(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        body = await request.json()
+        from storage import delete_learning_document
+        try:
+            document_id = int(body.get("id"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="شناسهٔ منبع معتبر نیست.")
+        if not delete_learning_document(document_id):
+            raise HTTPException(status_code=404, detail="منبع آموزشی پیدا نشد.")
         return {"ok": True}
 
     @asynccontextmanager
