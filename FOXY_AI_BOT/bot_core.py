@@ -2820,8 +2820,8 @@ async def catch_all(message):
     chat_id = _chat_id(message)
     if not text and not _is_group(message):
         return
-    if not await _soroush_membership_gate(message, text):
-        return
+    # Mandatory channel membership was explicitly disabled by the owner.
+    # Do not block private or group messages on channel membership checks.
     if _is_group(message):
         sender = getattr(message, "from_user", None)
         if user_id is None or bool(getattr(sender, "is_bot", False)):
