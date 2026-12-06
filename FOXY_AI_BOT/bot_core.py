@@ -1907,7 +1907,7 @@ async def _check_soroush_channel_membership(user_id: int, channel: str) -> bool 
     checker = getattr(client, "get_permissions", None)
     if callable(checker):
         try:
-            permissions = await checker(channel, int(user_id))
+            permissions = await asyncio.wait_for(checker(channel, int(user_id)), timeout=3.0)
             if permissions is not None:
                 is_member = not bool(
                     getattr(permissions, "has_left", False)
@@ -1930,7 +1930,7 @@ async def _check_soroush_channel_membership(user_id: int, channel: str) -> bool 
         try:
             # SplusLib uses the channel participant-list API here. Cap the scan
             # to avoid an unbounded request for very large public channels.
-            members = await list_members(channel, limit=1000)
+            members = await asyncio.wait_for(list_members(channel, limit=1000), timeout=3.0)
             if not isinstance(members, (list, tuple)):
                 return None
             wanted = str(int(user_id))
