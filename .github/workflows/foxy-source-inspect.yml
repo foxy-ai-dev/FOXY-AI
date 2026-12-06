@@ -160,13 +160,33 @@ jobs:
 
           asyncio.run(verify_persian_menu_and_foxy_quiz())
 
-          async def verify_soroush_membership_is_not_required():
-              message = SimpleNamespace(reply=AsyncMock())
-              await bc.verify_access(message)
-              reply = message.reply.await_args.args[0]
-              assert "عضویت اجباری" in reply and "بدون عضویت" in reply
+          async def verify_soroush_membership_gate():
+              original_check = bc._check_soroush_channel_membership
+              try:
+                  bc._check_soroush_channel_membership = AsyncMock(return_value=False)
+                  message = SimpleNamespace(
+                      from_user=SimpleNamespace(id=987654321),
+                      chat=SimpleNamespace(id=987654321, type="private"),
+                      reply=AsyncMock(),
+                  )
+                  assert await bc._soroush_membership_gate(message, "سلام") is False
+                  blocked_notice = message.reply.await_args.args[0]
+                  assert "برای استفاده از FOXY در سروش" in blocked_notice
+                  message.reply.reset_mock()
+                  await bc.verify_access(message)
+                  assert any(
+                      "هنوز عضو این کانال‌ها نیستی" in call.args[0]
+                      for call in message.reply.await_args_list
+                  )
+                  bc._check_soroush_channel_membership = AsyncMock(return_value=True)
+                  assert await bc._soroush_membership_gate(message, "سلام") is True
+                  message.reply.reset_mock()
+                  await bc.verify_access(message)
+                  assert "عضویتت در هر دو کانال سروش تأیید شد" in message.reply.await_args.args[0]
+              finally:
+                  bc._check_soroush_channel_membership = original_check
 
-          asyncio.run(verify_soroush_membership_is_not_required())
+          asyncio.run(verify_soroush_membership_gate())
 
           async def verify_telegram_persian_command_dispatch():
               original_help = ti.help_command
