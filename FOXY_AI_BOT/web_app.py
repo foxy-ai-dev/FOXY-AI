@@ -10,15 +10,67 @@ from fastapi.responses import RedirectResponse
 from telegram import BotCommand, Update
 from settings import (
     RENDER_EXTERNAL_URL,
-    TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
-    RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET,
+    TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_OWNER_IDS,
+    RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET, RUBIKA_OWNER_IDS,
 )
+from storage import init_db, list_installed_group_chat_ids
+from update_notifications import notify_release_targets, notify_update_in_progress_targets
 from telegram_integration import telegram_application
 from ai_service import close_http_client, health_status as ai_health_status
 from rubika_integration import RubikaClient
 from soroush_hosted import manager as hosted_userbot_manager, install_hosted_userbot
 
 logging.basicConfig(level=logging.INFO)
+
+
+def _known_release_targets(platform: str, owner_ids) -> list[str]:
+    try:
+        init_db()
+        groups = list_installed_group_chat_ids(platform, limit=50)
+    except Exception as exc:
+        logger.warning(
+            "Could not load installed groups for release notice: platform=%s error_type=%s",
+            platform, type(exc).__name__,
+        )
+        groups = []
+    return list(dict.fromkeys([*groups, *(str(item) for item in owner_ids)]))
+
+
+async def _telegram_send_notice(chat_id: str, text: str):
+    return await telegram_application.bot.send_message(
+        chat_id=int(chat_id), text=text, disable_web_page_preview=True
+    )
+
+
+async def _rubika_send_notice(chat_id: str, text: str):
+    if _rubika_client is None:
+        raise RuntimeError("Rubika adapter is unavailable")
+    return await _rubika_client.send_message(chat_id, text)
+
+
+async def _announce_telegram_release(*, in_progress: bool = False) -> None:
+    if telegram_application is None:
+        return
+    targets = _known_release_targets("telegram", TELEGRAM_OWNER_IDS)
+    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
+    sent, failed = await notifier("telegram", targets, _telegram_send_notice)
+    logger.info(
+        "FOXY Telegram deployment notice: stage=%s sent=%s failed=%s",
+        "in_progress" if in_progress else "complete", sent, failed,
+    )
+
+
+async def _announce_rubika_release(*, in_progress: bool = False) -> None:
+    if _rubika_client is None:
+        return
+    targets = _known_release_targets("rubika", RUBIKA_OWNER_IDS)
+    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
+    sent, failed = await notifier("rubika", targets, _rubika_send_notice)
+    logger.info(
+        "FOXY Rubika deployment notice: stage=%s sent=%s failed=%s",
+        "in_progress" if in_progress else "complete", sent, failed,
+    )
+
 
 class _SecretRedactionFilter(logging.Filter):
     def filter(self, record):
@@ -201,6 +253,10 @@ async def lifespan(app: FastAPI):
                 await telegram_application.start()
                 telegram_started = True
                 logger.info("FOXY AI Telegram webhook activated")
+                try:
+                    await _announce_telegram_release()
+                except Exception as exc:
+                    logger.warning("Telegram release announcement failed (%s)", type(exc).__name__)
             except Exception as exc:
                 # Telegram is an optional adapter. Keep the Soroush service
                 # online when Telegram API calls time out or are unavailable.
@@ -216,6 +272,10 @@ async def lifespan(app: FastAPI):
                 _rubika_client = RubikaClient(RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET)
                 rubika_identity = await _rubika_client.activate_webhook(RENDER_EXTERNAL_URL)
                 logger.info("FOXY AI Rubika webhook activated; bot identity verified: %s", rubika_identity)
+                try:
+                    await _announce_rubika_release()
+                except Exception as exc:
+                    logger.warning("Rubika release announcement failed (%s)", type(exc).__name__)
             except Exception as exc:
                 logger.warning("Rubika startup did not complete (%s); other platforms remain available", type(exc).__name__)
                 if _rubika_client is not None:
@@ -226,7 +286,18 @@ async def lifespan(app: FastAPI):
                 _rubika_client = None
         yield
     finally:
+        # Send a brief heads-up while the adapters are still available. If this
+        # is a forced restart, the post-start release notice will confirm return.
+        if telegram_started:
+            try:
+                await _announce_telegram_release(in_progress=True)
+            except Exception as exc:
+                logger.warning("Telegram shutdown notice failed (%s)", type(exc).__name__)
         if _rubika_client is not None:
+            try:
+                await _announce_rubika_release(in_progress=True)
+            except Exception as exc:
+                logger.warning("Rubika shutdown notice failed (%s)", type(exc).__name__)
             try:
                 await _rubika_client.close()
             except Exception as exc:
