@@ -124,6 +124,9 @@ async def lifespan(app: FastAPI):
                         BotCommand("download", "دانلود فایل با ریپلای در گروه"),
                         BotCommand("install", "افزودن FOXY AI به گروه"),
                         BotCommand("installgroup", "دریافت لینک افزودن ربات به گروه"),
+                    BotCommand("date", "تاریخ شمسی تهران"),
+                    BotCommand("time", "ساعت تهران"),
+                    BotCommand("voicecall", "وضعیت پشتیبانی ویس‌کال"),
                         BotCommand("remember", "ذخیره یادداشت شخصی"),
                         BotCommand("memory", "نمایش یادداشت‌ها"),
                         BotCommand("forget", "پاک‌کردن یادداشت‌ها"),
@@ -165,7 +168,7 @@ async def lifespan(app: FastAPI):
                 await telegram_application.bot.set_webhook(
                     url=telegram_webhook_url,
                     secret_token=TELEGRAM_WEBHOOK_SECRET,
-                    allowed_updates=["message", "my_chat_member"],
+                    allowed_updates=["message", "edited_message", "my_chat_member"],
                     drop_pending_updates=False,
                 )
                 # Verify Telegram's actual webhook state without logging its
