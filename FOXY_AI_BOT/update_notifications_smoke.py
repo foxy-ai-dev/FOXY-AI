@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
             "soroush", ["group-1", "group-2"], record_send
         )
         assert sent_count == 2 and failed_count == 0
-        assert all("در حال به‌روزرسانی" in item[1] for item in sent)
+        assert all("به‌روزرسانی کوتاه‌مدت" in item[1] for item in sent)
 
     asyncio.run(test_one_notice_per_chat())
     asyncio.run(test_concurrent_delivery_is_deduplicated())
