@@ -232,7 +232,13 @@ async def close_http_client() -> None:
 
 # Owner prompt and approved shared knowledge change rarely. Cache them briefly
 # to avoid opening two database connections for every user message.
-_CONTEXT_CACHE_TTL = max(1.0, min(60.0, float(os.getenv("FOXY_CONTEXT_CACHE_TTL_SECONDS", "10"))))
+try:
+    _CONTEXT_CACHE_TTL = max(
+        1.0,
+        min(60.0, float(os.getenv("FOXY_CONTEXT_CACHE_TTL_SECONDS", "10"))),
+    )
+except (TypeError, ValueError):
+    _CONTEXT_CACHE_TTL = 10.0
 _context_cache_lock = threading.Lock()
 _context_cache: tuple[float, str, list[dict]] | None = None
 
