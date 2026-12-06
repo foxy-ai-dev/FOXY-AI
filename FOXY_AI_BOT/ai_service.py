@@ -352,6 +352,28 @@ async def classify_group_admin_request(prompt: str) -> dict | None:
 
 
 async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = "", *, group_mode: bool = False, rate_checked: bool = False) -> str:
+    # Search only for clearly time-sensitive or search-oriented AI requests.
+    # This keeps ordinary conversation fast while making the explicit AI mode
+    # capable of using the project's configured web-search backend.
+    if not search_context and re.search(
+        r"(?:جست.?وجو|سرچ|اخبار|تازه.?ترین|جدیدترین|آخرین|امروز|اکنون|قیمت روز|وضعیت فعلی|چه خبر|this week|latest|today|current|news)",
+        str(prompt or ""),
+        flags=re.IGNORECASE,
+    ):
+        try:
+            from search_service import search as web_search
+            found = await asyncio.wait_for(web_search(prompt), timeout=13.0)
+            if found:
+                search_context = "\\n".join(
+                    f"عنوان: {item['title']}\\nخلاصه: {item['body']}\\nپیوند: {item['url']}"
+                    for item in found
+                )
+        except Exception as exc:
+            import logging
+            logging.getLogger("foxy_ai").warning(
+                "Automatic web search unavailable for activated AI request (%s)",
+                type(exc).__name__,
+            )
     if not rate_checked:
         allowed, notice = allow_ai_request(chat_id, user_id, group_mode=group_mode)
         if not allowed:
