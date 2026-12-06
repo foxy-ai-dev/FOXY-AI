@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import re
+import httpx
 import tempfile
 import time
 from pathlib import Path
@@ -889,12 +890,138 @@ class _PersianCommandContext:
         return getattr(self._source, name)
 
 
+async def _run_shared_persian_feature(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, command: str, args: str
+) -> bool:
+    """Shared lightweight Persian user features for Telegram text aliases."""
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat:
+        return True
+    group_mode = chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}
+
+    prompts = {
+        "/story": f"یک داستان کوتاه، تازه و مناسب همه سنین به فارسی دربارهٔ {args or 'دوستی و همکاری'} بنویس؛ بدون محتوای ترسناک یا خطرناک.",
+        "/dialogue": f"یک گفت‌وگوی کوتاه و طبیعی فارسی دربارهٔ {args or 'دو گفتگوی طنز بین دو دوست'} بنویس؛ مناسب همه سنین.",
+        "/fact": f"یک دانستنی علمی دقیق و کوتاه فارسی دربارهٔ {args or 'یک موضوع علمی جالب'} بگو؛ واقعیت را از حدس جدا کن.",
+        "/fortune": "یک فال خیالی و مثبت کوتاه به فارسی بساز و روشن بگو فقط برای سرگرمی است، نه پیش‌بینی واقعی آینده.",
+        "/bio": f"یک بیوی کوتاه، خلاقانه و محترمانه به فارسی برای این توصیف بنویس: {args}. اطلاعات شخصی جدید اختراع نکن.",
+    }
+    if command in prompts:
+        if command == "/bio" and not args.strip():
+            await message.reply_text("مثال: بیو یک برنامه‌نویس علاقه‌مند به بازی‌سازی")
+            return True
+        await _run_ai(update, prompts[command], group_mode=group_mode)
+        return True
+
+    market_queries = {
+        "/currency": "نرخ روز ارز دلار و یورو در بازار ایران همراه منبع؛ فقط اطلاعات، بدون توصیه خرید یا فروش",
+        "/gold": "قیمت روز طلای ۱۸ عیار و سکه در بازار ایران همراه منبع؛ فقط اطلاعات، بدون توصیه خرید یا فروش",
+        "/stocks": "آخرین شاخص کل و وضعیت بورس تهران امروز همراه منبع؛ فقط اطلاعات، بدون توصیه خرید یا فروش",
+    }
+    if command in market_queries:
+        await message.reply_text("📊 اطلاعات بازار صرفاً برای آگاهی است و پیشنهاد خرید یا فروش محسوب نمی‌شود.")
+        await search_command(update, _PersianCommandContext(context, market_queries[command]))
+        return True
+
+    if command == "/prayer":
+        city = args.strip()
+        if not city:
+            await message.reply_text("مثال: اوقات شرعی اهواز")
+            return True
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=7.0)) as client:
+                response = await client.get(
+                    "https://api.aladhan.com/v1/timingsByCity",
+                    params={"city": city, "country": "Iran", "method": 7},
+                )
+                response.raise_for_status()
+                payload = response.json()
+            data = payload.get("data", {})
+            timings = data.get("timings", {})
+            if payload.get("code") != 200 or not timings:
+                raise ValueError("No prayer-time data")
+            labels = (
+                ("Fajr", "اذان صبح"), ("Sunrise", "طلوع آفتاب"),
+                ("Dhuhr", "اذان ظهر"), ("Asr", "عصر"),
+                ("Maghrib", "اذان مغرب"), ("Isha", "عشا"),
+            )
+            lines = [f"🕌 اوقات شرعی {city}", f"تاریخ: {data.get('date', {}).get('readable', '')}"]
+            for key, label in labels:
+                value = str(timings.get(key, "")).split(" ")[0]
+                if value:
+                    lines.append(f"{label}: {value}")
+            lines.append("روش محاسبه: مؤسسه ژئوفیزیک دانشگاه تهران (روش ۷).")
+            lines.append("زمان‌ها ممکن است با جدول رسمی نهاد محلی کمی تفاوت داشته باشند.")
+            await _reply_long(message, "\n".join(lines))
+        except Exception as exc:
+            logger.warning("Telegram prayer-time lookup failed (%s)", type(exc).__name__)
+            await message.reply_text("اوقات شرعی این شهر دریافت نشد؛ نام شهر را دقیق‌تر بنویس.")
+        return True
+
+    if command == "/fontfa":
+        if not args.strip():
+            await message.reply_text("مثال: فونت فارسی سلام دنیا")
+        else:
+            await message.reply_text(
+                "چند مدل نمایشی برای متن فارسی:\n"
+                f"『 {args} 』\n𓆩 {args} 𓆪\n✦ {args} ✦\n꧁ {args} ꧂\n"
+                "این‌ها قالب‌های تزئینی‌اند و فونت واقعی دستگاه را تغییر نمی‌دهند."
+            )
+        return True
+    if command == "/fonten":
+        if not args.strip():
+            await message.reply_text("مثال: فونت انگلیسی Foxy AI")
+            return True
+        chars = []
+        for char in args:
+            value = ord(char)
+            if 65 <= value <= 90:
+                chars.append(chr(0x1D400 + value - 65))
+            elif 97 <= value <= 122:
+                chars.append(chr(0x1D41A + value - 97))
+            elif 48 <= value <= 57:
+                chars.append(chr(0x1D7CE + value - 48))
+            else:
+                chars.append(char)
+        await message.reply_text("".join(chars))
+        return True
+    if command == "/saady":
+        await message.reply_text("بنی‌آدم اعضای یکدیگرند\nکه در آفرینش ز یک گوهرند\n— سعدی")
+        return True
+    if command == "/hadith":
+        await message.reply_text(
+            "📜 إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ\n"
+            "ترجمه: ارزش کارها به نیت‌ها بستگی دارد.\n"
+            "منبع: صحیح بخاری، حدیث ۱؛ صحیح مسلم، حدیث ۱۹۰۷a"
+        )
+        return True
+    return False
+
+
+async def group_clear_rules(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_group_admin(update, context):
+        return
+    chat_id = _chat_key(update.effective_chat.id)
+    set_group_setting(chat_id, "rules", "")
+    log_action(chat_id, update.effective_user.id, None, "clearrules")
+    await update.effective_message.reply_text("✅ قوانین گروه حذف شد.")
+
+
 async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
     """Run an existing guarded handler when a message starts with a Persian command label."""
     resolved = resolve_persian_command(text)
     if not resolved:
         return False
     command, args = resolved
+    feature_commands = {
+        "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+        "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+    }
+    if command in feature_commands:
+        return await _run_shared_persian_feature(update, context, command, args)
+    if command == "/rank":
+        command = "/profile"
     handlers = {
         "/start": start, "/help": help_command, "/about": about, "/ask": ask,
         "/joke": joke, "/challenge": challenge_command, "/download": download_command,
@@ -914,7 +1041,7 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/mute": group_mute, "/unmute": group_unmute, "/del": group_delete,
         "/pin": group_pin, "/unpin": group_unpin, "/lock": group_lock, "/unlock": group_unlock,
         "/antilink": group_antilink, "/antispam": group_antispam, "/antirepeat": group_antirepeat,
-        "/badwords": group_badwords, "/setrules": group_setrules, "/rules": group_rules,
+        "/badwords": group_badwords, "/setrules": group_setrules, "/clearrules": group_clear_rules, "/rules": group_rules,
         "/welcome": group_welcome_toggle, "/setwelcome": group_setwelcome,
         "/report": group_report, "/announce": group_announce, "/modlog": group_modlog,
         "/groupstats": group_stats, "/groupinfo": group_info, "/invite": group_invite,
@@ -2538,6 +2665,7 @@ def build_telegram_application() -> Application | None:
         ("antirepeat", group_antirepeat),
         ("badwords", group_badwords),
         ("setrules", group_setrules),
+        ("clearrules", group_clear_rules),
         ("rules", group_rules),
         ("welcome", group_welcome_toggle),
         ("setwelcome", group_setwelcome),
