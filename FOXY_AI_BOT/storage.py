@@ -531,7 +531,7 @@ def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
         rows = _execute(
             db,
             "SELECT chat_id FROM group_stats "
-            f"WHERE {condition} ORDER BY message_count DESC, chat_id LIMIT ?",
+            f"WHERE {condition} ORDER BY chat_id LIMIT ?",
             (safe_limit,),
         ).fetchall()
     result = []
