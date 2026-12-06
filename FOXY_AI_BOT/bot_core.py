@@ -2852,8 +2852,6 @@ async def catch_all(message):
                 await _reply_prepared_with_thinking(message, prepared)
                 logger.info("Soroush fast reply selected: mode=prepared group=true")
                 return
-            if route == "ignore":
-                return
             # A group wake word is permission to address FOXY, not permission
             # to spend AI tokens. Complex AI needs its explicit activation phrase.
             await message.reply("برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.")
