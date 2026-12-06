@@ -6,6 +6,7 @@ import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from telegram import BotCommand, Update
 from settings import (
     RENDER_EXTERNAL_URL,
@@ -259,7 +260,8 @@ app = FastAPI(
 
 @app.get("/")
 async def home():
-    return {"service": "FOXY AI", "status": "running", "mode": "webhook"}
+    # Make the public service URL open the Soroush login panel directly.
+    return RedirectResponse(url="/soroush-login", status_code=307)
 
 
 @app.get("/health")
