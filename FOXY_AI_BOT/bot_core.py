@@ -24,7 +24,7 @@ from challenge_game import handle_challenge, handle_challenge_answer, has_pendin
 from persian_commands import resolve_persian_command
 from response_router import extract_wake_prompt, route_message, process_ai_activation
 from update_notifications import send_release_notice_once
-from help_texts import general_help_text, group_help_text, main_menu_text
+from help_texts import general_help_text, group_help_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
@@ -619,12 +619,27 @@ async def start(message):
     # First private-chat /start claims the owner slot atomically. Keep the bot
     # private until the real owner has completed this first start.
     claim_first_owner(user_id, OWNER_IDS)
-    is_owner = get_owner_id() == user_id
-    text = main_menu_text("سروش‌پلاس", owner=is_owner)
-    if is_owner:
-        text += "\n\n🔐 پنل امن مدیریت و بخش یادگیری فاکسی:\nhttps://foxy-ai-arzd.onrender.com/soroush-login"
-    await message.reply(f"{text}\n\n{UPDATE_CHANNELS_TEXT}")
-    await message.reply("برای نمایش راهنمای کامل، عبارت فارسی «راهنما» را بفرست. 🦊")
+    owner_now = get_owner_id()
+    if owner_now == user_id:
+        text = (
+            "سلام مدیر! 🦊\n\n"
+            "تو مالک اصلی FOXY AI هستی.\n"
+            "برای مدیریت اتصال سروش و بخش «یادگرفتن فاکسی» وارد پنل امن شو: https://foxy-ai-arzd.onrender.com/soroush-login\n"
+            "برای راهنما، گزینهٔ «راهنما» را بزن."
+        )
+    else:
+        text = (
+            "سلام! من 🦊 FOXY AI هستم.\n\n"
+            "می‌تونم گفتگو کنم، شوخی بگم، در وب جست‌وجو کنم و در گروه‌ها به مدیران کمک کنم.\n"
+            "برای گفتگو، پرسش از فاکسی را انتخاب کن؛ برای دیدن لینک‌های اختیاری رسمی، گزینهٔ «کانال‌ها» را بزن.\n"
+            "هیچ عضویت اجباری یا محدودیت اشتراکی برای استفاده از ربات وجود ندارد.\n\n"
+            "پیشنهاد آموزشی را هم می‌توانی با گزینهٔ «پیشنهاد دانش» ثبت کنی."
+        )
+    await message.reply(
+        f"{text}\n\nنسخه تلگرام FOXY AI: https://t.me/foxyai_1bot\n\n{UPDATE_CHANNELS_TEXT}"
+    )
+    await message.reply("برای فهرست فرمان‌ها «راهنما» را بنویس. فرمان‌های فارسی بدون اسلش هم پذیرفته می‌شوند.")
+
 
 @bot.on_message(commands=["channels", "updates"])
 async def channels_command(message):
