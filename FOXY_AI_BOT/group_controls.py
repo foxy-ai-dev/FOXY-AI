@@ -121,7 +121,7 @@ def match_locked_message(
         return "forward"
 
     media_checks = (
-        ("photo", {"photo", "image"}), ("video", {"video"}),
+        ("photo", {"photo", "image"}), ("video", {"video", "video_note"}),
         ("voice", {"voice", "voice_note"}), ("audio", {"audio", "music"}),
         ("sticker", {"sticker"}), ("animation", {"animation", "gif"}),
         ("document", {"document", "file"}),
