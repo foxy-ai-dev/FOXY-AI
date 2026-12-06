@@ -628,14 +628,14 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/myid — نمایش شناسه عددی تلگرام\n"
         "عضویت در کانال برای استفاده از FOXY لازم نیست.\n"
         "/about — درباره ربات\n\n"
-        "دستورات مالک تلگرام: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel"
+        "یادگرفتن فاکسی فقط در پنل امن مدیر انجام می‌شود: https://foxy-ai-arzd.onrender.com/soroush-login"
     )
 
 
 async def about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "🦊 FOXY AI | دستیار هوشمند\n"
-        "گفتگو، جست‌وجوی وب، آموزش، کمک در برنامه‌نویسی، شوخی و حافظه شخصی اختیاری.\n\n"
+        "گفتگو با فعال‌سازی اختصاصی هوش مصنوعی، جست‌وجوی وب، کمک در برنامه‌نویسی، شوخی و حافظه شخصی اختیاری.\n\n"
         "موتور AI و دانش مشترک تأییدشده میان نسخه تلگرام و سروش مشترک است.\n"
         "کانال سروش: https://splus.ir/FOXY_AI\n"
         "فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat",
@@ -1022,10 +1022,9 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/search": search_command, "/research": research_command,
         "/remember": remember, "/memory": memory, "/forget": forget,
         "/clearhistory": clearhistory, "/myid": myid, "/verify": verify,
-        "/ownerpanel": ownerpanel, "/learning": learning_mode_command, "/teachprompt": teachprompt, "/showprompt": showprompt,
-        "/teach": teach, "/suggest": suggest, "/suggestions": suggestions,
+        "/suggest": suggest, "/suggestions": suggestions,
         "/approve": approve_suggestion, "/reject": reject_suggestion,
-        "/knowledge": knowledge, "/unlearn": unlearn, "/dbstatus": dbstatus,
+        "/dbstatus": dbstatus,
         "/status": status_command, "/admin": group_admin_panel, "/grouphelp": group_admin_panel,
         "/warn": group_warn, "/warnings": group_warnings, "/clearwarns": group_clearwarns,
         "/ban": group_ban, "/kick": group_kick, "/unban": group_unban,
@@ -2751,10 +2750,6 @@ def build_telegram_application() -> Application | None:
         ("forget", forget),
         ("clearhistory", clearhistory),
         ("myid", myid),
-        ("ownerpanel", ownerpanel),
-        ("learning", learning_mode_command),
-        ("teachprompt", teachprompt),
-        ("showprompt", showprompt),
         ("teach", teach),
         ("suggest", suggest),
         ("suggestions", suggestions),
