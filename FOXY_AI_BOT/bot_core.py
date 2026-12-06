@@ -87,6 +87,7 @@ UPDATE_CHANNELS_KEYBOARD = None
 MAIN_MENU_KEYBOARD = None
 
 _FOXY_GAME_SESSIONS: dict[tuple[str, int], dict] = {}
+_GROUP_INSTALL_NOTICE_SENT: set[str] = set()
 
 
 
@@ -2748,6 +2749,17 @@ async def catch_all(message):
             slash_name = text.split(maxsplit=1)[0].split("@", 1)[0].casefold() if text.startswith("/") else ""
             if slash_name in {"/install", "/installgroup"} or (resolved_install and resolved_install[0] == "/install"):
                 await install_group(message)
+            elif text and chat_id not in _GROUP_INSTALL_NOTICE_SENT:
+                try:
+                    await message.reply(
+                        "🦊 من به این گروه دسترسی دارم، اما هنوز در آن فعال نشده‌ام.\n"
+                        "برای راه‌اندازی، فقط عبارت «نصب» را داخل گروه بفرست؛ "
+                        "بعد از پیام تأیید، پاسخ‌گویی هوشمند فعال می‌شود."
+                    )
+                    _GROUP_INSTALL_NOTICE_SENT.add(chat_id)
+                    logger.info("Soroush group activation notice delivered")
+                except Exception:
+                    logger.exception("Could not send Soroush group activation notice")
             return
         if resolve_persian_command(text) and resolve_persian_command(text)[0] == "/install":
             await install_group(message)
