@@ -1868,7 +1868,7 @@ async def clear_group_rules(message):
 
 
 async def _check_soroush_channel_membership(user_id: int, channel: str) -> bool | None:
-    """Return membership status from SplusLib, or None when the API cannot verify it."""
+    """Verify membership, preferring direct permissions and falling back to member listing."""
     key = (int(user_id), channel)
     now = time.monotonic()
     cached = _SPLUS_MEMBERSHIP_CACHE.get(key)
@@ -1876,29 +1876,61 @@ async def _check_soroush_channel_membership(user_id: int, channel: str) -> bool 
         return cached[1]
 
     client = getattr(bot, "client", None)
+    if client is None:
+        return None
+
+    # Telethon's get_permissions() issues channels.GetParticipantRequest. The
+    # Soroush server currently answers NOT_SUPPORTED for that RPC, so retain it
+    # as a fast path but fall back to SplusLib's documented member-list method.
     checker = getattr(client, "get_permissions", None)
-    if not callable(checker):
-        return None
-    try:
-        permissions = await checker(channel, int(user_id))
-        if permissions is None:
-            return None
-        is_member = not bool(
-            getattr(permissions, "has_left", False)
-            or getattr(permissions, "is_banned", False)
-        )
-        _SPLUS_MEMBERSHIP_CACHE[key] = (now, is_member)
-        return is_member
-    except Exception as exc:
-        error_name = type(exc).__name__.casefold()
-        if "notparticipant" in error_name:
-            _SPLUS_MEMBERSHIP_CACHE[key] = (now, False)
-            return False
-        logger.info(
-            "Soroush channel membership check unavailable: channel=%s error_type=%s",
-            channel, type(exc).__name__,
-        )
-        return None
+    if callable(checker):
+        try:
+            permissions = await checker(channel, int(user_id))
+            if permissions is not None:
+                is_member = not bool(
+                    getattr(permissions, "has_left", False)
+                    or getattr(permissions, "is_banned", False)
+                )
+                _SPLUS_MEMBERSHIP_CACHE[key] = (now, is_member)
+                return is_member
+        except Exception as exc:
+            error_name = type(exc).__name__.casefold()
+            if "notparticipant" in error_name:
+                _SPLUS_MEMBERSHIP_CACHE[key] = (now, False)
+                return False
+            logger.info(
+                "Soroush direct membership check unavailable; trying member list: channel=%s error_type=%s",
+                channel, type(exc).__name__,
+            )
+
+    list_members = getattr(client, "get_chat_members", None)
+    if callable(list_members):
+        try:
+            # SplusLib uses the channel participant-list API here. Cap the scan
+            # to avoid an unbounded request for very large public channels.
+            members = await list_members(channel, limit=1000)
+            if not isinstance(members, (list, tuple)):
+                return None
+            wanted = str(int(user_id))
+            for member in members:
+                if isinstance(member, dict) and str(member.get("id") or "") == wanted:
+                    _SPLUS_MEMBERSHIP_CACHE[key] = (now, True)
+                    return True
+            # Only a short result proves absence; a full capped page may omit
+            # an older member, so report unknown rather than rejecting them.
+            if len(members) < 1000:
+                _SPLUS_MEMBERSHIP_CACHE[key] = (now, False)
+                return False
+            logger.info(
+                "Soroush member-list check reached its safety cap: channel=%s",
+                channel,
+            )
+        except Exception as exc:
+            logger.info(
+                "Soroush member-list membership check unavailable: channel=%s error_type=%s",
+                channel, type(exc).__name__,
+            )
+    return None
 
 
 async def _soroush_membership_gate(message: Any, text: str) -> bool:
@@ -1933,6 +1965,14 @@ async def _soroush_membership_gate(message: Any, text: str) -> bool:
         )
         return False
     if unknown:
+        if _is_group(message):
+            # Do not silently disable the group bot when Soroush does not expose
+            # a membership RPC. Explicitly missing memberships are still blocked.
+            logger.warning(
+                "Soroush group membership could not be verified; allowing group processing: chat_id=%s",
+                _chat_id(message),
+            )
+            return True
         await message.reply(
             "⚠️ فعلاً نتوانستم عضویتت را از سروش تأیید کنم. "
             "به کانال‌های زیر سر بزن و کمی بعد «بررسی عضویت» را دوباره بفرست:\n"
