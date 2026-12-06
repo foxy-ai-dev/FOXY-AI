@@ -227,15 +227,21 @@ def register_handlers(
 
     @client.on_message(incoming=True)
     async def on_message(event: Any):
-        if bool(getattr(event, "is_me", False)) or bool(getattr(event, "is_channel", False)):
+        is_me = bool(getattr(event, "is_me", False))
+        is_group = bool(getattr(event, "is_group", False))
+        is_private = bool(getattr(event, "is_private", False))
+        is_channel = bool(getattr(event, "is_channel", False))
+
+        # In SplusLib, is_channel is True for both broadcast channels AND
+        # megagroups. A megagroup has is_group=True as well, so do not drop it.
+        # Only ignore broadcast channels, while still processing groups.
+        if is_me or (is_channel and not is_group):
             return
 
         sender = getattr(event, "from_user", None)
         sender_id = _as_int(
             getattr(event, "sender_id", None) or getattr(sender, "id", None)
         )
-        is_group = bool(getattr(event, "is_group", False))
-        is_private = bool(getattr(event, "is_private", False))
         if sender_id is None:
             logger.warning(
                 "Soroush incoming update skipped: sender_id_missing chat_type=%s",
