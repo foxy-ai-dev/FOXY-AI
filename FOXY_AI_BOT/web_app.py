@@ -96,6 +96,7 @@ logger = logging.getLogger("foxy_ai.web")
 
 # Soroush is handled only by the authenticated personal-account UserBot.
 _RUBIKA_UPDATE_TASKS: set[asyncio.Task] = set()
+_RELEASE_NOTICE_TASKS: set[asyncio.Task] = set()
 _rubika_client: RubikaClient | None = None
 
 
@@ -113,6 +114,35 @@ async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
 def _track_rubika_task(task: asyncio.Task) -> None:
     _RUBIKA_UPDATE_TASKS.add(task)
     task.add_done_callback(_RUBIKA_UPDATE_TASKS.discard)
+
+
+def _schedule_release_notice(coro, label: str) -> None:
+    task = asyncio.create_task(coro, name=f"foxy-release-notice-{label}")
+    _RELEASE_NOTICE_TASKS.add(task)
+
+    def _finished(done: asyncio.Task) -> None:
+        _RELEASE_NOTICE_TASKS.discard(done)
+        if not done.cancelled():
+            try:
+                error = done.exception()
+            except Exception:
+                error = None
+            if error is not None:
+                logger.warning(
+                    "Background release announcement failed: platform=%s error_type=%s",
+                    label, type(error).__name__,
+                )
+
+    task.add_done_callback(_finished)
+
+
+async def _cancel_release_notice_tasks() -> None:
+    tasks = list(_RELEASE_NOTICE_TASKS)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -253,10 +283,7 @@ async def lifespan(app: FastAPI):
                 await telegram_application.start()
                 telegram_started = True
                 logger.info("FOXY AI Telegram webhook activated")
-                try:
-                    await _announce_telegram_release()
-                except Exception as exc:
-                    logger.warning("Telegram release announcement failed (%s)", type(exc).__name__)
+                _schedule_release_notice(_announce_telegram_release(), "telegram")
             except Exception as exc:
                 # Telegram is an optional adapter. Keep the Soroush service
                 # online when Telegram API calls time out or are unavailable.
@@ -272,10 +299,7 @@ async def lifespan(app: FastAPI):
                 _rubika_client = RubikaClient(RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET)
                 rubika_identity = await _rubika_client.activate_webhook(RENDER_EXTERNAL_URL)
                 logger.info("FOXY AI Rubika webhook activated; bot identity verified: %s", rubika_identity)
-                try:
-                    await _announce_rubika_release()
-                except Exception as exc:
-                    logger.warning("Rubika release announcement failed (%s)", type(exc).__name__)
+                _schedule_release_notice(_announce_rubika_release(), "rubika")
             except Exception as exc:
                 logger.warning("Rubika startup did not complete (%s); other platforms remain available", type(exc).__name__)
                 if _rubika_client is not None:
@@ -286,18 +310,17 @@ async def lifespan(app: FastAPI):
                 _rubika_client = None
         yield
     finally:
-        # Send a brief heads-up while the adapters are still available. If this
-        # is a forced restart, the post-start release notice will confirm return.
+        # Stop any still-running "update complete" fan-out before announcing
+        # the restart, so an older completion message cannot arrive afterward.
+        await _cancel_release_notice_tasks()
+        progress_notices = []
         if telegram_started:
-            try:
-                await _announce_telegram_release(in_progress=True)
-            except Exception as exc:
-                logger.warning("Telegram shutdown notice failed (%s)", type(exc).__name__)
+            progress_notices.append(_announce_telegram_release(in_progress=True))
         if _rubika_client is not None:
-            try:
-                await _announce_rubika_release(in_progress=True)
-            except Exception as exc:
-                logger.warning("Rubika shutdown notice failed (%s)", type(exc).__name__)
+            progress_notices.append(_announce_rubika_release(in_progress=True))
+        if progress_notices:
+            await asyncio.gather(*progress_notices, return_exceptions=True)
+        if _rubika_client is not None:
             try:
                 await _rubika_client.close()
             except Exception as exc:
