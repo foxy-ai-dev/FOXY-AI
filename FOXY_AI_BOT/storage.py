@@ -520,11 +520,13 @@ def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
     """
     safe_limit = max(1, min(200, int(limit)))
     if platform == "telegram":
-        condition = "chat_id LIKE 'telegram:%'"
+        # Avoid literal SQL percent signs: psycopg interprets them while
+        # adapting the portable ? placeholders used by _execute.
+        condition = "SUBSTR(chat_id,1,9)='telegram:'"
     elif platform == "rubika":
-        condition = "chat_id LIKE 'rubika:%'"
+        condition = "SUBSTR(chat_id,1,7)='rubika:'"
     elif platform == "soroush":
-        condition = "chat_id NOT LIKE 'telegram:%' AND chat_id NOT LIKE 'rubika:%'"
+        condition = "SUBSTR(chat_id,1,9)<>'telegram:' AND SUBSTR(chat_id,1,7)<>'rubika:'"
     else:
         raise ValueError("Unsupported platform")
     with _connect() as db:
