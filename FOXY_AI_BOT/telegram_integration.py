@@ -1141,6 +1141,17 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         prompt = wake_prompt or "سلام"
         settings = get_group_settings(_chat_key(chat.id))
+
+        # Explicit moderation requests must keep working even when the AI speaker
+        # is disabled; the speaker setting controls chat replies, not admin tools.
+        try:
+            if await _run_group_admin_intent(update, context, prompt):
+                return
+        except Exception:
+            logger.exception("FOXY natural-language group admin action failed")
+            await message.reply_text("⚠️ اجرای درخواست مدیریتی با خطا روبه‌رو شد؛ دسترسی ربات و پیام ریپلای‌شده را بررسی کن.")
+            return
+
         if not int(settings.get("speaker_enabled", 1)):
             return
 
@@ -1148,14 +1159,6 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not allowed:
             if notice:
                 await message.reply_text(notice)
-            return
-
-        try:
-            if await _run_group_admin_intent(update, context, prompt):
-                return
-        except Exception:
-            logger.exception("FOXY natural-language group admin action failed")
-            await message.reply_text("⚠️ اجرای درخواست مدیریتی با خطا روبه‌رو شد؛ دسترسی ربات و پیام ریپلای‌شده را بررسی کن.")
             return
 
         route, prepared = route_message(prompt)

@@ -2162,7 +2162,7 @@ class RubikaClient:
                 if game_reply:
                     await self.send_message(chat_id, game_reply, message_id)
                     return
-            if not settings.get("speaker_enabled", 1) or wake_prompt is None:
+            if wake_prompt is None:
                 return
 
             prompt = wake_prompt or "سلام"
@@ -2173,7 +2173,10 @@ class RubikaClient:
                 if notice:
                     await self.send_message(chat_id, notice, message_id)
                 return
+            # Moderation commands remain available when ordinary AI replies are muted.
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
+                return
+            if not settings.get("speaker_enabled", 1):
                 return
             route, prepared = route_message(prompt)
             if route == "ignore":
