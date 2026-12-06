@@ -696,7 +696,18 @@ class RubikaClient:
 
     async def _owner_command(self, command: str, chat_id: str, sender_id: str, message_id: str, args: str) -> bool:
         user_key = _stable_user_id(sender_id)
-        if command in {"/ownerpanel", "/learning", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus", "/suggestions", "/approve", "/reject"}:
+        if command in {"/ownerpanel", "/learning", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn"}:
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی فعال است.", message_id)
+            else:
+                await self.send_message(
+                    chat_id,
+                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\\n"
+                    "برای ورود و مدیریت آموزش از این نشانی استفاده کن: https://foxy-ai-arzd.onrender.com/soroush-login",
+                    message_id,
+                )
+            return True
+        if command in {"/dbstatus", "/suggestions", "/approve", "/reject"}:
             if not _is_owner(sender_id):
                 await self.send_message(chat_id, "این دستور فقط برای مالک روبیکا FOXY AI فعال است.", message_id)
                 return True
@@ -892,7 +903,7 @@ class RubikaClient:
                     "/status — وضعیت ربات، هوش مصنوعی و پایگاه داده\n"
                     "/ask سؤال — گفتگو با هوش مصنوعی\n"
                 "/challenge — چالش روز؛ /challenge جواب پاسخ؛ /challenge رتبه\n"
-                    "در چت خصوصی، ارسال متن عادی هم به فاکسی می‌رسد.\n"
+                    "برای پاسخ سریع متن ساده بفرست؛ برای هوش مصنوعی بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را ارسال کن.\n"
                     "/search موضوع — جست‌وجوی وب\n"
                     "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
                     "/joke — یک شوخی\n"
@@ -903,7 +914,7 @@ class RubikaClient:
                     "/myid — نمایش شناسه روبیکا\n"
                     "/about — درباره ربات\n"
                     "/install — راهنمای افزودن به گروه\n\n"
-                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel",
+                    "یادگرفتن فاکسی فقط در پنل امن مدیر انجام می‌شود: https://foxy-ai-arzd.onrender.com/soroush-login",
                     message_id,
                 )
             elif command == "/about":
@@ -2495,7 +2506,7 @@ class RubikaClient:
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn",
+                "بخش یادگرفتن فاکسی: https://foxy-ai-arzd.onrender.com/soroush-login",
                 str(message.get("message_id") or ""),
             )
             return
@@ -2527,11 +2538,11 @@ class RubikaClient:
             "/groupinfo", "/invite", "/date", "/time",
             "/poll", "/vote", "/pollresults", "/pollclose", "/profile", "/rank",
             "/special", "/unspecial", "/exempt", "/unexempt",
-            "/learning", "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
+            "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
             "/removenickname", "/removeoriginal", "/nickname", "/original",
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency",
             "/gold", "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-            "/suggest", "/suggestions", "/approve", "/reject", "/showprompt",
+            "/suggest", "/suggestions", "/approve", "/reject",
             "/idea", "/ideas", "/ideadone",
         }:
             await self._group_command(command, chat_id, sender_id, message, args)
