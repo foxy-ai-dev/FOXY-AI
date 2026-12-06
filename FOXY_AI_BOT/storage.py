@@ -616,7 +616,7 @@ def increment_group_messages(chat_id: str) -> int:
         _execute(
             db,
             "INSERT INTO group_stats(chat_id,message_count) VALUES(?,1) "
-            "ON CONFLICT(chat_id) DO UPDATE SET message_count=message_count+1",
+            "ON CONFLICT(chat_id) DO UPDATE SET message_count=group_stats.message_count+1",
             (chat_id,),
         )
         row = _execute(db, "SELECT message_count FROM group_stats WHERE chat_id=?", (chat_id,)).fetchone()
