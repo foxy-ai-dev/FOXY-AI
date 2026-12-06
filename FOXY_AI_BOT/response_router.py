@@ -165,7 +165,7 @@ def extract_wake_prompt(
         prompt = re.sub(r"\s+([،,:؛.!؟])", r"\1", prompt)
         prompt = re.sub(r"([،,:؛.!؟])\s*([،,:؛.!؟])", r"\1", prompt)
         prompt = re.sub(r"\s+", " ", prompt)
-        return prompt.strip(" \t\r\n،,:؛.!؟-")
+        return prompt.lstrip(" \t\r\n،,:؛.!؟-").rstrip()
 
     if replied_to_bot:
         return re.sub(r"\s+", " ", source).strip()

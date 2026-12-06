@@ -79,11 +79,11 @@ for name, source in (("Telegram", telegram), ("Rubika", rubika)):
     assert "ai_answer(" in source, f"{name} adapter is missing the shared AI service"
     assert "🧠✨ فاکسی داره فکر می‌کنه..." in source, f"{name} adapter is missing the thinking status"
 
-assert "status_message.edit_text(final_text[:3900]" in telegram
+assert "await status_message.delete()" in telegram and "status_message.edit_text(final_text[:3900]" in telegram
 assert "def health_status()" in (root / "ai_service.py").read_text(encoding="utf-8")
 assert "async def close_http_client()" in (root / "ai_service.py").read_text(encoding="utf-8")
 assert "FOXY AI هستم" in (root / "response_router.py").read_text(encoding="utf-8")
-assert "await self.edit_message(chat_id, status_id, first_chunk)" in rubika
+assert "await self.delete_message(chat_id, status_id)" in rubika
 
 print("Soroush UserBot feature bridge and legacy webhook removal checks passed.")
 print("Telegram/Rubika Bot API adapters remain enabled.")
