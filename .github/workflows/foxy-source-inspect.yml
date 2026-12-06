@@ -376,11 +376,12 @@ jobs:
               set_group_setting(ti._chat_key(chat.id), "speaker_enabled", 1)
               ti._run_group_admin_intent = original_admin_intent
 
+              # A wake-word-only greeting now goes through the full AI provider, never a prepared local reply.
               wake_only = SimpleNamespace(text="فاکسی", caption=None, reply_to_message=None, reply_text=AsyncMock())
               wake_only_update = SimpleNamespace(effective_message=wake_only, effective_user=user, effective_chat=chat)
               await ti.text_chat(wake_only_update, SimpleNamespace(bot=bot))
-              wake_only.reply_text.assert_awaited_once()
-              assert ti._run_ai.await_count == 3
+              assert ti._run_ai.await_count == 4
+              assert ti._run_ai.await_args.args == (wake_only_update, "سلام")
               ti.allow_ai_request = original_rate_guard
 
           async def verify_status_command():
