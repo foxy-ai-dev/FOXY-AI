@@ -26,6 +26,7 @@ from response_router import route_message
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
     match_locked_message, parse_lock_instruction, persian_date_text, tehran_time_text,
+    is_suspicious_hang_code,
 )
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
@@ -311,7 +312,7 @@ def _group_message_lock_reason(message: Any, settings: dict, text: str) -> str |
 
 
 async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str) -> bool:
-    """Apply group locks; Soroush fallback is a persistent account-local soft ban."""
+    """Apply configured content locks, real Soroush bans, and warning escalation."""
     user_id = _uid(message)
     chat_id = _chat_id(message)
     if user_id is None or _is_group_privileged(chat_id, user_id) or _is_group_exempt(chat_id, user_id):
@@ -337,6 +338,8 @@ async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str
         reason = _group_message_lock_reason(message, settings, text)
 
     has_link = bool(_LINK_RE.search(text or ""))
+    if reason is None and is_suspicious_hang_code(text):
+        reason = "hang_code"
     if reason is None and settings.get("antilink") and has_link:
         reason = "antilink"
     elif reason is None and settings.get("link_warn") and has_link:
@@ -384,29 +387,42 @@ async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str
         )
         return True
 
-    # Per-type locks, anti-link, and hang-code trigger an account-local soft
-    # ban. The Soroush adapter does not claim that a native platform ban ran.
-    auto_soft_ban = (
+    auto_ban = (
         reason in _LOCK_LABELS and reason != "all"
     ) or reason in {"antilink", "hang_code"}
-    if auto_soft_ban and reason != "soft_ban":
-        soft_muted.add(user_id)
-        _save_json_setting(chat_id, "soft_muted_users", sorted(soft_muted))
-        try:
-            await bot.send_message(
-                chat_id,
-                "⛔ پیام با قفل یا فیلتر امنیتی گروه مطابقت داشت؛ پیام حذف و محرومیت داخلی FOXY فعال شد. "
-                "برای رفع آن، مدیر مجاز می‌تواند «آن بن» را روی پیام کاربر بفرست.",
+    if auto_ban and reason != "soft_ban":
+        banned, error_type = await _native_soroush_ban(chat_id, user_id)
+        if banned:
+            try:
+                log_action(chat_id, None, user_id, f"auto-ban:{reason}", "Soroush native ban_member succeeded")
+            except Exception:
+                logger.exception("Could not log native Soroush group ban")
+            notice = "⛔ پیام با قفل یا فیلتر امنیتی گروه مطابقت داشت؛ پیام حذف و کاربر با قابلیت رسمی سروش مسدود شد."
+        else:
+            _save_internal_ban(chat_id, user_id, True)
+            notice = (
+                "⚠️ پیام حذف شد، اما بن رسمی سروش انجام نشد "
+                f"({error_type or 'خطای نامشخص'}). محرومیت داخلی FOXY فعال شد."
             )
+        try:
+            await bot.send_message(chat_id, notice)
         except Exception:
             pass
     elif reason == "link_warning":
         try:
             count = add_warning(chat_id, user_id)
             if count >= WARNING_LIMIT:
-                soft_mutes[str(user_id)] = int(time.time()) + 24 * 60 * 60
-                _save_json_setting(chat_id, "soft_mutes", soft_mutes)
-                notice = f"⛔ اخطار لینک به حد {WARNING_LIMIT} رسید؛ سکوت داخلی ۲۴ ساعته فعال شد."
+                muted, error_type = await _native_soroush_mute(chat_id, user_id, minutes=24 * 60)
+                if muted:
+                    notice = f"⛔ اخطار لینک به حد {WARNING_LIMIT} رسید؛ سکوت واقعی ۲۴ ساعته سروش فعال شد."
+                    log_action(chat_id, None, user_id, "auto-mute", "Soroush native mute for 24 hours")
+                else:
+                    soft_mutes[str(user_id)] = int(time.time()) + 24 * 60 * 60
+                    _save_json_setting(chat_id, "soft_mutes", soft_mutes)
+                    notice = (
+                        f"⚠️ اخطار به حد {WARNING_LIMIT} رسید؛ سکوت رسمی انجام نشد "
+                        f"({error_type or 'خطای نامشخص'}) و سکوت داخلی ۲۴ ساعته فعال شد."
+                    )
             else:
                 notice = f"⚠️ پیام لینک‌دار حذف شد و اخطار ثبت شد ({count}/{WARNING_LIMIT})."
             await bot.send_message(chat_id, notice)
@@ -424,7 +440,7 @@ async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str
             pass
 
     try:
-        log_action(chat_id, None, user_id, f"soft-lock:{reason}", "پیام طبق تنظیمات گروه حذف شد")
+        log_action(chat_id, None, user_id, f"moderation:{reason}", "پیام طبق تنظیمات گروه حذف شد")
     except Exception:
         logger.exception("Could not log Soroush moderation action")
     return True
@@ -570,6 +586,72 @@ def _target_name(message: Any) -> str:
     target = getattr(message, "reply_to_message", None)
     user = getattr(target, "from_user", None) if target else None
     return getattr(user, "full_name", "کاربر") if user else "کاربر"
+
+
+def _target_id_with_argument(message: Any) -> int | None:
+    target_id = _target_id(message)
+    if target_id is not None:
+        return target_id
+    raw = _args(message).strip()
+    if not raw:
+        return None
+    token = raw.split(maxsplit=1)[0].strip().lstrip("@")
+    try:
+        return int(token)
+    except (TypeError, ValueError):
+        return None
+
+
+async def _native_soroush_ban(chat_id: str, user_id: int) -> tuple[bool, str | None]:
+    client = getattr(bot, "client", None)
+    method = getattr(client, "ban_member", None)
+    if not callable(method):
+        return False, "native_ban_unavailable"
+    try:
+        result = await method(chat_id, user_id, permanent=True)
+        return result is not False, None
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+async def _native_soroush_unban(chat_id: str, user_id: int) -> tuple[bool, str | None]:
+    client = getattr(bot, "client", None)
+    method = getattr(client, "unban_member", None)
+    if not callable(method):
+        return False, "native_unban_unavailable"
+    try:
+        result = await method(chat_id, user_id)
+        return result is not False, None
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+async def _native_soroush_mute(chat_id: str, user_id: int, minutes: int | None = None) -> tuple[bool, str | None]:
+    client = getattr(bot, "client", None)
+    method = getattr(client, "mute_member", None)
+    if not callable(method):
+        return False, "native_mute_unavailable"
+    try:
+        result = await method(chat_id, user_id, minutes=minutes)
+        return result is not False, None
+    except TypeError:
+        # Keep compatibility with builds that expose a seconds-based argument.
+        try:
+            result = await method(chat_id, user_id, seconds=None if minutes is None else minutes * 60)
+            return result is not False, None
+        except Exception as exc:
+            return False, type(exc).__name__
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+def _save_internal_ban(chat_id: str, user_id: int, enabled: bool) -> None:
+    values = _group_user_list(get_group_settings(chat_id), "soft_muted_users")
+    if enabled:
+        values.add(int(user_id))
+    else:
+        values.discard(int(user_id))
+    _save_json_setting(chat_id, "soft_muted_users", sorted(values))
 
 
 @bot.on_message(commands=["start"])
@@ -1227,9 +1309,17 @@ async def warn(message):
     if count >= WARNING_LIMIT:
         settings = get_group_settings(chat_id)
         mutes = _load_json_setting(settings, "soft_mutes", dict)
-        mutes[str(target_id)] = int(time.time()) + 24 * 60 * 60
-        _save_json_setting(chat_id, "soft_mutes", mutes)
-        suffix = "\\n⛔ حد اخطار تکمیل شد؛ سکوت داخلی ۲۴ ساعته فعال شد."
+        muted, error_type = await _native_soroush_mute(chat_id, target_id, minutes=24 * 60)
+        if muted:
+            suffix = "\\n⛔ حد اخطار تکمیل شد؛ سکوت واقعی ۲۴ ساعته سروش فعال شد."
+            log_action(chat_id, _uid(message), target_id, "auto-mute", "Soroush native mute for 24 hours")
+        else:
+            mutes[str(target_id)] = int(time.time()) + 24 * 60 * 60
+            _save_json_setting(chat_id, "soft_mutes", mutes)
+            suffix = (
+                "\\n⚠️ سکوت رسمی انجام نشد (" + str(error_type or "خطا") +
+                ")؛ سکوت داخلی ۲۴ ساعته فعال شد."
+            )
     else:
         suffix = ""
     await message.reply(f"⚠️ برای {_target_name(message)} اخطار ثبت شد. تعداد: {count}/{WARNING_LIMIT}{suffix}")
