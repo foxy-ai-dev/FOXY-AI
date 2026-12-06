@@ -93,6 +93,21 @@ def is_suspicious_hang_code(text: str) -> bool:
     return False
 
 
+def _contains_mobile_number(value: str) -> bool:
+    """Recognize common Iranian mobile formats after Persian digit conversion."""
+    normalized = str(value or "").translate(_DIGIT_TRANSLATION)
+    for token in re.findall(r"\d+", normalized):
+        if len(token) == 11 and token.startswith("09"):
+            return True
+        if len(token) == 10 and token.startswith("9"):
+            return True
+        if len(token) == 12 and token.startswith("989"):
+            return True
+        if len(token) == 14 and token.startswith("00989"):
+            return True
+    return False
+
+
 def match_locked_message(
     locked_types,
     text: str = "",
@@ -148,7 +163,7 @@ def match_locked_message(
         return "code"
     if "emoji" in locks and _EMOJI_RE.search(value):
         return "emoji"
-    if "phone" in locks and _PHONE_RE.search(numeric_value):
+    if "phone" in locks and _contains_mobile_number(numeric_value):
         return "phone"
     if "number" in locks and re.search(r"\d", numeric_value):
         return "number"
