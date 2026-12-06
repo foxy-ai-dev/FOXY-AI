@@ -912,6 +912,11 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
     if not message or not chat or not user or user.is_bot:
         return
+    if message.animation and (message.caption or "").strip().casefold() in {
+        "ثبت گیفت", "تنظیم گیفت", "گیفت خوشامدگویی"
+    }:
+        await capture_welcome_gif(update, context)
+        return
     raw_text = message.text or message.caption or ""
     if not raw_text:
         return
