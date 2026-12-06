@@ -1443,13 +1443,21 @@ async def pin_replied(message):
     if not target:
         await message.reply("برای سنجاق‌کردن، روی پیام موردنظر ریپلای کن و «سنجاق پیام» را بفرست.")
         return
+    target_message_id = getattr(target, "message_id", None) or getattr(target, "id", None)
+    client = getattr(bot, "client", None)
+    pin_method = getattr(client, "pin_message", None)
+    if target_message_id is None or not callable(pin_method):
+        await message.reply("متد سنجاق پیام در نسخهٔ متصل کتابخانه در دسترس نیست.")
+        return
     try:
-        await target.pin()
-        log_action(_chat_id(message), _uid(message), _target_id(message), "pin", "پیام سنجاق شد")
+        result = await pin_method(_chat_id(message), int(target_message_id), notify=False)
+        if result is False:
+            raise RuntimeError("PIN_REJECTED")
+        log_action(_chat_id(message), _uid(message), _target_id(message), "pin", str(target_message_id))
         await message.reply("پیام سنجاق شد. 📌")
     except Exception as exc:
-        logger.warning("Pin failed: %r", exc)
-        await message.reply("سنجاق‌کردن ممکن نشد؛ دسترسی ربات را بررسی کن.")
+        logger.warning("Soroush pin failed (%s)", type(exc).__name__)
+        await message.reply("سنجاق‌کردن انجام نشد؛ دسترسی مدیریت پیام را بررسی کن.")
 
 
 @bot.on_message(commands=["unpin"])
@@ -1460,13 +1468,21 @@ async def unpin_replied(message):
     if not target:
         await message.reply("برای برداشتن سنجاق، روی پیام ریپلای کن و «برداشتن سنجاق» را بفرست.")
         return
+    target_message_id = getattr(target, "message_id", None) or getattr(target, "id", None)
+    client = getattr(bot, "client", None)
+    unpin_method = getattr(client, "unpin_message", None)
+    if target_message_id is None or not callable(unpin_method):
+        await message.reply("متد برداشتن سنجاق پیام در نسخهٔ متصل کتابخانه در دسترس نیست.")
+        return
     try:
-        await target.unpin()
-        log_action(_chat_id(message), _uid(message), _target_id(message), "unpin", "سنجاق برداشته شد")
+        result = await unpin_method(_chat_id(message), int(target_message_id))
+        if result is False:
+            raise RuntimeError("UNPIN_REJECTED")
+        log_action(_chat_id(message), _uid(message), _target_id(message), "unpin", str(target_message_id))
         await message.reply("سنجاق پیام برداشته شد.")
     except Exception as exc:
-        logger.warning("Unpin failed: %r", exc)
-        await message.reply("برداشتن سنجاق ممکن نشد؛ دسترسی ربات را بررسی کن.")
+        logger.warning("Soroush unpin failed (%s)", type(exc).__name__)
+        await message.reply("برداشتن سنجاق انجام نشد؛ دسترسی مدیریت پیام را بررسی کن.")
 
 
 @bot.on_message(commands=["modlog"])
