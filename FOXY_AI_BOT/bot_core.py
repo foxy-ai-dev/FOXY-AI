@@ -22,7 +22,7 @@ from mini_game import (
 )
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message
+from response_router import extract_wake_prompt, route_message, process_ai_activation
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
@@ -2849,25 +2849,102 @@ async def catch_all(message):
             mention_names=("foxy",),
             replied_to_bot=replied_to_foxy,
         )
-        if prompt is None:
+        activation, ai_prompt = process_ai_activation(
+            text, "soroush", chat_id, user_id
+        )
+        if activation == "armed":
+            if not bool(settings.get("speaker_enabled", 1)):
+                await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است.")
+                return
+            await message.reply("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+            return
+        if prompt is None and activation != "run":
             return
         if not bool(settings.get("speaker_enabled", 1)):
             await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
-        if not prompt:
-            prompt = "سلام"
+        if activation == "run":
+            prompt = ai_prompt or ""
+        else:
+            prompt = prompt or "سلام"
+            route, prepared = route_message(prompt)
+            if route == "ready" and prepared:
+                await _reply_prepared_with_thinking(message, prepared)
+                logger.info("Soroush fast reply selected: mode=prepared group=true")
+                return
+            if route == "ignore":
+                return
+            # A group wake word is permission to address FOXY, not permission
+            # to spend AI tokens. Complex AI needs its explicit activation phrase.
+            await message.reply("برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.")
+            return
 
         allowed, notice = allow_ai_request(chat_id, user_id, group_mode=True)
         if not allowed:
             if notice:
                 await message.reply(notice)
             return
-
         await _reply_group_ai(message, prompt, chat_id, user_id)
         return
     # Persian menu labels are available in private chat too; all slash commands
     # remain as compatibility aliases but are no longer needed by users.
     if user_id is None:
+        return
+    if text.startswith("/"):
+        await _dispatch_persian_menu(message, text)
+        return
+    if text and await _dispatch_persian_menu(message, text):
+        return
+    if text and await answer_foxy_game_text(message, text):
+        return
+    if text and not text.startswith("چالش") and has_pending_challenge(chat_id):
+        sender = getattr(message, "from_user", None)
+        display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
+        await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
+        return
+    if text.startswith("!"):
+        explicit_prompt = text[1:].strip()
+        if not explicit_prompt:
+            await message.reply("بعد از ! متن سؤال را بنویس.")
+            return
+        await _run_private_ai(message, explicit_prompt, chat_id, user_id)
+        return
+    activation, ai_prompt = process_ai_activation(text, "soroush", chat_id, user_id)
+    if activation == "armed":
+        await message.reply("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+        return
+    if activation == "run":
+        await _run_private_ai(message, ai_prompt or "", chat_id, user_id)
+        return
+    route, prepared = route_message(text)
+    if route == "ready" and prepared:
+        await _reply_prepared_with_thinking(message, prepared)
+        logger.info("Soroush fast reply selected: mode=prepared private=true")
+    return
+
+
+async def _run_private_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
+    if not prompt.strip():
+        await message.reply("سؤالت را بعد از دستور «فاکسی هوش مصنوعی» بنویس.")
+        return
+    thinking_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
+    final_text = ""
+    try:
+        final_text = (await ai_answer(chat_id, user_id, prompt))[:3800]
+    except RuntimeError as exc:
+        if str(exc) == "AI_NOT_CONFIGURED":
+            final_text = "قابلیت هوش مصنوعی هنوز تنظیم نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
+        else:
+            logger.warning("AI chat failed: %s", exc)
+            final_text = "⚠️ ارتباط با سرویس هوش مصنوعی برقرار نشد؛ کمی بعد دوباره امتحان کن."
+    except Exception as exc:
+        logger.exception("Unexpected AI chat error: %r", exc)
+        final_text = "⚠️ پردازش این پیام کامل نشد. لطفاً دوباره تلاش کن."
+    finish_mode = await _finish_thinking_message(message, thinking_message, final_text)
+    if final_text and finish_mode != "edited":
+        await message.reply(final_text)
+
+
         return
     if text.startswith("/"):
         await _dispatch_persian_menu(message, text)
