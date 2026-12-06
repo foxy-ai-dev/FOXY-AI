@@ -1625,16 +1625,36 @@ async def _need_group_owner(message: Any) -> bool:
     return False
 
 
-async def add_special_user(message):
+async def _change_special_user(message: Any, enabled: bool) -> None:
     if not _is_group(message) or not await _need_group_owner(message):
         return
-    await _set_user_group_flag(message, "special_users", True, "⭐ کاربر به فهرست ویژهٔ همین گروه اضافه شد.")
+    target_id = _target_id(message)
+    if target_id is None:
+        await message.reply("برای تعیین یا حذف ویژه، روی پیام کاربر موردنظر ریپلای کن.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    values = _group_user_list(settings, "special_users")
+    if enabled:
+        values.add(int(target_id))
+    else:
+        values.discard(int(target_id))
+    _save_json_setting(_chat_id(message), "special_users", sorted(values))
+    log_action(
+        _chat_id(message), _uid(message), int(target_id),
+        "special_users", "enabled" if enabled else "disabled",
+    )
+    await message.reply(
+        "⭐ کاربر به فهرست ویژهٔ همین گروه اضافه شد."
+        if enabled else "دسترسی ویژهٔ کاربر در این گروه حذف شد."
+    )
+
+
+async def add_special_user(message):
+    await _change_special_user(message, True)
 
 
 async def remove_special_user(message):
-    if not _is_group(message) or not await _need_group_owner(message):
-        return
-    await _set_user_group_flag(message, "special_users", False, "دسترسی ویژهٔ کاربر در این گروه حذف شد.")
+    await _change_special_user(message, False)
 
 
 async def add_exempt_user(message):
