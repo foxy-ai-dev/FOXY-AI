@@ -19,7 +19,7 @@ assert _local_calculation("۹ ** ۹") is None
 knowledge = [{"content": "قوانین بازی گروهی FOXY: هر بازیکن باید نوبت دیگران را رعایت کند."}]
 local = _local_knowledge_reply("قوانین بازی گروهی چیست؟", knowledge)
 assert local and "نوبت دیگران" in local
-assert _local_light_reply("فاکسی ۱۲ + ۵") and "۱۷" in _local_light_reply("فاکسی ۱۲ + ۵")
+assert _local_light_reply("۱۲ + ۵") and "۱۷" in _local_light_reply("۱۲ + ۵")
 
 _REQUEST_HISTORY.clear()
 allowed, notice = allow_ai_request("group-smoke", "user-smoke", group_mode=True)
