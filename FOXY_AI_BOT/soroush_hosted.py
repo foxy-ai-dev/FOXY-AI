@@ -242,6 +242,7 @@ class HostedUserBot:
         self.login_task: asyncio.Task | None = None
         self.runner_task: asyncio.Task | None = None
         self.sync_task: asyncio.Task | None = None
+        self.release_notice_task: asyncio.Task | None = None
         self.code_future: asyncio.Future | None = None
         self.password_future: asyncio.Future | None = None
         self.save_lock = asyncio.Lock()
@@ -439,10 +440,11 @@ class HostedUserBot:
                     account_id=str(me.get("id", "")),
                 )
                 logger.info("Soroush UserBot socket connected; event handler is active")
-                try:
-                    await _announce_soroush_release()
-                except Exception as exc:
-                    logger.warning("Soroush release announcement failed (%s)", type(exc).__name__)
+                if self.release_notice_task is None or self.release_notice_task.done():
+                    self.release_notice_task = asyncio.create_task(
+                        _announce_soroush_release(),
+                        name="foxy-soroush-release-announcement",
+                    )
 
                 # run_until_disconnected is the library's documented event loop.
                 # A periodic get_me check detects half-open sockets without reading
@@ -644,6 +646,13 @@ class HostedUserBot:
         if not self.password_future.done():
             self.password_future.set_result(password)
 
+    async def cancel_release_announcement(self) -> None:
+        task = self.release_notice_task
+        self.release_notice_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def shutdown(self) -> None:
         self.stopping = True
         if self.client is not None:
@@ -653,7 +662,11 @@ class HostedUserBot:
                 logger.warning("Final session snapshot failed (%s)", type(exc).__name__)
             await self._safe_stop(self.client)
 
-        tasks = [task for task in (self.sync_task, self.runner_task, self.login_task) if task and not task.done()]
+        tasks = [
+            task for task in (
+                self.sync_task, self.runner_task, self.login_task, self.release_notice_task
+            ) if task and not task.done()
+        ]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -661,6 +674,7 @@ class HostedUserBot:
         self.client = None
         self.runner_task = None
         self.sync_task = None
+        self.release_notice_task = None
 
 
 manager = HostedUserBot()
@@ -867,6 +881,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
         try:
             yield
         finally:
+            await manager.cancel_release_announcement()
             try:
                 await _announce_soroush_release(in_progress=True)
             except Exception as exc:
