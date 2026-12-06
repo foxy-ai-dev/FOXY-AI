@@ -1,8 +1,4 @@
-"""Filter empty/noise messages and route substantive chat to the configured AI.
-
-FOXY no longer returns prepared local answers: ordinary addressed messages use
-the AI provider so the user does not receive a reduced/lightweight response.
-"""
+"""Route greetings locally and send AI requests only after the explicit FOXY trigger."""
 from __future__ import annotations
 
 import random
@@ -11,20 +7,20 @@ import unicodedata
 
 _READY_RESPONSES = {
     "greeting": (
-        "سلام! 🦊 من FOXY AI هستم. برای شروع لازم نیست دستوری بزنی؛ هر سؤال یا درخواستی داری همین‌جا بنویس. می‌تونم گفت‌وگو کنم، جست‌وجو انجام بدم، شوخی و بازی اجرا کنم و به پرسش‌هات جواب بدم. برای راهنما بنویس «راهنما».",
-        "درود! 🦊 من فاکسی‌ام. از همین پیام می‌تونی هر چیزی بپرسی؛ به دستور خاصی نیازی نیست. برای دیدن قابلیت‌ها بنویس «راهنما».",
+        "سلام! 🦊 من FOXY AI هستم. برای سؤال‌های ساده همین‌جا گپ می‌زنیم؛ برای سؤال‌های تخصصی و جست‌وجو بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.",
+        "درود! 🦊 من فاکسی‌ام. برای گفت‌وگوی سریع آماده‌ام؛ برای تحلیل و جست‌وجوی هوشمند، عبارت «فاکسی هوش مصنوعی» را بفرست.",
     ),
     "wellbeing": (
-        "خوبم و آماده‌ام کمک کنم 🦊 تو چطوری؟",
+        "خوبم، ممنون که پرسیدی! 🦊 تو چطوری؟",
         "همه‌چی روبه‌راهه! تو خوبی؟ 😄",
     ),
     "thanks": (
         "قابلی نداشت! 🦊",
         "خواهش می‌کنم، خوشحالم که کمک کردم 😄",
-        "هر وقت کمکی خواستی، من هستم! 🦊",
+        "خواهش می‌کنم! هر وقت به کمک نیاز داشتی صدام کن 🦊",
     ),
     "goodbye": (
-        "فعلاً! هر وقت کاری داشتی، من اینجام 🦊",
+        "شب خوش! استراحت خوبی داشته باشی 🦊",
         "خداحافظ! روز خوبی داشته باشی 😄",
     ),
     "identity": (
@@ -59,9 +55,10 @@ _ALIASES = {
         "متشکرم", "تشکر", "دستت درد نکنه", "دمت گرم",
     },
     "goodbye": {
-        "خداحافظ", "فعلا", "فعلاً", "بای", "خدانگهدار",
+        "خداحافظ", "فعلا", "فعلاً", "بای", "خدانگهدار", "شب بخیر",
     },
     "identity": {
+        "فاکسی", "فاکسی جان", "foxy", "foxy ai",
         "تو کی هستی", "تو چی هستی", "اسمت چیه", "اسم تو چیه",
         "فاکسی کیه", "کیه", "خودتو معرفی کن",
     },
@@ -83,32 +80,29 @@ def _normalize(text: str) -> str:
         })
     )
     value = re.sub(r"[\u064b-\u065f\u0670]", "", value)
-    value = re.sub(r"[\u200c\u200d\u200e\u200f]", "", value)
+    value = re.sub(r"[\u200c\u200d\u200e\u200f]", " ", value)
     value = value.casefold()
     value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
     value = " ".join(value.split())
+    if value in {"فاکسی", "فاکسی جان", "foxy", "foxy ai"}:
+        return "فاکسی"
     # «فاکسی سلام» and «فاکسی جان، سلام» are the same intent as «سلام».
     value = re.sub(r"^(?:فاکسی(?:\s+جان)?|@?foxy)\s*", "", value)
     return " ".join(value.split())
 
 
 def route_message(text: str) -> tuple[str, str | None]:
-    """Return ('ready', reply), ('think', None), or ('ignore', None).
-
-    Only predictable small talk gets a prepared answer. Real questions and
-    requests are left to the AI. Empty, emoji-only and tiny noise messages are
-    ignored to avoid flooding groups with unnecessary bot replies.
-    """
+    """Return a prepared reply for small talk; ignore untriggered substantive messages."""
     normalized = _normalize(text)
     if not normalized:
         return "ignore", None
 
     for category, aliases in _ALIASES.items():
         if normalized in aliases:
-            return "think", None
+            return "ready", random.choice(_READY_RESPONSES.get(category, ("سلام! 🦊",)))
 
     if re.fullmatch(r"(?:خ{2,}|ه{3,}|هه+)", normalized):
-        return "think", None
+        return "ready", random.choice(_READY_RESPONSES["laughter"])
 
     # These are usually acknowledgements, not requests; replying to them can
     # create endless bot/user response loops in busy group chats.
@@ -118,7 +112,47 @@ def route_message(text: str) -> tuple[str, str | None]:
     if len(normalized) <= 1 or re.fullmatch(r"\d+", normalized):
         return "ignore", None
 
-    return "think", None
+    return "ignore", None
+
+
+def extract_ai_prompt(text: str) -> str | None:
+    """Return a question after «فاکسی هوش مصنوعی», or None when not triggered."""
+    original = str(text or "")
+    lookup = original.translate(str.maketrans({
+        "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+        "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
+    })).replace("\u200c", " ").casefold()
+    pattern = re.compile(
+        r"^\s*فاکسی(?:\s+جان)?[\s،,:؛.!؟-]*هوش[\s]+مصنوعی"
+        r"(?=$|[\s:،؛.!؟-])(?:[\s:،؛.!؟-]+)?",
+        re.IGNORECASE,
+    )
+    match = pattern.match(lookup)
+    if not match:
+        return None
+    return original[match.end():].lstrip(" \t\r\n،,:؛.!؟-").strip()
+
+
+def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
+    """Start an explicit AI request or consume that sender's one-shot follow-up."""
+    from storage import clear_pending_ai, consume_pending_ai, set_pending_ai
+
+    prompt = extract_ai_prompt(text)
+    if prompt is not None:
+        clear_pending_ai(platform, chat_id, user_id)
+        if prompt.strip():
+            return "run", prompt.strip()
+        set_pending_ai(platform, chat_id, user_id, ttl_seconds=600)
+        return "armed", None
+
+    if consume_pending_ai(platform, chat_id, user_id):
+        follow_up = str(text or "").strip()
+        if follow_up:
+            return "run", follow_up
+        set_pending_ai(platform, chat_id, user_id, ttl_seconds=600)
+        return "armed", None
+    return "none", None
+
 
 def extract_wake_prompt(
     text: str,

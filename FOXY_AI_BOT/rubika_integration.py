@@ -26,7 +26,7 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message
+from response_router import extract_wake_prompt, route_message, process_ai_activation
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -696,7 +696,18 @@ class RubikaClient:
 
     async def _owner_command(self, command: str, chat_id: str, sender_id: str, message_id: str, args: str) -> bool:
         user_key = _stable_user_id(sender_id)
-        if command in {"/ownerpanel", "/learning", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn", "/dbstatus", "/suggestions", "/approve", "/reject"}:
+        if command in {"/ownerpanel", "/learning", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn"}:
+            if not _is_owner(sender_id):
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی فعال است.", message_id)
+            else:
+                await self.send_message(
+                    chat_id,
+                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\n"
+                    "برای ورود و مدیریت آموزش از این نشانی استفاده کن: https://foxy-ai-arzd.onrender.com/soroush-login",
+                    message_id,
+                )
+            return True
+        if command in {"/dbstatus", "/suggestions", "/approve", "/reject"}:
             if not _is_owner(sender_id):
                 await self.send_message(chat_id, "این دستور فقط برای مالک روبیکا FOXY AI فعال است.", message_id)
                 return True
@@ -892,7 +903,7 @@ class RubikaClient:
                     "/status — وضعیت ربات، هوش مصنوعی و پایگاه داده\n"
                     "/ask سؤال — گفتگو با هوش مصنوعی\n"
                 "/challenge — چالش روز؛ /challenge جواب پاسخ؛ /challenge رتبه\n"
-                    "در چت خصوصی، ارسال متن عادی هم به فاکسی می‌رسد.\n"
+                    "برای پاسخ سریع متن ساده بفرست؛ برای هوش مصنوعی بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را ارسال کن.\n"
                     "/search موضوع — جست‌وجوی وب\n"
                     "/research موضوع — جست‌وجو و خلاصه‌سازی\n"
                     "/joke — یک شوخی\n"
@@ -903,7 +914,7 @@ class RubikaClient:
                     "/myid — نمایش شناسه روبیکا\n"
                     "/about — درباره ربات\n"
                     "/install — راهنمای افزودن به گروه\n\n"
-                    "دستورات مالک: /teachprompt، /teach، /knowledge، /unlearn، /ownerpanel",
+                    "یادگرفتن فاکسی فقط در پنل امن مدیر انجام می‌شود: https://foxy-ai-arzd.onrender.com/soroush-login",
                     message_id,
                 )
             elif command == "/about":
@@ -1303,6 +1314,18 @@ class RubikaClient:
         display_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
         stable_user_id = str(_stable_user_id(sender_id))
 
+        if command in {"/learning", "/ownerpanel", "/teachprompt", "/showprompt", "/teach", "/knowledge", "/unlearn"}:
+            if _is_owner(sender_id):
+                await self.send_message(
+                    chat_id,
+                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\n"
+                    "https://foxy-ai-arzd.onrender.com/soroush-login",
+                    message_id,
+                )
+            else:
+                await self.send_message(chat_id, "این بخش فقط برای مالک اصلی فعال است.", message_id)
+            return True
+
         if await self._update_group_member_list(command, chat_id, sender_id, message, args):
             return True
         if await self._group_profile_setting(command, chat_id, sender_id, message, args):
@@ -1361,7 +1384,7 @@ class RubikaClient:
                 role = "👤 کاربر عادی"
             await self.send_message(
                 chat_id,
-                f"🏅 مقام {target_name} در FOXY:\\n{role}\\n"
+                f"🏅 مقام {target_name} در FOXY:\n{role}\n"
                 "این مقام، نقش داخلی FOXY است و رتبهٔ رسمی حساب روبیکا را تغییر نمی‌دهد.",
                 message_id,
             )
@@ -1370,7 +1393,7 @@ class RubikaClient:
             locks = _safe_json_settings(chat_key).get("locked_types", [])
             labels = [LOCK_LABELS.get(str(key), str(key)) for key in locks]
             reply = "🔓 هیچ قفل نوع پیامی فعال نیست." if not labels else (
-                "🔒 قفل‌های فعال گروه:\\n" + "\\n".join(f"• {label}" for label in labels)
+                "🔒 قفل‌های فعال گروه:\n" + "\n".join(f"• {label}" for label in labels)
             )
             await self.send_message(chat_id, reply, message_id)
             return
@@ -1398,7 +1421,7 @@ class RubikaClient:
             labels = [LOCK_LABELS.get(str(item), str(item)) for item in locks]
             await self.send_message(
                 chat_id,
-                "🔒 قفل‌های فعال گروه:\\n" + ("\\n".join(f"• {item}" for item in labels) if labels else "هیچ قفلی فعال نیست."),
+                "🔒 قفل‌های فعال گروه:\n" + ("\n".join(f"• {item}" for item in labels) if labels else "هیچ قفلی فعال نیست."),
                 message_id,
             )
             return True
@@ -2183,6 +2206,30 @@ class RubikaClient:
                     await self.send_message(chat_id, greeting[:1000], message_id)
             if not text:
                 return
+            activation, ai_prompt = process_ai_activation(
+                text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
+            )
+            if activation == "armed":
+                if not settings.get("speaker_enabled", 1):
+                    await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است.", message_id)
+                    return
+                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
+                return
+            if activation == "run":
+                if not settings.get("speaker_enabled", 1):
+                    await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است.", message_id)
+                    return
+                allowed, notice = allow_ai_request(
+                    _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+                )
+                if not allowed:
+                    if notice:
+                        await self.send_message(chat_id, notice, message_id)
+                    return
+                await self._run_ai(
+                    chat_id, sender_id, message_id, ai_prompt or "", group_mode=True, rate_checked=True
+                )
+                return
             if has_active_group_game(_group_key(chat_id)):
                 game_reply = answer_group_game(
                     _group_key(chat_id),
@@ -2197,29 +2244,36 @@ class RubikaClient:
                 return
 
             prompt = wake_prompt or "سلام"
-            allowed, notice = allow_ai_request(
-                _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
-            )
-            if not allowed:
-                if notice:
-                    await self.send_message(chat_id, notice, message_id)
-                return
-            # Moderation commands remain available when ordinary AI replies are muted.
+            # Moderation commands stay available regardless of AI speaker settings.
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
             if not settings.get("speaker_enabled", 1):
                 await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.", message_id)
                 return
-            route, prepared = route_message(prompt)
-            if route == "ignore":
+            activation, ai_prompt = process_ai_activation(
+                "فاکسی " + prompt, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
+            )
+            if activation == "armed":
+                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
                 return
+            if activation == "run":
+                allowed, notice = allow_ai_request(
+                    _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+                )
+                if not allowed:
+                    if notice:
+                        await self.send_message(chat_id, notice, message_id)
+                    return
+                await self._run_ai(
+                    chat_id, sender_id, message_id, ai_prompt or "", group_mode=True, rate_checked=True
+                )
+                return
+            route, prepared = route_message(prompt)
             if route == "ready" and prepared:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=true")
                 return
-            await self._run_ai(
-                chat_id, sender_id, message_id, prompt, group_mode=True, rate_checked=True
-            )
+            await self.send_message(chat_id, "برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.", message_id)
             return
 
         if is_private and command == "/myid":
@@ -2264,14 +2318,20 @@ class RubikaClient:
                     return
                 await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=False)
                 return
-            route, prepared = route_message(text)
-            if route == "ignore":
+            activation, ai_prompt = process_ai_activation(
+                text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
+            )
+            if activation == "armed":
+                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
                 return
+            if activation == "run":
+                await self._run_ai(chat_id, sender_id, message_id, ai_prompt or "", group_mode=False)
+                return
+            route, prepared = route_message(text)
             if route == "ready" and prepared:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
-                logger.info("Rubika fast reply selected: mode=prepared group=false")
-                return
-            await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
+                logger.info("Rubika fast reply selected: mode=prepared private=true")
+            return
 
     async def _handle_private_command(
         self,
@@ -2456,7 +2516,7 @@ class RubikaClient:
                 "دستورات: /help ، /status ، /ask ، /search ، /research ، /download\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
-                "دستورات مالک: /ownerpanel، /teachprompt، /teach، /knowledge، /unlearn",
+                "بخش یادگرفتن فاکسی: https://foxy-ai-arzd.onrender.com/soroush-login",
                 str(message.get("message_id") or ""),
             )
             return
@@ -2488,11 +2548,11 @@ class RubikaClient:
             "/groupinfo", "/invite", "/date", "/time",
             "/poll", "/vote", "/pollresults", "/pollclose", "/profile", "/rank",
             "/special", "/unspecial", "/exempt", "/unexempt",
-            "/learning", "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
+            "/ownertransfer", "/acceptowner", "/setnickname", "/setoriginal",
             "/removenickname", "/removeoriginal", "/nickname", "/original",
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency",
             "/gold", "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-            "/suggest", "/suggestions", "/approve", "/reject", "/showprompt",
+            "/suggest", "/suggestions", "/approve", "/reject",
             "/idea", "/ideas", "/ideadone",
         }:
             await self._group_command(command, chat_id, sender_id, message, args)

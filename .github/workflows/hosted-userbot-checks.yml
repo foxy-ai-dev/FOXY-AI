@@ -18,3 +18,5 @@ jobs:
         run: python -m compileall -q FOXY_AI_BOT
       - name: Check hosted UserBot security controls
         run: python FOXY_AI_BOT/soroush_hosted_smoke.py
+      - name: Fast reply, explicit AI activation and persistent learning smoke test
+        run: python FOXY_AI_BOT/response_router_smoke.py

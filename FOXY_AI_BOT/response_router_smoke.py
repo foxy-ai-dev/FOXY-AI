@@ -1,43 +1,103 @@
-"""Smoke tests for full-AI routing and explicit FOXY wake detection."""
-from response_router import extract_wake_prompt, route_message
+"""Smoke tests for fast replies, explicit AI activation and persistent learning storage."""
+import os
+import tempfile
+from pathlib import Path
 
-AI_CASES = (
-    "سلام",
-    "سَلام؟",
-    "فاکسی جان، خوبی؟",
-    "چه خبر",
-    "مرسی",
-    "خیلی ممنون",
-    "تو کی هستی؟",
-    "چه قابلیت‌هایی داری؟",
-    "خخخخ",
-    "خداحافظ",
-    "چرا آسمان آبی است؟",
-    "یه برنامه پایتون برای مرتب کردن فایل‌ها بنویس",
-    "امروز درباره هوش مصنوعی توضیح بده",
-    "فاکسی، این مشکل رو مرحله به مرحله حل کن",
-)
-for phrase in AI_CASES:
-    mode, reply = route_message(phrase)
-    assert mode == "think" and reply is None, (phrase, mode, reply)
+with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
+    os.environ["DATABASE_URL"] = ""
+    os.environ["DATABASE_PATH"] = str(Path(temp_dir) / "foxy-router.sqlite3")
 
-IGNORE_CASES = ("", "😂😂", "👍", "...", "123", "باشه")
-for phrase in IGNORE_CASES:
-    mode, reply = route_message(phrase)
-    assert mode == "ignore" and reply is None, (phrase, mode, reply)
+    from response_router import (
+        extract_ai_prompt, extract_wake_prompt, process_ai_activation, route_message,
+    )
+    from storage import (
+        clear_training_prompt, delete_learning_document, get_training_prompt,
+        get_training_prompt_meta, init_db, list_learning_documents,
+        save_learning_document, search_learning_documents, set_training_prompt,
+    )
 
-print(f"FOXY full-AI router: {len(AI_CASES)} AI-routed and {len(IGNORE_CASES)} ignored cases passed")
+    init_db()
 
-WAKE_CASES = (
-    ("فاکسی چرا آسمان آبی است؟", "چرا آسمان آبی است؟"),
-    ("سلام فاکسی، یه سؤال دارم", "سلام، یه سؤال دارم"),
-    ("این رو بررسی کن FOXY AI لطفاً", "این رو بررسی کن لطفاً"),
-    ("@foxyai_1bot این عکس چیه؟", "این عکس چیه؟"),
-)
-for source, expected in WAKE_CASES:
-    assert extract_wake_prompt(source, mention_names=("foxyai_1bot",)) == expected
+    FAST_CASES = (
+        "سلام", "سَلام؟", "سلام‌فاکسی", "درود", "صبح بخیر", "صبح‌بخیر", "شب بخیر", "شب‌بخیر",
+        "فاکسی", "فاکسی جان", "فاکسی خوبی؟", "خوبی؟", "چطوری؟",
+        "چه خبر", "مرسی", "ممنون", "خداحافظ", "خخخخ",
+    )
+    for phrase in FAST_CASES:
+        mode, reply = route_message(phrase)
+        assert mode == "ready" and reply, (phrase, mode, reply)
 
-assert extract_wake_prompt("فاکسی", mention_names=("foxyai_1bot",)) == ""
-assert extract_wake_prompt("پیام عادی گروه") is None
-assert extract_wake_prompt("این هم پاسخ من", replied_to_bot=True) == "این هم پاسخ من"
-print(f"FOXY wake-word routing: {len(WAKE_CASES) + 3} cases passed")
+    NO_AI_CASES = (
+        "چرا آسمان آبی است؟",
+        "یه برنامه پایتون برای مرتب کردن فایل‌ها بنویس",
+        "امروز درباره هوش مصنوعی توضیح بده",
+        "فاکسی، این مشکل رو مرحله به مرحله حل کن",
+        "پیام عادی گروه",
+    )
+    for phrase in NO_AI_CASES:
+        mode, reply = route_message(phrase)
+        assert mode == "ignore" and reply is None, (phrase, mode, reply)
+
+    IGNORE_CASES = ("", "😂😂", "👍", "...", "123", "باشه")
+    for phrase in IGNORE_CASES:
+        mode, reply = route_message(phrase)
+        assert mode == "ignore" and reply is None, (phrase, mode, reply)
+
+    assert extract_ai_prompt("فاکسی هوش مصنوعی چرا آسمان آبی است؟") == "چرا آسمان آبی است؟"
+    assert extract_ai_prompt("فاکسی جان، هوش مصنوعی: آخرین خبرها چیست؟") == "آخرین خبرها چیست؟"
+    assert extract_ai_prompt("فاکسي هوش مصنوعي تفاوت چیست؟") == "تفاوت چیست؟"
+    assert extract_ai_prompt("هوش مصنوعی لطفاً جواب بده") is None
+
+    # Activation is persisted per platform + chat + sender and consumed once.
+    assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "private-1", 42) == ("armed", None)
+    assert process_ai_activation("علت آبی بودن آسمان چیست؟", "telegram", "private-1", 42) == (
+        "run", "علت آبی بودن آسمان چیست؟"
+    )
+    assert process_ai_activation("نباید اجرا شود", "telegram", "private-1", 42) == ("none", None)
+    assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "private-1", 42) == ("armed", None)
+    assert process_ai_activation("پاسخ کاربر دیگر", "telegram", "private-1", 99) == ("none", None)
+    assert process_ai_activation("پاسخ در پلتفرم دیگر", "rubika", "private-1", 42) == ("none", None)
+    assert process_ai_activation("پاسخ در گفتگوی دیگر", "telegram", "private-2", 42) == ("none", None)
+    assert process_ai_activation("ادامه پرسش", "telegram", "private-1", 42) == ("run", "ادامه پرسش")
+
+    # The full owner prompt is versioned and survives a new storage connection.
+    first = set_training_prompt("همیشه فارسی روان پاسخ بده و در صورت تردید سؤال بپرس.")
+    assert first["version"] == 1
+    assert get_training_prompt().startswith("همیشه فارسی")
+    second = set_training_prompt("نسخه دوم دستورالعمل اختصاصی فاکسی.")
+    assert second["version"] == 2
+    assert get_training_prompt_meta()["version"] == 2
+    assert get_training_prompt_meta()["saved"] is True
+
+    # Text resources are chunked and retrievable despite Arabic/Persian glyph variants.
+    document = save_learning_document(
+        "guide.txt",
+        "فاکسی برای ذخیره‌سازی آموزش از پایگاه داده استفاده می‌کند. "
+        "جست‌وجوی آموزشی با نرمال‌سازی حروف فارسی و عربی انجام می‌شود.",
+    )
+    results = search_learning_documents("ذخيره سازي آموزشي", limit=3)
+    assert results and results[0]["filename"] == "guide.txt"
+    listing = list_learning_documents()
+    assert listing["used_bytes"] > 0 and listing["documents"]
+    assert delete_learning_document(document["id"]) is True
+    assert list_learning_documents()["used_bytes"] == 0
+
+    cleared = clear_training_prompt()
+    assert cleared["version"] == 3
+    assert get_training_prompt() == ""
+
+    WAKE_CASES = (
+        ("فاکسی چرا آسمان آبی است؟", "چرا آسمان آبی است؟"),
+        ("سلام فاکسی، یه سؤال دارم", "سلام، یه سؤال دارم"),
+        ("این رو بررسی کن FOXY AI لطفاً", "این رو بررسی کن لطفاً"),
+        ("@foxyai_1bot این عکس چیه؟", "این عکس چیه؟"),
+    )
+    for source, expected in WAKE_CASES:
+        assert extract_wake_prompt(source, mention_names=("foxyai_1bot",)) == expected
+
+    assert extract_wake_prompt("فاکسی", mention_names=("foxyai_1bot",)) == ""
+    assert extract_wake_prompt("پیام عادی گروه") is None
+    assert extract_wake_prompt("این هم پاسخ من", replied_to_bot=True) == "این هم پاسخ من"
+
+print("FOXY fast responses, explicit AI activation, sender-scoped persistence and RAG storage: passed")
+print("FOXY group wake-word routing: passed")

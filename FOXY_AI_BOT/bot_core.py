@@ -22,7 +22,7 @@ from mini_game import (
 )
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message
+from response_router import extract_wake_prompt, route_message, process_ai_activation
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
     LOCK_LABELS as _LOCK_LABELS, LOCK_ALIASES as _LOCK_ALIASES,
@@ -122,13 +122,8 @@ async def _reply_prepared_with_thinking(message: Any, final_text: str) -> None:
 async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
     if not prompt:
         return
-    route, prepared = route_message(prompt)
-    if route == "ignore":
-        return
-    if route == "ready" and prepared:
-        await _reply_prepared_with_thinking(message, prepared)
-        logger.info("Soroush fast reply selected: mode=prepared")
-        return
+    # This helper is called only after an explicit AI activation in group chat.
+    # Do not route the substantive AI prompt through the fast-reply filter.
     started_at = time.monotonic()
     status_message = None
     try:
@@ -625,8 +620,8 @@ async def start(message):
     if owner_now == user_id:
         text = (
             "سلام مدیر! 🦊\n\n"
-            "تو مالک اصلی FOXY AI هستی. از منوی فارسی می‌توانی پنل مالک را باز کنی.\n"
-            "در پنل مالک، تنظیم دستورالعمل، آموزش دانش و بررسی پیشنهادها را انجام بده.\n"
+            "تو مالک اصلی FOXY AI هستی.\n"
+            "برای مدیریت اتصال سروش و بخش «یادگرفتن فاکسی» وارد پنل امن شو: https://foxy-ai-arzd.onrender.com/soroush-login\n"
             "برای راهنما، گزینهٔ «راهنما» را بزن."
         )
     else:
@@ -2429,10 +2424,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/challenge": challenge_command, "/ask": ask, "/ai": ask,
             "/search": search_command, "/research": research_command,
             "/remember": remember, "/memory": memory, "/forget": forget,
-            "/clearhistory": clearhistory, "/ownerpanel": owner_panel,
-            "/teachprompt": teach_prompt, "/showprompt": show_training_prompt,
-            "/teach": teach, "/knowledge": knowledge, "/unlearn": unlearn,
-            "/learning": learning_mode_command,
+            "/clearhistory": clearhistory,
             "/suggest": suggest, "/suggestions": suggestions, "/approve": approve_suggestion,
             "/reject": reject_suggestion, "/admin": admin_panel, "/grouphelp": admin_panel,
             "/antilink": antilink, "/antispam": antispam, "/antirepeat": antirepeat,
@@ -2543,15 +2535,10 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("شوخی", joke, "none"),
         ("شناسه من", myid, "none"),
         ("وضعیت پایگاه داده", db_status, "none"),
-        ("پنل مالک", owner_panel, "none"),
         ("یادداشت ها", memory, "none"),
         ("ذخیره یادداشت", remember, "args"),
         ("فراموشی", forget, "none"),
         ("پاک کردن تاریخچه", clearhistory, "none"),
-        ("تنظیم دستورالعمل", teach_prompt, "args"),
-        ("نمایش دستورالعمل", show_training_prompt, "none"),
-        ("آموزش", teach, "args"),
-        ("حذف دانش", unlearn, "args"),
         ("پیشنهاد دانش", suggest, "args"),
         ("تأیید پیشنهاد", approve_suggestion, "args"),
         ("رد پیشنهاد", reject_suggestion, "args"),
@@ -2672,7 +2659,6 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     if resolved:
         command, args = resolved
         shared_handlers = {
-            "/learning": learning_mode_command,
             "/help": help_command,
             "/about": about,
             "/status": status,
@@ -2688,12 +2674,6 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/memory": memory,
             "/forget": forget,
             "/clearhistory": clearhistory,
-            "/ownerpanel": owner_panel,
-            "/teachprompt": teach_prompt,
-            "/showprompt": show_training_prompt,
-            "/teach": teach,
-            "/knowledge": knowledge,
-            "/unlearn": unlearn,
             "/suggest": suggest,
             "/suggestions": suggestions,
             "/approve": approve_suggestion,
@@ -2849,20 +2829,39 @@ async def catch_all(message):
             mention_names=("foxy",),
             replied_to_bot=replied_to_foxy,
         )
-        if prompt is None:
+        activation, ai_prompt = process_ai_activation(
+            text, "soroush", chat_id, user_id
+        )
+        if activation == "armed":
+            if not bool(settings.get("speaker_enabled", 1)):
+                await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است.")
+                return
+            await message.reply("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+            return
+        if prompt is None and activation != "run":
             return
         if not bool(settings.get("speaker_enabled", 1)):
             await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
-        if not prompt:
-            prompt = "سلام"
+        if activation == "run":
+            prompt = ai_prompt or ""
+        else:
+            prompt = prompt or "سلام"
+            route, prepared = route_message(prompt)
+            if route == "ready" and prepared:
+                await _reply_prepared_with_thinking(message, prepared)
+                logger.info("Soroush fast reply selected: mode=prepared group=true")
+                return
+            # A group wake word is permission to address FOXY, not permission
+            # to spend AI tokens. Complex AI needs its explicit activation phrase.
+            await message.reply("برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.")
+            return
 
         allowed, notice = allow_ai_request(chat_id, user_id, group_mode=True)
         if not allowed:
             if notice:
                 await message.reply(notice)
             return
-
         await _reply_group_ai(message, prompt, chat_id, user_id)
         return
     # Persian menu labels are available in private chat too; all slash commands
@@ -2882,34 +2881,44 @@ async def catch_all(message):
         await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
         return
     if text.startswith("!"):
-        text = text[1:].strip()
-        if not text:
+        explicit_prompt = text[1:].strip()
+        if not explicit_prompt:
             await message.reply("بعد از ! متن سؤال را بنویس.")
             return
-    route, _ = route_message(text)
-    if route == "ignore":
+        await _run_private_ai(message, explicit_prompt, chat_id, user_id)
         return
-    # Show a temporary thinking message, then remove it before sending the
-    # final response. The user's original message is never deleted.
+    activation, ai_prompt = process_ai_activation(text, "soroush", chat_id, user_id)
+    if activation == "armed":
+        await message.reply("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+        return
+    if activation == "run":
+        await _run_private_ai(message, ai_prompt or "", chat_id, user_id)
+        return
+    route, prepared = route_message(text)
+    if route == "ready" and prepared:
+        await _reply_prepared_with_thinking(message, prepared)
+        logger.info("Soroush fast reply selected: mode=prepared private=true")
+    return
+
+
+async def _run_private_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
+    if not prompt.strip():
+        await message.reply("سؤالت را بعد از دستور «فاکسی هوش مصنوعی» بنویس.")
+        return
     thinking_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
-    final_text = None
+    final_text = ""
     try:
-        reply = await ai_answer(chat_id, user_id, text)
-        final_text = reply[:3800]
+        final_text = (await ai_answer(chat_id, user_id, prompt))[:3800]
     except RuntimeError as exc:
         if str(exc) == "AI_NOT_CONFIGURED":
-            final_text = "برای فعال‌شدن چت هوشمند، مدیر باید AI_API_KEY و AI_MODEL را در Environment تنظیم کند. فعلاً /joke و /search هم قابل استفاده‌اند."
+            final_text = "قابلیت هوش مصنوعی هنوز تنظیم نشده است. مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور وارد کند."
         else:
             logger.warning("AI chat failed: %s", exc)
-            final_text = "⚠️ پاسخ این درخواست آماده نشد. برای جست‌وجوی اینترنتی می‌تونی از دستور /search استفاده کنی."
+            final_text = "⚠️ ارتباط با سرویس هوش مصنوعی برقرار نشد؛ کمی بعد دوباره امتحان کن."
     except Exception as exc:
         logger.exception("Unexpected AI chat error: %r", exc)
-        final_text = "⚠️ پردازش این پیام کامل نشد. لطفاً پرسشت رو کوتاه‌تر و دوباره ارسال کن."
-    finally:
-        finish_mode = await _finish_thinking_message(message, thinking_message, final_text or "")
-
-    # If the status was deleted, send the answer as a new message. If editing
-    # succeeded, the answer is already visible in the former status bubble.
+        final_text = "⚠️ پردازش این پیام کامل نشد. لطفاً دوباره تلاش کن."
+    finish_mode = await _finish_thinking_message(message, thinking_message, final_text)
     if final_text and finish_mode != "edited":
         await message.reply(final_text)
 

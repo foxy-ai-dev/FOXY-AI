@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any, Iterator
 import sqlite3
 import json
+import re
+import time
+import unicodedata
 
 from settings import DATABASE_PATH, DATABASE_URL, MAX_AI_HISTORY
 
@@ -145,6 +148,30 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             )""",
+            """CREATE TABLE IF NOT EXISTS ai_pending_requests (
+                platform TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                expires_at BIGINT NOT NULL,
+                PRIMARY KEY(platform,chat_id,user_id)
+            )""",
+            """CREATE TABLE IF NOT EXISTS learning_documents (
+                id BIGSERIAL PRIMARY KEY,
+                filename TEXT NOT NULL UNIQUE,
+                size_bytes BIGINT NOT NULL,
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                created_by BIGINT NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS learning_chunks (
+                id BIGSERIAL PRIMARY KEY,
+                document_id BIGINT NOT NULL REFERENCES learning_documents(id) ON DELETE CASCADE,
+                chunk_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                search_text TEXT NOT NULL,
+                UNIQUE(document_id,chunk_index)
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_learning_chunks_document ON learning_chunks(document_id)",
             """CREATE TABLE IF NOT EXISTS shared_knowledge (
                 id BIGSERIAL PRIMARY KEY,
                 content TEXT NOT NULL,
@@ -211,6 +238,12 @@ def init_db() -> None:
         with _connect() as db:
             for statement in statements:
                 db.execute(statement)
+            db.execute(
+                "ALTER TABLE learning_chunks ADD COLUMN IF NOT EXISTS search_text TEXT NOT NULL DEFAULT ''"
+            )
+            db.execute(
+                "UPDATE learning_chunks SET search_text=content WHERE search_text=''"
+            )
             for statement in (
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS antirepeat INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_enabled INTEGER NOT NULL DEFAULT 0",
@@ -295,6 +328,30 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ai_pending_requests (
+                platform TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY(platform,chat_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS learning_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL UNIQUE,
+                size_bytes INTEGER NOT NULL,
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                created_by INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS learning_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id INTEGER NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                search_text TEXT NOT NULL DEFAULT '',
+                UNIQUE(document_id,chunk_index)
+            );
+            CREATE INDEX IF NOT EXISTS idx_learning_chunks_document ON learning_chunks(document_id);
             CREATE TABLE IF NOT EXISTS shared_knowledge (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 content TEXT NOT NULL,
@@ -358,6 +415,16 @@ def init_db() -> None:
                 reviewed_at TEXT NOT NULL DEFAULT ''
             );
             """
+        )
+        learning_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(learning_chunks)").fetchall()
+        }
+        if "search_text" not in learning_columns:
+            db.execute(
+                "ALTER TABLE learning_chunks ADD COLUMN search_text TEXT NOT NULL DEFAULT ''"
+            )
+        db.execute(
+            "UPDATE learning_chunks SET search_text=content WHERE search_text=''"
         )
         existing_columns = {row[1] for row in db.execute("PRAGMA table_info(group_settings)").fetchall()}
         migrations = {
@@ -732,20 +799,244 @@ def set_bot_setting(key: str, value: str) -> None:
         )
 
 
-def set_training_prompt(prompt: str) -> None:
+TRAINING_PROMPT_MAX_CHARS = 500_000
+LEARNING_STORAGE_QUOTA_BYTES = 500 * 1024 * 1024
+LEARNING_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024
+
+
+def set_training_prompt(prompt: str) -> dict[str, Any]:
+    prompt = str(prompt or "")
+    if not prompt.strip():
+        raise ValueError("TRAINING_PROMPT_EMPTY")
+    if len(prompt) > TRAINING_PROMPT_MAX_CHARS:
+        raise ValueError("TRAINING_PROMPT_TOO_LARGE")
+    updated_at = _now()
     with _connect() as db:
-        _execute(
-            db,
-            "INSERT INTO learning_settings(key,value) VALUES('owner_prompt',?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (prompt[:2500],),
-        )
+        row = _execute(db, "SELECT value FROM learning_settings WHERE key='owner_prompt_version'").fetchone()
+        version = int(row["value"]) + 1 if row else 1
+        for key, value in (
+            ("owner_prompt", prompt),
+            ("owner_prompt_updated_at", updated_at),
+            ("owner_prompt_version", str(version)),
+        ):
+            _execute(
+                db,
+                "INSERT INTO learning_settings(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+    return {"version": version, "updated_at": updated_at, "length": len(prompt)}
 
 
 def get_training_prompt() -> str:
     with _connect() as db:
         row = _execute(db, "SELECT value FROM learning_settings WHERE key='owner_prompt'").fetchone()
     return str(row["value"]) if row else ""
+
+
+def get_training_prompt_meta() -> dict[str, Any]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT key,value FROM learning_settings WHERE key IN "
+            "('owner_prompt_updated_at','owner_prompt_version','owner_prompt')",
+        ).fetchall()
+    values = {str(row["key"]): str(row["value"]) for row in rows}
+    return {
+        "version": int(values.get("owner_prompt_version", "0") or 0),
+        "updated_at": values.get("owner_prompt_updated_at", ""),
+        "length": len(values.get("owner_prompt", "")),
+        "saved": bool(values.get("owner_prompt", "")),
+    }
+
+
+def clear_training_prompt() -> dict[str, Any]:
+    updated_at = _now()
+    with _connect() as db:
+        row = _execute(db, "SELECT value FROM learning_settings WHERE key='owner_prompt_version'").fetchone()
+        version = int(row["value"]) + 1 if row else 1
+        for key, value in (
+            ("owner_prompt", ""),
+            ("owner_prompt_updated_at", updated_at),
+            ("owner_prompt_version", str(version)),
+        ):
+            _execute(
+                db,
+                "INSERT INTO learning_settings(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+    return {"version": version, "updated_at": updated_at, "length": 0, "saved": False}
+
+
+def set_pending_ai(platform: str, chat_id: str, user_id: str | int, ttl_seconds: int = 600) -> None:
+    expires_at = int(time.time()) + max(30, min(1800, int(ttl_seconds)))
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO ai_pending_requests(platform,chat_id,user_id,expires_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(platform,chat_id,user_id) DO UPDATE SET expires_at=excluded.expires_at",
+            (str(platform), str(chat_id), str(user_id), expires_at),
+        )
+
+
+def clear_pending_ai(platform: str, chat_id: str, user_id: str | int) -> None:
+    with _connect() as db:
+        _execute(
+            db,
+            "DELETE FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?",
+            (str(platform), str(chat_id), str(user_id)),
+        )
+
+
+def consume_pending_ai(platform: str, chat_id: str, user_id: str | int) -> bool:
+    with _connect() as db:
+        sql = "SELECT expires_at FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?"
+        if USE_POSTGRES:
+            sql += " FOR UPDATE"
+        row = _execute(db, sql, (str(platform), str(chat_id), str(user_id))).fetchone()
+        _execute(
+            db,
+            "DELETE FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?",
+            (str(platform), str(chat_id), str(user_id)),
+        )
+    return bool(row and int(row["expires_at"]) > int(time.time()))
+
+
+def _learning_chunks(text: str, chunk_size: int = 1800, overlap: int = 180) -> list[str]:
+    value = str(text or "").strip()
+    if not value:
+        return []
+    chunks: list[str] = []
+    start = 0
+    while start < len(value):
+        end = min(len(value), start + chunk_size)
+        if end < len(value):
+            boundary = max(value.rfind("\n", start + chunk_size // 2, end),
+                           value.rfind("。", start + chunk_size // 2, end),
+                           value.rfind(".", start + chunk_size // 2, end))
+            if boundary > start:
+                end = boundary + 1
+        piece = value[start:end].strip()
+        if piece:
+            chunks.append(piece)
+        if end >= len(value):
+            break
+        start = max(start + 1, end - overlap)
+    return chunks
+
+
+def save_learning_document(filename: str, content: str, created_by: int = 0) -> dict[str, Any]:
+    filename = Path(str(filename or "document.txt")).name.strip()[:180]
+    content = str(content or "").strip()
+    if not filename or not content:
+        raise ValueError("LEARNING_DOCUMENT_EMPTY")
+    size_bytes = len(content.encode("utf-8"))
+    if size_bytes > LEARNING_DOCUMENT_MAX_BYTES:
+        raise ValueError("LEARNING_DOCUMENT_TOO_LARGE")
+    chunks = _learning_chunks(content)
+    if not chunks:
+        raise ValueError("LEARNING_DOCUMENT_EMPTY")
+    now = _now()
+    with _connect() as db:
+        row = _execute(
+            db, "SELECT id,size_bytes FROM learning_documents WHERE filename=?",
+            (filename,),
+        ).fetchone()
+        used_row = _execute(db, "SELECT COALESCE(SUM(size_bytes),0) AS used FROM learning_documents").fetchone()
+        used = int(used_row["used"] or 0) if used_row else 0
+        old_size = int(row["size_bytes"]) if row else 0
+        if used - old_size + size_bytes > LEARNING_STORAGE_QUOTA_BYTES:
+            raise ValueError("LEARNING_STORAGE_QUOTA_EXCEEDED")
+        if row:
+            document_id = int(row["id"])
+            _execute(
+                db,
+                "UPDATE learning_documents SET size_bytes=?,chunk_count=?,created_by=?,created_at=? WHERE id=?",
+                (size_bytes, len(chunks), int(created_by), now, document_id),
+            )
+            _execute(db, "DELETE FROM learning_chunks WHERE document_id=?", (document_id,))
+        else:
+            document_id = _insert_id(
+                db,
+                "INSERT INTO learning_documents(filename,size_bytes,chunk_count,created_by,created_at) VALUES(?,?,?,?,?)",
+                (filename, size_bytes, len(chunks), int(created_by), now),
+            )
+        for index, chunk in enumerate(chunks):
+            _execute(
+                db,
+                "INSERT INTO learning_chunks(document_id,chunk_index,content,search_text) VALUES(?,?,?,?)",
+                (document_id, index, chunk, _normalize_learning_text(chunk)),
+            )
+    return {
+        "id": document_id, "filename": filename, "size_bytes": size_bytes,
+        "chunk_count": len(chunks), "created_at": now,
+    }
+
+
+def list_learning_documents() -> dict[str, Any]:
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT id,filename,size_bytes,chunk_count,created_at FROM learning_documents ORDER BY id DESC",
+        ).fetchall()
+        used_row = _execute(db, "SELECT COALESCE(SUM(size_bytes),0) AS used FROM learning_documents").fetchone()
+    return {
+        "documents": [dict(row) for row in rows],
+        "used_bytes": int(used_row["used"] or 0) if used_row else 0,
+        "quota_bytes": LEARNING_STORAGE_QUOTA_BYTES,
+    }
+
+
+def delete_learning_document(document_id: int) -> bool:
+    with _connect() as db:
+        _execute(db, "DELETE FROM learning_chunks WHERE document_id=?", (int(document_id),))
+        cur = _execute(db, "DELETE FROM learning_documents WHERE id=?", (int(document_id),))
+        return cur.rowcount > 0
+
+
+def _normalize_learning_text(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", str(value or "")).translate(
+        str.maketrans({
+            "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+            "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
+        })
+    )
+    normalized = re.sub(r"[\u064b-\u065f\u0670]", "", normalized)
+    normalized = re.sub(r"[\u200c\u200d\u200e\u200f]", " ", normalized)
+    return " ".join(normalized.casefold().split())
+
+
+def search_learning_documents(query: str, limit: int = 5) -> list[dict[str, str]]:
+    normalized_query = _normalize_learning_text(query)
+    tokens = list(dict.fromkeys(
+        token for token in re.findall(r"[a-z0-9آ-ی]{2,}", normalized_query)
+        if len(token) >= 2
+    ))[:8]
+    if not tokens:
+        return []
+    where = " OR ".join("c.search_text LIKE ?" for _ in tokens)
+    params = tuple(f"%{token}%" for token in tokens) + (1000,)
+    with _connect() as db:
+        rows = _execute(
+            db,
+            "SELECT d.filename,c.content,c.search_text FROM learning_chunks c "
+            "JOIN learning_documents d ON d.id=c.document_id "
+            f"WHERE {where} ORDER BY d.id DESC LIMIT ?",
+            params,
+        ).fetchall()
+    ranked = []
+    for row in rows:
+        content = str(row["content"])
+        folded = str(row["search_text"])
+        score = sum(folded.count(token) for token in tokens)
+        if score:
+            ranked.append((score, str(row["filename"]), content))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [
+        {"filename": filename, "content": content, "score": str(score)}
+        for score, filename, content in ranked[:max(1, min(10, int(limit)))]
+    ]
 
 
 def add_shared_knowledge(content: str, created_by: int) -> int:
