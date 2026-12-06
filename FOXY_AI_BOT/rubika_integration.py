@@ -30,7 +30,7 @@ from response_router import route_message
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
-    normalize_group_text, is_suspicious_hang_code,
+    normalize_group_text, is_suspicious_hang_code, persian_date_text, tehran_time_text,
 )
 from community_features import (
     create_group_poll, vote_group_poll, show_group_poll, close_group_poll,
