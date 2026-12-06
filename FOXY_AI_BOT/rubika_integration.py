@@ -26,7 +26,7 @@ from jokes import get_joke
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message
+from response_router import extract_wake_prompt, route_message, process_ai_activation
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -2183,6 +2183,30 @@ class RubikaClient:
                     await self.send_message(chat_id, greeting[:1000], message_id)
             if not text:
                 return
+            activation, ai_prompt = process_ai_activation(
+                text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
+            )
+            if activation == "armed":
+                if not settings.get("speaker_enabled", 1):
+                    await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است.", message_id)
+                    return
+                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
+                return
+            if activation == "run":
+                if not settings.get("speaker_enabled", 1):
+                    await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است.", message_id)
+                    return
+                allowed, notice = allow_ai_request(
+                    _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+                )
+                if not allowed:
+                    if notice:
+                        await self.send_message(chat_id, notice, message_id)
+                    return
+                await self._run_ai(
+                    chat_id, sender_id, message_id, ai_prompt or "", group_mode=True, rate_checked=True
+                )
+                return
             if has_active_group_game(_group_key(chat_id)):
                 game_reply = answer_group_game(
                     _group_key(chat_id),
@@ -2197,18 +2221,29 @@ class RubikaClient:
                 return
 
             prompt = wake_prompt or "سلام"
-            allowed, notice = allow_ai_request(
-                _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
-            )
-            if not allowed:
-                if notice:
-                    await self.send_message(chat_id, notice, message_id)
-                return
-            # Moderation commands remain available when ordinary AI replies are muted.
+            # Moderation commands stay available regardless of AI speaker settings.
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
             if not settings.get("speaker_enabled", 1):
                 await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.", message_id)
+                return
+            activation, ai_prompt = process_ai_activation(
+                "فاکسی " + prompt, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
+            )
+            if activation == "armed":
+                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
+                return
+            if activation == "run":
+                allowed, notice = allow_ai_request(
+                    _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+                )
+                if not allowed:
+                    if notice:
+                        await self.send_message(chat_id, notice, message_id)
+                    return
+                await self._run_ai(
+                    chat_id, sender_id, message_id, ai_prompt or "", group_mode=True, rate_checked=True
+                )
                 return
             route, prepared = route_message(prompt)
             if route == "ignore":
@@ -2217,9 +2252,7 @@ class RubikaClient:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=true")
                 return
-            await self._run_ai(
-                chat_id, sender_id, message_id, prompt, group_mode=True, rate_checked=True
-            )
+            await self.send_message(chat_id, "برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.", message_id)
             return
 
         if is_private and command == "/myid":
@@ -2264,14 +2297,20 @@ class RubikaClient:
                     return
                 await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=False)
                 return
-            route, prepared = route_message(text)
-            if route == "ignore":
+            activation, ai_prompt = process_ai_activation(
+                text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
+            )
+            if activation == "armed":
+                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
                 return
+            if activation == "run":
+                await self._run_ai(chat_id, sender_id, message_id, ai_prompt or "", group_mode=False)
+                return
+            route, prepared = route_message(text)
             if route == "ready" and prepared:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
-                logger.info("Rubika fast reply selected: mode=prepared group=false")
-                return
-            await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
+                logger.info("Rubika fast reply selected: mode=prepared private=true")
+            return
 
     async def _handle_private_command(
         self,
