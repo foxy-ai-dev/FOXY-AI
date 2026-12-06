@@ -28,7 +28,7 @@ _CURRENT_MESSAGE: contextvars.ContextVar[Any | None] = contextvars.ContextVar(
 
 def build_client() -> SplusClient:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    return SplusClient(session=SESSION_NAME)
+    return SplusClient(SESSION_NAME)
 
 
 def _as_int(value: Any) -> int | None:
