@@ -708,7 +708,23 @@ async def telegram_link(message):
 
 @bot.on_message(commands=["verify"])
 async def verify_access(message):
-    await message.reply("✅ عضویت اجباری از FOXY حذف شده است؛ بدون عضویت در هیچ کانالی می‌توانی از ربات استفاده کنی.")
+    user_id = _uid(message)
+    if user_id is None:
+        await message.reply("شناسه کاربری دریافت نشد.")
+        return
+    statuses = []
+    for channel, link in _SPLUS_REQUIRED_CHANNELS:
+        result = await _check_soroush_channel_membership(user_id, channel)
+        statuses.append((link, result))
+    if all(result is True for _, result in statuses):
+        await message.reply("✅ عضویتت در هر دو کانال سروش تأیید شد؛ اکنون می‌توانی از قابلیت‌های FOXY استفاده کنی.")
+    else:
+        missing = [link for link, result in statuses if result is False]
+        unknown = [link for link, result in statuses if result is None]
+        if missing:
+            await message.reply("هنوز عضو این کانال‌ها نیستی:\n" + "\n".join(missing))
+        if unknown:
+            await message.reply("وضعیت عضویت این کانال‌ها قابل بررسی نبود؛ دوباره تلاش کن:\n" + "\n".join(unknown))
 
 
 @bot.on_message(commands=["myid"])
@@ -1847,6 +1863,81 @@ async def clear_group_rules(message):
     await message.reply("قوانین گروه پاک شد.")
 
 
+async def _check_soroush_channel_membership(user_id: int, channel: str) -> bool | None:
+    """Return membership status from SplusLib, or None when the API cannot verify it."""
+    key = (int(user_id), channel)
+    now = time.monotonic()
+    cached = _SPLUS_MEMBERSHIP_CACHE.get(key)
+    if cached and now - cached[0] < _SPLUS_MEMBERSHIP_CACHE_TTL:
+        return cached[1]
+
+    client = getattr(bot, "client", None)
+    checker = getattr(client, "get_permissions", None)
+    if not callable(checker):
+        return None
+    try:
+        permissions = await checker(channel, int(user_id))
+        if permissions is None:
+            return None
+        is_member = not bool(
+            getattr(permissions, "has_left", False)
+            or getattr(permissions, "is_banned", False)
+        )
+        _SPLUS_MEMBERSHIP_CACHE[key] = (now, is_member)
+        return is_member
+    except Exception as exc:
+        error_name = type(exc).__name__.casefold()
+        if "notparticipant" in error_name:
+            _SPLUS_MEMBERSHIP_CACHE[key] = (now, False)
+            return False
+        logger.info(
+            "Soroush channel membership check unavailable: channel=%s error_type=%s",
+            channel, type(exc).__name__,
+        )
+        return None
+
+
+async def _soroush_membership_gate(message: Any, text: str) -> bool:
+    """Require the two Soroush channels, with explicit help and join-link exceptions."""
+    user_id = _uid(message)
+    if user_id is None or _is_owner(user_id):
+        return True
+
+    normalized = _normalize_menu_text(text)
+    allowed_labels = {
+        "شروع", "راهنما", "دستورات", "کانال", "کانال ها", "عضویت",
+        "بررسی عضویت", "تأیید عضویت", "تایید عضویت",
+    }
+    raw = str(text or "").strip()
+    command = raw.split(maxsplit=1)[0].split("@", 1)[0].casefold() if raw.startswith("/") else ""
+    if normalized in allowed_labels or command in {"/start", "/help", "/commands", "/channels", "/verify"}:
+        return True
+
+    missing: list[str] = []
+    unknown: list[str] = []
+    for channel, link in _SPLUS_REQUIRED_CHANNELS:
+        status = await _check_soroush_channel_membership(user_id, channel)
+        if status is False:
+            missing.append(link)
+        elif status is None:
+            unknown.append(link)
+
+    if missing:
+        await message.reply(
+            "🔒 برای استفاده از FOXY در سروش، ابتدا عضو هر دو کانال رسمی شو و سپس «بررسی عضویت» را بفرست:\n"
+            + "\n".join(f"• {link}" for link in missing)
+        )
+        return False
+    if unknown:
+        await message.reply(
+            "⚠️ فعلاً نتوانستم عضویتت را از سروش تأیید کنم. "
+            "به کانال‌های زیر سر بزن و کمی بعد «بررسی عضویت» را دوباره بفرست:\n"
+            + "\n".join(f"• {link}" for link in unknown)
+        )
+        return False
+    return True
+
+
 async def date_feature(message) -> None:
     await message.reply("📅 تاریخ شمسی تهران: " + persian_date_text())
 
@@ -2641,6 +2732,8 @@ async def catch_all(message):
     user_id = _uid(message)
     chat_id = _chat_id(message)
     if not text and not _is_group(message):
+        return
+    if not await _soroush_membership_gate(message, text):
         return
     if _is_group(message):
         sender = getattr(message, "from_user", None)
