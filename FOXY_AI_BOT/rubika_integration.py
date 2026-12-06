@@ -993,6 +993,243 @@ class RubikaClient:
         log_action(_group_key(chat_id), _stable_user_id(actor_id), None, key, value)
         await self.send_message(chat_id, f"{label} " + ("روشن شد ✅" if enabled else "خاموش شد."), message_id)
 
+    async def _is_group_local_owner(self, chat_id: str, sender_id: str) -> bool:
+        settings = get_group_settings(_group_key(chat_id))
+        return _is_owner(sender_id) or str(settings.get("group_owner_id") or "") == str(sender_id)
+
+    async def _update_group_member_list(
+        self, command: str, chat_id: str, sender_id: str,
+        message: dict[str, Any], args: str,
+    ) -> bool:
+        message_id = str(message.get("message_id") or "")
+        if command in {"/special", "/unspecial"}:
+            if not await self._is_group_local_owner(chat_id, sender_id):
+                await self.send_message(chat_id, "فقط مالک داخلی گروه یا مالک اصلی FOXY می‌تواند فهرست ویژه را تغییر دهد.", message_id)
+                return True
+            key = "special_users"
+            enabled = command == "/special"
+        else:
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+            key = "exempt_users"
+            enabled = command == "/exempt"
+        target = await self._get_target_for_action(
+            chat_id, message, args, allow_explicit_id=True
+        )
+        if not target:
+            await self.send_message(chat_id, "برای این دستور روی پیام عضو ریپلای کن یا شناسهٔ او را بنویس.", message_id)
+            return True
+        settings = _safe_json_settings(_group_key(chat_id))
+        values = {str(item) for item in settings.get(key, [])}
+        if enabled:
+            values.add(target)
+        else:
+            values.discard(target)
+        set_group_setting(_group_key(chat_id), key, json.dumps(sorted(values), ensure_ascii=False))
+        log_action(_group_key(chat_id), _stable_user_id(sender_id), _stable_user_id(target), key, "add" if enabled else "remove")
+        label = "ویژه" if key == "special_users" else "معاف"
+        await self.send_message(
+            chat_id,
+            f"✅ شناسهٔ {target} " + (f"به فهرست {label} اضافه شد." if enabled else f"از فهرست {label} حذف شد."),
+            message_id,
+        )
+        return True
+
+    async def _group_profile_setting(
+        self, command: str, chat_id: str, sender_id: str,
+        message: dict[str, Any], args: str,
+    ) -> bool:
+        message_id = str(message.get("message_id") or "")
+        if command in {"/setnickname", "/setoriginal", "/removenickname", "/removeoriginal"}:
+            if not await self._require_group_admin(chat_id, sender_id, message_id):
+                return True
+            target = _target_user_id(chat_id, message)
+            if not target:
+                await self.send_message(chat_id, "برای این دستور روی پیام عضو موردنظر ریپلای کن.", message_id)
+                return True
+            key = "nicknames" if "nickname" in command else "originals"
+            label = "لقب" if key == "nicknames" else "اصل"
+            settings = get_group_settings(_group_key(chat_id))
+            mapping = _json_value(settings.get(key), dict, {})
+            if command in {"/removenickname", "/removeoriginal"}:
+                mapping.pop(target, None)
+                response = f"✅ {label} عضو حذف شد."
+                action = "removed"
+            else:
+                value = args.strip()
+                if not value or len(value) > 80:
+                    await self.send_message(chat_id, f"متن {label} باید ۱ تا ۸۰ نویسه باشد.", message_id)
+                    return True
+                mapping[target] = value
+                response = f"✅ {label} برای عضو ثبت شد."
+                action = "updated"
+            set_group_setting(_group_key(chat_id), key, json.dumps(mapping, ensure_ascii=False))
+            log_action(_group_key(chat_id), _stable_user_id(sender_id), _stable_user_id(target), key, action)
+            await self.send_message(chat_id, response, message_id)
+            return True
+
+        if command in {"/nickname", "/original"}:
+            key = "nicknames" if command == "/nickname" else "originals"
+            label = "لقب" if key == "nicknames" else "اصل"
+            target = _target_user_id(chat_id, message) or sender_id
+            mapping = _json_value(get_group_settings(_group_key(chat_id)).get(key), dict, {})
+            value = str(mapping.get(target) or "")
+            await self.send_message(
+                chat_id,
+                f"{label}: {value}" if value else f"برای این عضو {label} ثبت نشده است.",
+                message_id,
+            )
+            return True
+        return False
+
+    async def _group_owner_transfer_command(
+        self, command: str, chat_id: str, sender_id: str,
+        message: dict[str, Any],
+    ) -> bool:
+        message_id = str(message.get("message_id") or "")
+        group_key = _group_key(chat_id)
+        if command == "/ownertransfer":
+            if not await self._is_group_local_owner(chat_id, sender_id):
+                await self.send_message(chat_id, "فقط مالک داخلی همین گروه می‌تواند انتقال مالکیت را شروع کند.", message_id)
+                return True
+            target = _target_user_id(chat_id, message)
+            if not target or target == sender_id:
+                await self.send_message(chat_id, "برای انتقال مالکیت، روی پیام عضو جدید ریپلای کن.", message_id)
+                return True
+            _PENDING_GROUP_OWNER_TRANSFERS[group_key] = (target, time.monotonic() + 300)
+            await self.send_message(
+                chat_id,
+                f"👑 درخواست انتقال مالکیت داخلی برای {target} ثبت شد. حساب مقصد باید تا ۵ دقیقه «تأیید انتقال مالکیت» را بفرستد.",
+                message_id,
+            )
+            return True
+
+        pending = _PENDING_GROUP_OWNER_TRANSFERS.get(group_key)
+        if not pending or pending[1] < time.monotonic():
+            _PENDING_GROUP_OWNER_TRANSFERS.pop(group_key, None)
+            await self.send_message(chat_id, "درخواست انتقال مالکیت فعالی وجود ندارد یا زمان آن تمام شده است.", message_id)
+            return True
+        if sender_id != pending[0]:
+            await self.send_message(chat_id, "فقط عضو انتخاب‌شده می‌تواند انتقال مالکیت را تأیید کند.", message_id)
+            return True
+        set_group_setting(group_key, "group_owner_id", sender_id)
+        _PENDING_GROUP_OWNER_TRANSFERS.pop(group_key, None)
+        log_action(group_key, _stable_user_id(sender_id), _stable_user_id(sender_id), "owner-transfer", "confirmed")
+        await self.send_message(chat_id, "✅ انتقال مالکیت داخلی FOXY انجام شد؛ مالک جدید مدیریت اصلی همین گروه را دارد.", message_id)
+        return True
+
+    async def _run_shared_user_feature(
+        self, command: str, chat_id: str, sender_id: str,
+        message_id: str, args: str, *, group_mode: bool,
+    ) -> bool:
+        prompts = {
+            "/story": f"یک داستان کوتاه، تازه و مناسب همه سنین به فارسی دربارهٔ {args or 'دوستی و همکاری'} بنویس؛ بدون محتوای ترسناک یا خطرناک.",
+            "/dialogue": f"یک گفت‌وگوی کوتاه و طبیعی فارسی دربارهٔ {args or 'گفتگوی طنز بین دو دوست'} بنویس؛ مناسب همه سنین.",
+            "/fact": f"یک دانستنی علمی دقیق و کوتاه فارسی دربارهٔ {args or 'یک موضوع علمی جالب'} بگو؛ واقعیت را از حدس جدا کن.",
+            "/fortune": "یک فال خیالی و مثبت کوتاه به فارسی بساز و روشن بگو فقط برای سرگرمی است، نه پیش‌بینی واقعی آینده.",
+            "/bio": f"یک بیوی کوتاه، خلاقانه و محترمانه به فارسی برای این توصیف بنویس: {args}. اطلاعات شخصی جدید اختراع نکن.",
+        }
+        if command in prompts:
+            if command == "/bio" and not args.strip():
+                await self.send_message(chat_id, "مثال: بیو یک برنامه‌نویس علاقه‌مند به بازی‌سازی", message_id)
+                return True
+            await self._run_ai(chat_id, sender_id, message_id, prompts[command], group_mode=group_mode)
+            return True
+
+        market_queries = {
+            "/currency": "نرخ روز ارز دلار و یورو در بازار ایران همراه منبع؛ فقط اطلاعات، بدون توصیه خرید یا فروش",
+            "/gold": "قیمت روز طلای ۱۸ عیار و سکه در بازار ایران همراه منبع؛ فقط اطلاعات، بدون توصیه خرید یا فروش",
+            "/stocks": "آخرین شاخص کل و وضعیت بورس تهران امروز همراه منبع؛ فقط اطلاعات، بدون توصیه خرید یا فروش",
+        }
+        if command in market_queries:
+            await self.send_message(
+                chat_id,
+                "📊 اطلاعات بازار صرفاً برای آگاهی است و پیشنهاد خرید یا فروش محسوب نمی‌شود.",
+                message_id,
+            )
+            await self._search(chat_id, message_id, market_queries[command], group_mode=group_mode, sender_id=sender_id)
+            return True
+
+        if command == "/prayer":
+            city = args.strip()
+            if not city:
+                await self.send_message(chat_id, "مثال: اوقات شرعی اهواز", message_id)
+                return True
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=7.0)) as client:
+                    response = await client.get(
+                        "https://api.aladhan.com/v1/timingsByCity",
+                        params={"city": city, "country": "Iran", "method": 7},
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                data = payload.get("data", {})
+                timings = data.get("timings", {})
+                if payload.get("code") != 200 or not timings:
+                    raise ValueError("No prayer-time data")
+                labels = (
+                    ("Fajr", "اذان صبح"), ("Sunrise", "طلوع آفتاب"),
+                    ("Dhuhr", "اذان ظهر"), ("Asr", "عصر"),
+                    ("Maghrib", "اذان مغرب"), ("Isha", "عشا"),
+                )
+                lines = [f"🕌 اوقات شرعی {city}", f"تاریخ: {data.get('date', {}).get('readable', '')}"]
+                for key, label in labels:
+                    value = str(timings.get(key, "")).split(" ")[0]
+                    if value:
+                        lines.append(f"{label}: {value}")
+                lines.append("روش محاسبه: مؤسسه ژئوفیزیک دانشگاه تهران (روش ۷).")
+                lines.append("زمان‌ها ممکن است با جدول رسمی نهاد محلی کمی تفاوت داشته باشند.")
+                await self.send_message(chat_id, "\\n".join(lines), message_id)
+            except Exception as exc:
+                logger.warning("Rubika prayer-time lookup failed (%s)", type(exc).__name__)
+                await self.send_message(chat_id, "اوقات شرعی این شهر دریافت نشد؛ نام شهر را دقیق‌تر بنویس.", message_id)
+            return True
+
+        if command == "/fontfa":
+            if not args.strip():
+                await self.send_message(chat_id, "مثال: فونت فارسی سلام دنیا", message_id)
+            else:
+                await self.send_message(
+                    chat_id,
+                    "چند مدل نمایشی برای متن فارسی:\\n"
+                    f"『 {args} 』\\n𓆩 {args} 𓆪\\n✦ {args} ✦\\n꧁ {args} ꧂\\n"
+                    "این‌ها قالب‌های تزئینی‌اند و فونت واقعی دستگاه را تغییر نمی‌دهند.",
+                    message_id,
+                )
+            return True
+        if command == "/fonten":
+            if not args.strip():
+                await self.send_message(chat_id, "مثال: فونت انگلیسی Foxy AI", message_id)
+                return True
+            chars = []
+            for ch in args:
+                codepoint = ord(ch)
+                if 65 <= codepoint <= 90:
+                    chars.append(chr(0x1D400 + codepoint - 65))
+                elif 97 <= codepoint <= 122:
+                    chars.append(chr(0x1D41A + codepoint - 97))
+                elif 48 <= codepoint <= 57:
+                    chars.append(chr(0x1D7CE + codepoint - 48))
+                else:
+                    chars.append(ch)
+            await self.send_message(chat_id, "".join(chars), message_id)
+            return True
+        if command == "/saady":
+            await self.send_message(
+                chat_id,
+                "بنی‌آدم اعضای یکدیگرند\\nکه در آفرینش ز یک گوهرند\\n— سعدی",
+                message_id,
+            )
+            return True
+        if command == "/hadith":
+            await self.send_message(
+                chat_id,
+                "📜 إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ\\nترجمه: ارزش کارها به نیت‌ها بستگی دارد.\\nمنبع: صحیح بخاری، حدیث ۱؛ صحیح مسلم، حدیث ۱۹۰۷a",
+                message_id,
+            )
+            return True
+        return False
+
     async def _group_command(
         self,
         command: str,
