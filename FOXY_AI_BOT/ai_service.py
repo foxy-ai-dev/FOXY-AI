@@ -20,32 +20,45 @@ try:
 except ValueError:
     _AI_MAX_CONCURRENT = 3
 _AI_SEMAPHORE = asyncio.Semaphore(_AI_MAX_CONCURRENT)
-_AI_QUEUE_WAIT_SECONDS = 0.18
+# A short queue is safer than rejecting requests almost immediately when all
+# provider slots are briefly busy.
+_AI_QUEUE_WAIT_SECONDS = 3.0
 
 _REQUEST_HISTORY: dict[tuple[str, str], deque[float]] = defaultdict(deque)
-_RATE_LIMIT_NOTICE_AT: dict[tuple[str, str], float] = {}
+_RATE_LIMIT_STATE_LAST_CLEANUP = 0.0
+
+
+def _cleanup_rate_limit_state(now: float) -> None:
+    """Drop inactive sender keys so long-running bots do not grow memory forever."""
+    global _RATE_LIMIT_STATE_LAST_CLEANUP
+    if now - _RATE_LIMIT_STATE_LAST_CLEANUP < 60.0:
+        return
+    _RATE_LIMIT_STATE_LAST_CLEANUP = now
+    stale_before = now - 180.0
+    for key, history in list(_REQUEST_HISTORY.items()):
+        while history and now - history[0] > 30.0:
+            history.popleft()
+        if not history or history[-1] < stale_before:
+            _REQUEST_HISTORY.pop(key, None)
 
 
 def allow_ai_request(chat_id: str, user_id: int | str, *, group_mode: bool = True) -> tuple[bool, str | None]:
-    """Per-sender/per-chat anti-spam guard; never blocks other users or chats."""
+    """Per-sender/per-chat anti-spam guard with a visible explanation on every rejection."""
     now = time.monotonic()
+    _cleanup_rate_limit_state(now)
     key = (str(chat_id), str(user_id))
     history = _REQUEST_HISTORY[key]
-    window = 12.0 if group_mode else 18.0
-    max_requests = 4 if group_mode else 6
-    min_gap = 1.0 if group_mode else 0.7
+    # The former 1s/0.7s gap and tiny 4/6-request caps silently discarded
+    # ordinary follow-up messages during an active conversation.
+    window, max_requests = (24.0, 8) if group_mode else (30.0, 12)
     while history and now - history[0] > window:
         history.popleft()
 
-    if history and now - history[-1] < min_gap:
-        return False, None
-
     if len(history) >= max_requests:
-        last_notice = _RATE_LIMIT_NOTICE_AT.get(key, 0.0)
-        if now - last_notice >= 10.0:
-            _RATE_LIMIT_NOTICE_AT[key] = now
-            return False, "⏳ درخواست‌هات خیلی سریع پشت سر هم رسیده؛ چند ثانیه مکث کن تا فاکسی دوباره آماده بشه. 🦊"
-        return False, None
+        return False, (
+            "⏳ تعداد پیام‌های پشت‌سرهم از سقف کوتاه ضداسپم گذشت. "
+            "فاکسی قفل نکرده؛ چند ثانیه مکث کن و دوباره پیام بده. 🦊"
+        )
 
     history.append(now)
     return True, None
@@ -336,7 +349,9 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
     if not rate_checked:
         allowed, notice = allow_ai_request(chat_id, user_id, group_mode=group_mode)
         if not allowed:
-            return notice or ""
+            # Never turn a rejected request into an empty reply: adapters remove
+            # their temporary "thinking" status when answer() returns.
+            return notice or "⏳ فاکسی برای جلوگیری از شلوغی پیام‌ها موقتاً مکث کرده؛ چند ثانیه بعد دوباره پیام بده. 🦊"
 
     # Database operations are blocking, so run them off the event loop and
     # fetch independent pieces of context concurrently.
