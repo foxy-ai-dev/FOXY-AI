@@ -1054,20 +1054,21 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 _chat_key(chat.id), str(_telegram_user_key(user.id)),
                 user.full_name or user.username or str(user.id), text
             ))
-        else:
-            if text.startswith("!"):
-        text = text[1:].strip()
-        if not text:
-            await update.effective_message.reply_text("بعد از ! متن سؤال را بنویس.")
             return
-    route, prepared = route_message(text)
-            if route == "ignore":
+        # A leading exclamation mark is a legacy direct-AI shortcut in private chat.
+        if text.startswith("!"):
+            text = text[1:].strip()
+            if not text:
+                await message.reply_text("بعد از ! متن سؤال را بنویس.")
                 return
-            if route == "ready" and prepared:
-                await _reply_prepared_with_thinking(message, prepared)
-                logger.info("Telegram fast reply selected: mode=prepared group=false")
-                return
-            await _run_ai(update, text)
+        route, prepared = route_message(text)
+        if route == "ignore":
+            return
+        if route == "ready" and prepared:
+            await _reply_prepared_with_thinking(message, prepared)
+            logger.info("Telegram fast reply selected: mode=prepared group=false")
+            return
+        await _run_ai(update, text)
 
 
 
