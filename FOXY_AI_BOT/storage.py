@@ -12,6 +12,7 @@ import sqlite3
 import json
 import re
 import time
+import unicodedata
 
 from settings import DATABASE_PATH, DATABASE_URL, MAX_AI_HISTORY
 
@@ -167,6 +168,7 @@ def init_db() -> None:
                 document_id BIGINT NOT NULL REFERENCES learning_documents(id) ON DELETE CASCADE,
                 chunk_index INTEGER NOT NULL,
                 content TEXT NOT NULL,
+                search_text TEXT NOT NULL,
                 UNIQUE(document_id,chunk_index)
             )""",
             "CREATE INDEX IF NOT EXISTS idx_learning_chunks_document ON learning_chunks(document_id)",
@@ -893,7 +895,7 @@ def _learning_chunks(text: str, chunk_size: int = 1800, overlap: int = 180) -> l
     while start < len(value):
         end = min(len(value), start + chunk_size)
         if end < len(value):
-            boundary = max(value.rfind("\\n", start + chunk_size // 2, end),
+            boundary = max(value.rfind("\n", start + chunk_size // 2, end),
                            value.rfind("。", start + chunk_size // 2, end),
                            value.rfind(".", start + chunk_size // 2, end))
             if boundary > start:
@@ -946,8 +948,8 @@ def save_learning_document(filename: str, content: str, created_by: int = 0) -> 
         for index, chunk in enumerate(chunks):
             _execute(
                 db,
-                "INSERT INTO learning_chunks(document_id,chunk_index,content) VALUES(?,?,?)",
-                (document_id, index, chunk),
+                "INSERT INTO learning_chunks(document_id,chunk_index,content,search_text) VALUES(?,?,?,?)",
+                (document_id, index, chunk, _normalize_learning_text(chunk)),
             )
     return {
         "id": document_id, "filename": filename, "size_bytes": size_bytes,
@@ -955,7 +957,7 @@ def save_learning_document(filename: str, content: str, created_by: int = 0) -> 
     }
 
 
-def list_learning_documents() -> list[dict[str, Any]]:
+def list_learning_documents() -> dict[str, Any]:
     with _connect() as db:
         rows = _execute(
             db,
@@ -976,27 +978,40 @@ def delete_learning_document(document_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def _normalize_learning_text(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", str(value or "")).translate(
+        str.maketrans({
+            "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+            "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
+        })
+    )
+    normalized = re.sub(r"[\\u064b-\\u065f\\u0670]", "", normalized)
+    normalized = re.sub(r"[\\u200c\\u200d\\u200e\\u200f]", " ", normalized)
+    return " ".join(normalized.casefold().split())
+
+
 def search_learning_documents(query: str, limit: int = 5) -> list[dict[str, str]]:
+    normalized_query = _normalize_learning_text(query)
     tokens = list(dict.fromkeys(
-        token for token in re.findall(r"[a-z0-9آ-ی]{2,}", str(query or "").casefold())
+        token for token in re.findall(r"[a-z0-9آ-ی]{2,}", normalized_query)
         if len(token) >= 2
     ))[:8]
     if not tokens:
         return []
-    where = " OR ".join("c.content LIKE ?" for _ in tokens)
-    params = tuple(f"%{token}%" for token in tokens) + (500,)
+    where = " OR ".join("c.search_text LIKE ?" for _ in tokens)
+    params = tuple(f"%{token}%" for token in tokens) + (1000,)
     with _connect() as db:
         rows = _execute(
             db,
-            "SELECT d.filename,c.content FROM learning_chunks c "
+            "SELECT d.filename,c.content,c.search_text FROM learning_chunks c "
             "JOIN learning_documents d ON d.id=c.document_id "
-            f"WHERE {where} LIMIT ?",
+            f"WHERE {where} ORDER BY d.id DESC LIMIT ?",
             params,
         ).fetchall()
     ranked = []
     for row in rows:
         content = str(row["content"])
-        folded = content.casefold()
+        folded = str(row["search_text"])
         score = sum(folded.count(token) for token in tokens)
         if score:
             ranked.append((score, str(row["filename"]), content))
