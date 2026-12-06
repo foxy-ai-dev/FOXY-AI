@@ -36,6 +36,10 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: python response_router_smoke.py
 
+      - name: Local Soroush browser-login panel smoke test
+        working-directory: FOXY_AI_BOT
+        run: python soroush_local_panel_smoke.py
+
       - name: Telegram adapter smoke test
         env:
           TELEGRAM_BOT_TOKEN: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
