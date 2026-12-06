@@ -802,8 +802,12 @@ def install_hosted_userbot(app: FastAPI) -> None:
     async def learning_prompt_get(request: Request):
         _require_admin(request)
         from storage import get_training_prompt, get_training_prompt_meta
+        prompt, meta = await asyncio.gather(
+            asyncio.to_thread(get_training_prompt),
+            asyncio.to_thread(get_training_prompt_meta),
+        )
         return JSONResponse(
-            {"prompt": get_training_prompt(), "meta": get_training_prompt_meta()},
+            {"prompt": prompt, "meta": meta},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -816,7 +820,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
         body = await request.json()
         prompt = str(body.get("prompt") or "")
         try:
-            meta = set_training_prompt(prompt)
+            meta = await asyncio.to_thread(set_training_prompt, prompt)
         except ValueError as exc:
             code = str(exc)
             detail = {
@@ -839,7 +843,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
             raise HTTPException(status_code=400, detail="تأیید پاک‌کردن معتبر نیست.")
         from storage import clear_training_prompt
         from ai_service import invalidate_training_context_cache
-        meta = clear_training_prompt()
+        meta = await asyncio.to_thread(clear_training_prompt)
         invalidate_training_context_cache()
         return {"ok": True, "message": "آموزش قبلی پاک شد.", "meta": meta}
 
@@ -847,7 +851,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
     async def learning_documents_get(request: Request):
         _require_admin(request)
         from storage import list_learning_documents
-        data = list_learning_documents()
+        data = await asyncio.to_thread(list_learning_documents)
         used = int(data.get("used_bytes", 0))
         quota = int(data.get("quota_bytes", 500 * 1024 * 1024))
         return JSONResponse({
@@ -870,7 +874,7 @@ def install_hosted_userbot(app: FastAPI) -> None:
         if len(content.encode("utf-8")) > 20 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="حجم فایل در این پنل حداکثر ۲۰ مگابایت است.")
         try:
-            result = save_learning_document(filename, content, created_by=0)
+            result = await asyncio.to_thread(save_learning_document, filename, content, created_by=0)
         except ValueError as exc:
             code = str(exc)
             detail = {
@@ -891,8 +895,124 @@ def install_hosted_userbot(app: FastAPI) -> None:
             document_id = int(body.get("id"))
         except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="شناسهٔ منبع معتبر نیست.")
-        if not delete_learning_document(document_id):
+        if not await asyncio.to_thread(delete_learning_document, document_id):
             raise HTTPException(status_code=404, detail="منبع آموزشی پیدا نشد.")
+        return {"ok": True}
+
+    @app.get("/api/foxy-userbot/diagnostics")
+    async def userbot_diagnostics(request: Request):
+        _require_admin(request)
+        from storage import list_platform_events, get_platform_event_counts
+        events, counts = await asyncio.gather(
+            asyncio.to_thread(list_platform_events, 120),
+            asyncio.to_thread(get_platform_event_counts),
+        )
+        return JSONResponse({
+            "platforms": counts,
+            "soroush": manager.status(),
+            "events": events,
+        }, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/foxy-learning/auto-suggest")
+    async def learning_auto_suggest_get(request: Request):
+        _require_admin(request)
+        from storage import is_auto_suggest_enabled
+        enabled = await asyncio.to_thread(is_auto_suggest_enabled)
+        return JSONResponse({"enabled": enabled}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/foxy-learning/auto-suggest")
+    async def learning_auto_suggest_set(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import set_auto_suggest_enabled
+        body = await request.json()
+        enabled = bool(body.get("enabled"))
+        await asyncio.to_thread(set_auto_suggest_enabled, enabled)
+        return {"ok": True, "enabled": enabled,
+                "message": "پیشنهادگیری هوشمند روشن شد؛ موارد ابتدا برای بررسی مالک ذخیره می‌شوند."
+                if enabled else "پیشنهادگیری هوشمند خاموش شد."}
+
+    @app.get("/api/foxy-learning/knowledge")
+    async def learning_knowledge_get(request: Request):
+        _require_admin(request)
+        from storage import get_shared_knowledge
+        items = await asyncio.to_thread(get_shared_knowledge, 50)
+        return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/foxy-learning/knowledge/update")
+    async def learning_knowledge_update(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import update_shared_knowledge
+        body = await request.json()
+        try:
+            item_id = int(body.get("id"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="شناسهٔ حافظه معتبر نیست.")
+        content = str(body.get("content") or "").strip()
+        try:
+            updated = await asyncio.to_thread(update_shared_knowledge, item_id, content)
+        except ValueError as exc:
+            detail = {
+                "SHARED_KNOWLEDGE_EMPTY": "متن حافظه نمی‌تواند خالی باشد.",
+                "SHARED_KNOWLEDGE_TOO_LARGE": "هر مورد حافظه حداکثر ۱۲۰۰ نویسه است.",
+            }.get(str(exc), "ویرایش حافظه ناموفق بود.")
+            raise HTTPException(status_code=400, detail=detail) from exc
+        if not updated:
+            raise HTTPException(status_code=404, detail="مورد حافظه پیدا نشد.")
+        return {"ok": True, "message": "حافظه با موفقیت ویرایش شد."}
+
+    @app.post("/api/foxy-learning/knowledge/delete")
+    async def learning_knowledge_delete(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import delete_shared_knowledge
+        body = await request.json()
+        try:
+            item_id = int(body.get("id"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="شناسهٔ حافظه معتبر نیست.")
+        deleted = await asyncio.to_thread(delete_shared_knowledge, item_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="مورد حافظه پیدا نشد.")
+        return {"ok": True}
+
+    @app.get("/api/foxy-learning/suggestions")
+    async def learning_suggestions_get(request: Request):
+        _require_admin(request)
+        from storage import get_knowledge_suggestions
+        items = await asyncio.to_thread(get_knowledge_suggestions, 50)
+        return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/foxy-learning/suggestions/approve")
+    async def learning_suggestion_approve(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import approve_knowledge_suggestion
+        body = await request.json()
+        try:
+            item_id = int(body.get("id"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="شناسهٔ پیشنهاد معتبر نیست.")
+        owner_id = int(OWNER_IDS[0]) if OWNER_IDS else 0
+        approved = await asyncio.to_thread(approve_knowledge_suggestion, item_id, owner_id)
+        if not approved:
+            raise HTTPException(status_code=404, detail="پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
+        return {"ok": True, "message": "پیشنهاد تأیید و به حافظهٔ اصلی منتقل شد."}
+
+    @app.post("/api/foxy-learning/suggestions/reject")
+    async def learning_suggestion_reject(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import reject_knowledge_suggestion
+        body = await request.json()
+        try:
+            item_id = int(body.get("id"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="شناسهٔ پیشنهاد معتبر نیست.")
+        rejected = await asyncio.to_thread(reject_knowledge_suggestion, item_id)
+        if not rejected:
+            raise HTTPException(status_code=404, detail="پیشنهاد پیدا نشد یا قبلاً بررسی شده است.")
         return {"ok": True}
 
     @asynccontextmanager
