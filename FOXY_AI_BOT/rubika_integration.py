@@ -418,6 +418,32 @@ class RubikaClient:
     async def _reply_long(self, chat_id: str, text: str, reply_to: str | None = None) -> None:
         await self.send_message(chat_id, text, reply_to)
 
+    async def _reply_prepared_with_thinking(
+        self, chat_id: str, message_id: str | None, final_text: str
+    ) -> None:
+        """Show the progress bubble for instant local replies as well as AI replies."""
+        status_id = None
+        try:
+            status_id = await self.send_message(
+                chat_id, "🧠✨ فاکسی داره فکر می‌کنه...", message_id
+            )
+        except Exception as exc:
+            logger.info("Rubika quick-reply progress message unavailable (%s)", type(exc).__name__)
+
+        if status_id:
+            await asyncio.sleep(0.45)
+            try:
+                await self.edit_message(chat_id, status_id, final_text)
+                return
+            except Exception as exc:
+                logger.info("Rubika quick-reply progress edit unavailable (%s)", type(exc).__name__)
+                try:
+                    await self.delete_message(chat_id, status_id)
+                except Exception:
+                    pass
+
+        await self._reply_long(chat_id, final_text, message_id)
+
     async def _run_ai(
         self,
         chat_id: str,
@@ -434,7 +460,7 @@ class RubikaClient:
         started = time.monotonic()
         status_id = None
         try:
-            status_id = await self.send_message(chat_id, "🤔 در حال فکر کردن...", message_id)
+            status_id = await self.send_message(chat_id, "🧠✨ فاکسی داره فکر می‌کنه...", message_id)
         except Exception as exc:
             logger.info("Rubika progress message unavailable (%s); continuing", type(exc).__name__)
         try:
@@ -1656,7 +1682,7 @@ class RubikaClient:
             if route == "ignore":
                 return
             if route == "ready" and prepared:
-                await self.send_message(chat_id, prepared, message_id)
+                await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=true")
                 return
             await self._run_ai(chat_id, sender_id, message_id, prompt, group_mode=True)
@@ -1701,7 +1727,7 @@ class RubikaClient:
             if route == "ignore":
                 return
             if route == "ready" and prepared:
-                await self.send_message(chat_id, prepared, message_id)
+                await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=false")
                 return
             await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
