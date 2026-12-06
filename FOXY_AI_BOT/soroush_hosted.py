@@ -1214,6 +1214,8 @@ def install_hosted_userbot(app: FastAPI) -> None:
             raise HTTPException(status_code=400, detail=detail) from exc
         if not updated:
             raise HTTPException(status_code=404, detail="مورد حافظه پیدا نشد.")
+        from ai_service import invalidate_training_context_cache
+        invalidate_training_context_cache()
         return {"ok": True, "message": "حافظه با موفقیت ویرایش شد."}
 
     @app.post("/api/foxy-learning/knowledge/delete")
@@ -1229,6 +1231,8 @@ def install_hosted_userbot(app: FastAPI) -> None:
         deleted = await asyncio.to_thread(delete_shared_knowledge, item_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="مورد حافظه پیدا نشد.")
+        from ai_service import invalidate_training_context_cache
+        invalidate_training_context_cache()
         return {"ok": True}
 
     @app.get("/api/foxy-learning/suggestions")
