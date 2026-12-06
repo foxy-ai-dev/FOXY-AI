@@ -272,8 +272,8 @@ jobs:
               assert exempt_removed is False
               exempt_message.delete.assert_not_awaited()
 
-              # The newly accepted owner must be able to transfer ownership only to
-              # the exact user named in the replied-to message.
+              # Group owner transfer changes only this group's owner, never the global bot owner.
+              set_group_setting(group_id, "group_owner_id", "88002")
               transfer_message = SimpleNamespace(
                   chat=chat,
                   from_user=SimpleNamespace(id=88002, is_bot=False, full_name="Owner"),
@@ -282,7 +282,6 @@ jobs:
               )
               await bc.transfer_group_owner(transfer_message)
               token = next(iter(bc._PENDING_OWNER_TRANSFERS))
-              callback_message = SimpleNamespace(edit_text=AsyncMock())
               wrong_user = SimpleNamespace(
                   chat=chat,
                   from_user=SimpleNamespace(id=88005),
@@ -291,6 +290,7 @@ jobs:
               )
               await bc.confirm_owner_transfer(wrong_user)
               assert get_owner_id() == 88002
+              assert get_group_settings(group_id)["group_owner_id"] == "88002"
               correct_user = SimpleNamespace(
                   chat=chat,
                   from_user=SimpleNamespace(id=88004),
@@ -298,7 +298,8 @@ jobs:
                   reply=AsyncMock(),
               )
               await bc.confirm_owner_transfer(correct_user)
-              assert get_owner_id() == 88004
+              assert get_owner_id() == 88002
+              assert get_group_settings(group_id)["group_owner_id"] == "88004"
 
               # Persian "rank" reports FOXY's internal role, not a platform role.
               rank_message = SimpleNamespace(
