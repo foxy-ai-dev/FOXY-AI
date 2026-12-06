@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     )
     from storage import (
         claim_release_notice, has_release_notice, init_db,
-        list_installed_group_chat_ids, mark_release_notice, set_group_setting,
+        increment_group_messages, list_installed_group_chat_ids, mark_release_notice,
     )
     from update_notifications import (
         notify_release_targets, notify_update_in_progress_targets,
@@ -116,9 +116,9 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     asyncio.run(test_failed_delivery_can_retry())
     asyncio.run(test_group_broadcast_helpers())
 
-    set_group_setting("telegram:-100401", "group_installed", 1)
-    set_group_setting("rubika:rubika-group-1", "group_installed", 1)
-    set_group_setting("-100402", "group_installed", 1)
+    increment_group_messages("telegram:-100401")
+    increment_group_messages("rubika:rubika-group-1")
+    increment_group_messages("-100402")
     assert list_installed_group_chat_ids("telegram") == ["-100401"]
     assert list_installed_group_chat_ids("rubika") == ["rubika-group-1"]
     assert list_installed_group_chat_ids("soroush") == ["-100402"]

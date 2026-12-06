@@ -511,7 +511,13 @@ def mark_release_notice(platform: str, chat_id: str, release_id: str) -> None:
 
 
 def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
-    """Return recently-known platform group IDs that explicitly installed FOXY."""
+    """Return groups that have actually produced messages after FOXY activation.
+
+    Read the group statistics table rather than the legacy
+    group_settings.group_installed flag. Some existing databases have older
+    column types or schemas, while statistics are updated only after handlers
+    pass the explicit group-install gate.
+    """
     safe_limit = max(1, min(200, int(limit)))
     if platform == "telegram":
         condition = "chat_id LIKE 'telegram:%'"
@@ -524,8 +530,8 @@ def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
     with _connect() as db:
         rows = _execute(
             db,
-            "SELECT chat_id FROM group_settings "
-            f"WHERE group_installed=1 AND {condition} ORDER BY chat_id LIMIT ?",
+            "SELECT chat_id FROM group_stats "
+            f"WHERE {condition} ORDER BY message_count DESC, chat_id LIMIT ?",
             (safe_limit,),
         ).fetchall()
     result = []
