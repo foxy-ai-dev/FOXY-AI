@@ -1195,8 +1195,6 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
 
         route, prepared = route_message(prompt)
-        if route == "ignore":
-            return
         if route == "ready" and prepared:
             await _reply_prepared_with_thinking(message, prepared)
             logger.info("Telegram fast reply selected: mode=prepared group=true")
