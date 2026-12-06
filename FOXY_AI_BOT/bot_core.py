@@ -311,20 +311,36 @@ def _group_message_lock_reason(message: Any, settings: dict, text: str) -> str |
 
 
 async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str) -> bool:
-    """Delete a message when a configured soft lock/filter matches; never claim native bans."""
+    """Apply group locks; Soroush fallback is a persistent account-local soft ban."""
     user_id = _uid(message)
     chat_id = _chat_id(message)
     if user_id is None or _is_group_privileged(chat_id, user_id) or _is_group_exempt(chat_id, user_id):
         return False
 
     soft_muted = _group_user_list(settings, "soft_muted_users")
+    soft_mutes = _load_json_setting(settings, "soft_mutes", dict)
+    expiry = soft_mutes.get(str(user_id))
+    if expiry is not None:
+        try:
+            active_mute = float(expiry) > time.time()
+        except (TypeError, ValueError):
+            active_mute = False
+        if not active_mute:
+            soft_mutes.pop(str(user_id), None)
+            _save_json_setting(chat_id, "soft_mutes", soft_mutes)
+        else:
+            soft_muted.add(user_id)
+
     if user_id in soft_muted:
-        reason = "سکوت داخلی"
+        reason = "soft_ban"
     else:
         reason = _group_message_lock_reason(message, settings, text)
 
-    if reason is None and (settings.get("antilink") or settings.get("link_warn")) and _LINK_RE.search(text or ""):
-        reason = "link"
+    has_link = bool(_LINK_RE.search(text or ""))
+    if reason is None and settings.get("antilink") and has_link:
+        reason = "antilink"
+    elif reason is None and settings.get("link_warn") and has_link:
+        reason = "link_warning"
 
     if reason is None and settings.get("antispam"):
         key = (chat_id, user_id)
@@ -363,15 +379,37 @@ async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str
         await message.delete()
     except Exception as exc:
         logger.warning(
-            "Soroush soft moderation could not delete message: category=%s error_type=%s",
+            "Soroush moderation delete failed: category=%s error_type=%s",
             reason, type(exc).__name__,
         )
         return True
 
-    if reason == "link" and bool(settings.get("link_warn")):
+    # Per-type locks, anti-link, and hang-code trigger an account-local soft
+    # ban. The Soroush adapter does not claim that a native platform ban ran.
+    auto_soft_ban = (
+        reason in _LOCK_LABELS and reason != "all"
+    ) or reason in {"antilink", "hang_code"}
+    if auto_soft_ban and reason != "soft_ban":
+        soft_muted.add(user_id)
+        _save_json_setting(chat_id, "soft_muted_users", sorted(soft_muted))
+        try:
+            await bot.send_message(
+                chat_id,
+                "⛔ پیام با قفل یا فیلتر امنیتی گروه مطابقت داشت؛ پیام حذف و محرومیت داخلی FOXY فعال شد. "
+                "برای رفع آن، مدیر مجاز می‌تواند «آن بن» را روی پیام کاربر بفرست.",
+            )
+        except Exception:
+            pass
+    elif reason == "link_warning":
         try:
             count = add_warning(chat_id, user_id)
-            await bot.send_message(chat_id, f"⚠️ پیام حاوی لینک حذف شد؛ اخطار ثبت شد ({count}/{WARNING_LIMIT}).")
+            if count >= WARNING_LIMIT:
+                soft_mutes[str(user_id)] = int(time.time()) + 24 * 60 * 60
+                _save_json_setting(chat_id, "soft_mutes", soft_mutes)
+                notice = f"⛔ اخطار لینک به حد {WARNING_LIMIT} رسید؛ سکوت داخلی ۲۴ ساعته فعال شد."
+            else:
+                notice = f"⚠️ پیام لینک‌دار حذف شد و اخطار ثبت شد ({count}/{WARNING_LIMIT})."
+            await bot.send_message(chat_id, notice)
         except Exception:
             logger.exception("Could not record warning for locked link")
     elif reason == "spam":
@@ -386,9 +424,9 @@ async def _enforce_soroush_group_filters(message: Any, settings: dict, text: str
             pass
 
     try:
-        log_action(chat_id, None, user_id, f"soft-lock:{reason}", "پیام بر اساس تنظیمات مدیریت حذف شد")
+        log_action(chat_id, None, user_id, f"soft-lock:{reason}", "پیام طبق تنظیمات گروه حذف شد")
     except Exception:
-        logger.exception("Could not log Soroush soft moderation action")
+        logger.exception("Could not log Soroush moderation action")
     return True
 
 
