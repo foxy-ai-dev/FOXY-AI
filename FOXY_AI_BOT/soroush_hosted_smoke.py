@@ -7,58 +7,69 @@ root = Path(__file__).resolve().parent
 hosted = (root / "soroush_hosted.py").read_text(encoding="utf-8")
 web = (root / "web_app.py").read_text(encoding="utf-8")
 soroush = (root / "soroush_userbot.py").read_text(encoding="utf-8")
+core = (root / "bot_core.py").read_text(encoding="utf-8")
 telegram = (root / "telegram_integration.py").read_text(encoding="utf-8")
 rubika = (root / "rubika_integration.py").read_text(encoding="utf-8")
 requirements = (root / "requirements.txt").read_text(encoding="utf-8")
+settings = (root / "settings.py").read_text(encoding="utf-8")
 
-ast.parse(hosted, filename="soroush_hosted.py")
-ast.parse(web, filename="web_app.py")
-ast.parse(soroush, filename="soroush_userbot.py")
-ast.parse(telegram, filename="telegram_integration.py")
-ast.parse(rubika, filename="rubika_integration.py")
+for filename, source in (
+    ("soroush_hosted.py", hosted), ("web_app.py", web),
+    ("soroush_userbot.py", soroush), ("bot_core.py", core),
+    ("telegram_integration.py", telegram), ("rubika_integration.py", rubika),
+):
+    ast.parse(source, filename=filename)
 
 for item in (
-    "FOXY_USERBOT_ADMIN_PASSWORD",
-    "FOXY_USERBOT_SESSION_KEY",
-    "Fernet",
-    "foxy_soroush_userbot_session",
-    "secure=True",
-    "httponly=True",
-    'samesite="strict"',
-    "require_origin=True",
-    "PRAGMA integrity_check",
+    "FOXY_USERBOT_ADMIN_PASSWORD", "FOXY_USERBOT_SESSION_KEY", "Fernet",
+    "foxy_soroush_userbot_session", "secure=True", "httponly=True",
+    'samesite="strict"', "require_origin=True", "PRAGMA integrity_check",
     "max_attempts=5",
 ):
     assert item in hosted, f"Missing required security feature: {item}"
 
 for route in (
-    "/soroush-login",
-    "/api/foxy-userbot/admin",
-    "/api/foxy-userbot/status",
-    "/api/foxy-userbot/login/start",
-    "/api/foxy-userbot/login/code",
+    "/soroush-login", "/api/foxy-userbot/admin", "/api/foxy-userbot/status",
+    "/api/foxy-userbot/login/start", "/api/foxy-userbot/login/code",
     "/api/foxy-userbot/login/password",
 ):
     assert route in hosted, f"Missing route: {route}"
 
 assert "install_hosted_userbot(app)" in web
-assert "hosted_userbot_manager.is_active()" in web
+assert "hosted_userbot_manager.status()" in web
+assert "_remove_legacy_soroush_webhook" in web
+assert '@app.post("/hook/{secret}")' not in web
+assert "_dispatch_soroush_update" not in web
+assert "from bot_core import bot" not in web
+assert "BOT_TOKEN" not in settings
+assert "BOT_MODE" not in settings and "WEBHOOK_SECRET" not in settings
+
+for item in (
+    "import bot_core as core", "core.bot = _SoroushBotBridge",
+    "await core.catch_all(message)", "class _SoroushMessage",
+    "class _SoroushBotBridge",
+):
+    assert item in soroush, f"Missing UserBot feature bridge: {item}"
+
+for item in (
+    "async def _dispatch_persian_menu", "async def answer_foxy_game_text",
+    "async def confirm_owner_transfer", "async def owner_panel",
+    "async def admin_panel", "async def report_message",
+    "async def groupstats", "🤔 در حال فکر کردن...",
+):
+    assert item in core, f"Missing shared FOXY feature: {item}"
+
+assert "Button." not in core and "reply_markup=" not in core
 assert "spluslib==2.1.0" in requirements
 assert "cryptography>=41.0" in requirements
 
-# Every messenger must use the same AI engine and the same prepared/think/ignore
-# routing. Keep the visible "thinking" status consistent across all adapters.
-for name, source in (
-    ("Soroush", soroush),
-    ("Telegram", telegram),
-    ("Rubika", rubika),
-):
+for name, source in (("Telegram", telegram), ("Rubika", rubika)):
     assert "route_message(" in source, f"{name} adapter is missing the shared response router"
     assert "ai_answer(" in source, f"{name} adapter is missing the shared AI service"
     assert "🤔 در حال فکر کردن..." in source, f"{name} adapter is missing the thinking status"
 
-assert "await status_message.edit(answer[:MAX_REPLY_LENGTH])" in soroush
 assert "status_message.edit_text(final_text[:3900]" in telegram
 assert "await self.edit_message(chat_id, status_id, first_chunk)" in rubika
 
-print("Hosted UserBot security and cross-messenger AI checks passed.")
+print("Soroush UserBot feature bridge and legacy webhook removal checks passed.")
+print("Telegram/Rubika Bot API adapters remain enabled.")

@@ -12,7 +12,6 @@ def _ids(name: str) -> set[int]:
     return result
 
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 RUBIKA_BOT_TOKEN = os.getenv("RUBIKA_BOT_TOKEN", "").strip()
 RUBIKA_WEBHOOK_SECRET = os.getenv("RUBIKA_WEBHOOK_SECRET", "").strip()
@@ -42,9 +41,7 @@ ANTISPAM_WINDOW_SECONDS = max(3, int(os.getenv("ANTISPAM_WINDOW_SECONDS", "8")))
 ANTISPAM_MAX_MESSAGES = max(3, int(os.getenv("ANTISPAM_MAX_MESSAGES", "5")))
 WARNING_LIMIT = max(2, int(os.getenv("WARNING_LIMIT", "3")))
 
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 RENDER_EXTERNAL_URL = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
-BOT_MODE = os.getenv("BOT_MODE", "polling").strip().lower()
 
 SYSTEM_PROMPT = """تو FOXY AI هستی؛ یک دستیار فارسی‌زبان دوستانه، شوخ‌طبع و دقیق در پیام‌رسان‌های روبیکا، سروش‌پلاس و تلگرام.
 پاسخ‌ها را روشن، محترمانه و متناسب با سن نوجوانان بنویس. شوخی‌ها تمیز و بدون تحقیر افراد باشند.

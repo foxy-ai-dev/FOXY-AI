@@ -8,11 +8,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from telegram import BotCommand, Update
 from settings import (
-    BOT_MODE, BOT_TOKEN, RENDER_EXTERNAL_URL, WEBHOOK_SECRET,
+    RENDER_EXTERNAL_URL,
     TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
     RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET,
 )
-from bot_core import bot
 from telegram_integration import telegram_application
 from rubika_integration import RubikaClient
 from soroush_hosted import manager as hosted_userbot_manager, install_hosted_userbot
@@ -23,7 +22,7 @@ class _SecretRedactionFilter(logging.Filter):
     def filter(self, record):
         try:
             message = record.getMessage()
-            for key in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET", "RUBIKA_BOT_TOKEN", "RUBIKA_WEBHOOK_SECRET"):
+            for key in ("BOT_TOKEN", "FOXY_USERBOT_ADMIN_PASSWORD", "FOXY_USERBOT_SESSION_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "RUBIKA_BOT_TOKEN", "RUBIKA_WEBHOOK_SECRET"):
                 secret = os.environ.get(key)
                 if secret:
                     message = message.replace(secret, "[REDACTED]")
@@ -41,30 +40,35 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger("foxy_ai.web")
 
-# Soroush group AI responses can take longer than a webhook request timeout.
-# Keep strong references to background tasks and acknowledge webhooks quickly.
-_SOROUSH_UPDATE_TASKS: set[asyncio.Task] = set()
+# Soroush is handled only by the authenticated personal-account UserBot.
+# BOT_TOKEN is read temporarily only to unregister the obsolete legacy webhook.
 _RUBIKA_UPDATE_TASKS: set[asyncio.Task] = set()
 _rubika_client: RubikaClient | None = None
 
 
-async def _dispatch_soroush_update(update: dict, update_id: object) -> None:
-    if hosted_userbot_manager.is_active():
-        logger.info("Soroush Bot API update ignored because hosted UserBot is active: update_id=%s", update_id)
+async def _remove_legacy_soroush_webhook() -> None:
+    legacy_token = os.getenv("BOT_TOKEN", "").strip()
+    if not legacy_token:
         return
+    legacy_bot = None
     try:
-        await bot.process_update(update)
-        logger.info("Soroush update dispatched: update_id=%s", update_id)
+        from attapy import Robot
+
+        legacy_bot = Robot(legacy_token, timeout=15)
+        removed = await legacy_bot.delete_webhook(drop_pending_updates=True)
+        try:
+            await legacy_bot.delete_my_commands()
+        except Exception:
+            pass
+        logger.info("Legacy Soroush Bot API webhook deactivation attempted: success=%s", bool(removed))
     except Exception as exc:
-        logger.exception(
-            "Soroush update dispatch failed: update_id=%s error_type=%s",
-            update_id, type(exc).__name__,
-        )
-
-
-def _track_soroush_task(task: asyncio.Task) -> None:
-    _SOROUSH_UPDATE_TASKS.add(task)
-    task.add_done_callback(_SOROUSH_UPDATE_TASKS.discard)
+        logger.warning("Legacy Soroush Bot API webhook deactivation failed (%s)", type(exc).__name__)
+    finally:
+        if legacy_bot is not None:
+            try:
+                await legacy_bot.close()
+            except Exception:
+                pass
 
 
 async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
@@ -88,26 +92,10 @@ async def lifespan(app: FastAPI):
     telegram_initialized = False
     telegram_started = False
     try:
-        if not BOT_TOKEN:
-            raise RuntimeError("BOT_TOKEN is missing")
-        if BOT_MODE != "webhook":
-            raise RuntimeError("For Render Web Service set BOT_MODE=webhook. For local polling run: python bot.py")
-        if len(WEBHOOK_SECRET) < 24:
-            raise RuntimeError("WEBHOOK_SECRET must be at least 24 characters")
-        if not RENDER_EXTERNAL_URL.startswith("https://"):
+        await _remove_legacy_soroush_webhook()
+        if (TELEGRAM_BOT_TOKEN or RUBIKA_BOT_TOKEN) and not RENDER_EXTERNAL_URL.startswith("https://"):
             raise RuntimeError("RENDER_EXTERNAL_URL must be the public HTTPS service URL")
-
-        me = await bot.get_me()
-        try:
-            # Soroush users now use the Persian reply keyboard and inline buttons.
-            # Clear the legacy slash-command picker without deleting command handlers.
-            await bot.delete_my_commands()
-            logger.info("Soroush slash-command menu cleared; Persian menu is active")
-        except Exception as exc:
-            logger.warning("Could not clear legacy Soroush command menu: %s", type(exc).__name__)
-        webhook_url = f"{RENDER_EXTERNAL_URL}/hook/{WEBHOOK_SECRET}"
-        await bot.set_webhook(webhook_url, drop_pending_updates=False)
-        logger.info("FOXY AI Soroush webhook active. Bot identity verified: %s", bool(me))
+        logger.info("FOXY Soroush uses only the authenticated personal-account UserBot; legacy Bot API route disabled")
 
         if TELEGRAM_BOT_TOKEN:
             try:
@@ -146,7 +134,7 @@ async def lifespan(app: FastAPI):
                     logger.warning("Telegram bot identity details unavailable (%s)", type(exc).__name__)
 
                 # Registering the optional command menu must never take down
-                # the Soroush webhook if Telegram's API is temporarily slow.
+                # the Soroush UserBot panel if Telegram's API is temporarily slow.
                 try:
                     await telegram_application.bot.set_my_commands([
                         BotCommand("start", "شروع ربات"),
@@ -239,7 +227,7 @@ async def lifespan(app: FastAPI):
                 # Telegram is an optional adapter. Keep the Soroush service
                 # online when Telegram API calls time out or are unavailable.
                 logger.warning(
-                    "Telegram startup did not complete (%s); Soroush remains available",
+                    "Telegram startup did not complete (%s); Soroush UserBot remains available",
                     type(exc).__name__,
                 )
 
@@ -276,10 +264,7 @@ async def lifespan(app: FastAPI):
                 await telegram_application.shutdown()
             except Exception as exc:
                 logger.warning("Telegram application shutdown failed: %r", exc)
-        try:
-            await bot.close()
-        except Exception:
-            pass
+
 
 
 app = FastAPI(
@@ -306,42 +291,8 @@ async def health():
         "service": "FOXY AI",
         "telegram_enabled": bool(TELEGRAM_BOT_TOKEN),
         "rubika_enabled": _rubika_client is not None,
+        "soroush_userbot": hosted_userbot_manager.status(),
     }
-
-
-@app.post("/hook/{secret}")
-async def webhook(secret: str, request: Request):
-    if secret != WEBHOOK_SECRET:
-        raise HTTPException(status_code=404, detail="Not found")
-    try:
-        update = await request.json()
-        if not isinstance(update, dict):
-            raise HTTPException(status_code=400, detail="Invalid update payload")
-
-        incoming = update.get("message") or update.get("edited_message") or {}
-        incoming_chat = incoming.get("chat") or {}
-        update_id = update.get("update_id")
-        chat_type = incoming_chat.get("type", "unknown")
-        logger.info(
-            "Soroush update received: update_id=%s chat_type=%s has_text=%s has_caption=%s",
-            update_id, chat_type, bool(incoming.get("text")), bool(incoming.get("caption")),
-        )
-
-        # Acknowledge the platform immediately. AI generation and message
-        # delivery continue in the background so slow providers cannot cause
-        # webhook timeouts/502 responses.
-        task = asyncio.create_task(
-            _dispatch_soroush_update(update, update_id),
-            name=f"soroush-update-{update_id}",
-        )
-        _track_soroush_task(task)
-        logger.info("Soroush update queued: update_id=%s", update_id)
-        return {"ok": True, "queued": True}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Webhook processing failed: %r", exc)
-        raise HTTPException(status_code=500, detail="Update processing failed") from exc
 
 
 @app.post("/rubika/hook/{secret}")

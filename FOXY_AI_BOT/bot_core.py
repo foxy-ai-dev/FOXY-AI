@@ -10,11 +10,10 @@ import httpx
 from collections import defaultdict, deque
 from typing import Any
 
-from attapy import Robot, Button
 from ai_service import answer as ai_answer
 from jokes import get_joke
 from search_service import search as web_search
-from settings import BOT_TOKEN, OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
+from settings import OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import (
     new_game as new_foxy_game,
     start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game,
@@ -38,14 +37,28 @@ from storage import (
     claim_group_install, is_group_manager, set_group_admin,
 )
 
-if not BOT_TOKEN:
-    raise RuntimeError("BOT_TOKEN تنظیم نشده است. آن را در Environment Variables قرار بده.")
+class _FeatureRegistry:
+    """Feature decorators only; Soroush I/O is injected by the personal UserBot."""
+    @staticmethod
+    def on_message(*args, **kwargs):
+        return lambda handler: handler
+    @staticmethod
+    def on_callback_query(*args, **kwargs):
+        return lambda handler: handler
+    async def send_message(self, *args, **kwargs):
+        raise RuntimeError("Soroush messages must use the personal-account UserBot")
+    async def delete_message(self, *args, **kwargs):
+        return False
+    async def edit_message_text(self, *args, **kwargs):
+        return False
+    async def get_me(self):
+        return {}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("foxy_ai")
 init_db()
 logger.info("FOXY AI storage backend: %s", get_storage_backend())
-bot = Robot(BOT_TOKEN, timeout=45)
+bot = _FeatureRegistry()
 
 _recent: dict[tuple[str, int], deque[float]] = defaultdict(deque)
 _recent_texts: dict[tuple[str, int], deque[tuple[float, str]]] = defaultdict(deque)
@@ -62,17 +75,9 @@ UPDATE_CHANNELS_TEXT = (
     "فضای گفت‌وگو: https://splus.ir/FOXYAI_Chat\n\n"
     "برای استفاده از ربات، نیازی به عضویت در هیچ کانالی نیست. 🦊"
 )
-UPDATE_CHANNELS_KEYBOARD = Button.inline_markup([
-    [Button.inline(UPDATE_CHANNELS[0][0], url=UPDATE_CHANNELS[0][1])],
-    [Button.inline(UPDATE_CHANNELS[1][0], url=UPDATE_CHANNELS[1][1])],
-])
-MAIN_MENU_KEYBOARD = Button.keyboard_markup([
-    [Button.keyboard("راهنما"), Button.keyboard("کانال‌ها")],
-    [Button.keyboard("بازی فاکسی"), Button.keyboard("چالش")],
-    [Button.keyboard("پرسش از فاکسی"), Button.keyboard("جستجو")],
-    [Button.keyboard("پژوهش"), Button.keyboard("شوخی")],
-    [Button.keyboard("شناسه من"), Button.keyboard("یادداشت‌ها")],
-], resize_keyboard=True, one_time_keyboard=False, input_field_placeholder="یک گزینه را انتخاب کن")
+# Personal-account UserBot has no Bot API reply keyboard.
+UPDATE_CHANNELS_KEYBOARD = None
+MAIN_MENU_KEYBOARD = None
 
 _FOXY_GAME_SESSIONS: dict[tuple[str, int], dict] = {}
 
@@ -113,7 +118,7 @@ async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int)
     started_at = time.monotonic()
     status_message = None
     try:
-        status_message = await message.reply("🤔 پیام رسید؛ دارم پاسخ را آماده می‌کنم...")
+        status_message = await message.reply("🤔 در حال فکر کردن...")
     except Exception as exc:
         logger.warning("Could not send group thinking status: %r", exc)
     try:
@@ -581,16 +586,15 @@ async def start(message):
             "پیشنهاد آموزشی را هم می‌توانی با گزینهٔ «پیشنهاد دانش» ثبت کنی."
         )
     await message.reply(
-        f"{text}\n\nنسخه تلگرام FOXY AI: https://t.me/foxyai_1bot\n\n{UPDATE_CHANNELS_TEXT}",
-        reply_markup=UPDATE_CHANNELS_KEYBOARD,
+        f"{text}\n\nنسخه تلگرام FOXY AI: https://t.me/foxyai_1bot\n\n{UPDATE_CHANNELS_TEXT}"
     )
-    await message.reply("🎛 منوی فارسی FOXY؛ بدون نیاز به دستورهای اسلش:", reply_markup=MAIN_MENU_KEYBOARD)
+    await message.reply("برای فهرست فرمان‌ها «راهنما» را بنویس. فرمان‌های فارسی بدون اسلش هم پذیرفته می‌شوند.")
 
 
 @bot.on_message(commands=["channels", "updates"])
 async def channels_command(message):
-    await message.reply(UPDATE_CHANNELS_TEXT, reply_markup=UPDATE_CHANNELS_KEYBOARD)
-    await message.reply("از منوی فارسی هم می‌توانی بقیه قابلیت‌ها را اجرا کنی:", reply_markup=MAIN_MENU_KEYBOARD)
+    await message.reply(UPDATE_CHANNELS_TEXT)
+    await message.reply("برای اجرای قابلیت‌ها، فرمان فارسی آن‌ها را مستقیم در گفتگو بنویس.")
 
 
 @bot.on_message(commands=["telegram"])
@@ -601,11 +605,6 @@ async def telegram_link(message):
 @bot.on_message(commands=["verify"])
 async def verify_access(message):
     await message.reply("✅ عضویت اجباری از FOXY حذف شده است؛ بدون عضویت در هیچ کانالی می‌توانی از ربات استفاده کنی.")
-
-
-@bot.on_callback_query(data="access:verify")
-async def verify_access_callback(callback):
-    await callback.answer("عضویت اجباری حذف شده است؛ استفاده از FOXY برای همه آزاد است.", show_alert=True)
 
 
 @bot.on_message(commands=["myid"])
@@ -623,7 +622,7 @@ async def help_command(message):
     await message.reply(
         "🦊 راهنمای FOXY AI\n\n"
         "عمومی:\n"
-        "🎛 منوی فارسی FOXY\n\n"
+        "فرمان‌های فارسی را مستقیم بنویس؛ نیازی به دکمه یا اسلش نیست.\n\n"
         "🎮 بازی فاکسی — بازی سه‌مرحله‌ای معما\n"
         "🧩 چالش روز — معمای گروهی، پاسخ و جدول امتیازها\n"
         "📊 نظرسنجی: /poll سؤال | گزینه اول | گزینه دوم\n"
@@ -1334,18 +1333,9 @@ def _foxy_game_key(chat_id: str, user_id: int) -> tuple[str, int]:
     return (str(chat_id), int(user_id))
 
 
-def _foxy_game_markup(user_id: int, round_index: int, question: dict):
-    options = question["options"]
-    return Button.inline_markup([
-        [
-            Button.inline(options[index], f"foxyquiz:answer:{user_id}:{round_index}:{index}")
-            for index in range(2)
-        ],
-        [
-            Button.inline(options[index], f"foxyquiz:answer:{user_id}:{round_index}:{index}")
-            for index in range(2, 4)
-        ],
-    ])
+def _foxy_question_text(question: dict, round_index: int) -> str:
+    choices = "\n".join(f"{index + 1}. {choice}" for index, choice in enumerate(question["options"]))
+    return f"مرحلهٔ {round_index + 1} از ۳\n{question['question']}\n\n{choices}\n\nپاسخ را فقط با شمارهٔ گزینه بفرست."
 
 
 async def _start_foxy_game(message, user_id: int | None = None):
@@ -1356,12 +1346,10 @@ async def _start_foxy_game(message, user_id: int | None = None):
     game = new_foxy_game()
     key = _foxy_game_key(_chat_id(message), user_id)
     _FOXY_GAME_SESSIONS[key] = game
-    question = game["questions"][0]
     await message.reply(
         "🎮 چالش سه‌مرحله‌ای فاکسی\n"
         "سه معما، هرکدام چهار گزینه. برای هر پاسخ درست یک امتیاز می‌گیری.\n\n"
-        f"مرحلهٔ ۱ از ۳\n{question['question']}",
-        reply_markup=_foxy_game_markup(user_id, 0, question),
+        + _foxy_question_text(game["questions"][0], 0)
     )
 
 
@@ -1370,89 +1358,49 @@ async def foxy_game_command(message):
     await _start_foxy_game(message)
 
 
-@bot.on_callback_query(data="foxyquiz:*")
-async def foxy_game_callback(callback):
-    user = getattr(callback, "from_user", None)
-    user_id = int(getattr(user, "id", 0) or 0)
-    message = getattr(callback, "message", None)
-    if user_id <= 0 or message is None:
-        await callback.answer("اطلاعات بازی کامل نیست.", show_alert=True)
-        return
-
-    parts = str(getattr(callback, "data", "") or "").split(":")
-    if len(parts) < 3 or parts[0] != "foxyquiz":
-        await callback.answer("این دکمه معتبر نیست.", show_alert=True)
-        return
-
-    if parts[1] == "restart":
-        if int(parts[2]) != user_id:
-            await callback.answer("این بازی برای شخص دیگری ساخته شده است.", show_alert=True)
-            return
-        await callback.answer("بازی تازه شروع شد!")
-        await _start_foxy_game(message, user_id)
-        return
-
-    if len(parts) != 5 or parts[1] != "answer":
-        await callback.answer("این مرحله معتبر نیست.", show_alert=True)
-        return
-
-    try:
-        owner_id, round_index, choice = map(int, parts[2:])
-    except ValueError:
-        await callback.answer("اطلاعات این مرحله معتبر نیست.", show_alert=True)
-        return
-    if owner_id != user_id:
-        await callback.answer("این بازی برای شخص دیگری است؛ از منوی فارسی بازی خودت را شروع کن.", show_alert=True)
-        return
-
-    key = _foxy_game_key(str(getattr(getattr(message, "chat", None), "id", "")), user_id)
+async def answer_foxy_game_text(message, raw_text: str) -> bool:
+    """Handle quiz choices as plain text; no callback buttons are required."""
+    user_id = _uid(message)
+    if user_id is None:
+        return False
+    key = _foxy_game_key(_chat_id(message), user_id)
     game = _FOXY_GAME_SESSIONS.get(key)
-    if not game or int(game.get("round", -1)) != round_index:
-        await callback.answer("این مرحله تمام شده یا منقضی شده است. یک بازی تازه شروع کن.", show_alert=True)
-        return
-
+    if not game:
+        return False
+    normalized = _normalize_menu_text(raw_text).translate(
+        str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
+    )
+    match = re.fullmatch(r"(?:گزینه\s*|جواب\s*|پاسخ\s*)?([1-4])", normalized)
+    if not match:
+        return False
+    round_index = int(game.get("round", -1))
+    if round_index not in range(3):
+        _FOXY_GAME_SESSIONS.pop(key, None)
+        return False
+    choice = int(match.group(1)) - 1
     question = game["questions"][round_index]
-    if choice not in range(len(question["options"])):
-        await callback.answer("گزینه معتبر نیست.", show_alert=True)
-        return
-
     correct = choice == int(question["answer"])
     if correct:
         game["score"] += 1
-    explanation = question["explanation"]
     game["round"] += 1
-    await callback.answer("✅ درست بود!" if correct else "پاسخ درست را ببین!")
-
+    feedback = ("✅ درست بود! " if correct else "❌ پاسخ درست نبود. ") + str(question["explanation"])
     if game["round"] >= 3:
         score = int(game["score"])
         _FOXY_GAME_SESSIONS.pop(key, None)
-        if score == 3:
-            grade = "🏆 نابغهٔ فاکسی!"
-        elif score == 2:
-            grade = "🌟 عالی بود!"
-        elif score == 1:
-            grade = "🦊 خوب شروع کردی!"
-        else:
-            grade = "💡 دفعهٔ بعد بهتر می‌زنی!"
-        restart = Button.inline_markup([[
-            Button.inline("🔁 بازی دوباره", f"foxyquiz:restart:{user_id}")
-        ]])
-        await message.edit_text(
-            f"{'✅ آفرین!' if correct else '❌ این یکی درست نبود.'} {explanation}\n\n"
-            f"🏁 پایان چالش! امتیاز تو: {score} از ۳\n{grade}",
-            reply_markup=restart,
+        grade = (
+            "🏆 نابغهٔ فاکسی!" if score == 3 else
+            "🌟 عالی بود!" if score == 2 else
+            "🦊 خوب شروع کردی!" if score == 1 else
+            "💡 دفعهٔ بعد بهتر می‌زنی!"
         )
-        return
-
+        await message.reply(
+            f"{feedback}\n\n🏁 پایان چالش! امتیاز تو: {score} از ۳\n{grade}\n"
+            "برای بازی دوباره بنویس «بازی فاکسی»."
+        )
+        return True
     next_index = int(game["round"])
-    next_question = game["questions"][next_index]
-    await message.edit_text(
-        f"{'✅ درست بود!' if correct else '❌ درستش این بود.'} {explanation}\n\n"
-        f"مرحلهٔ {next_index + 1} از ۳\n{next_question['question']}",
-        reply_markup=_foxy_game_markup(user_id, next_index, next_question),
-    )
-
-
+    await message.reply(feedback + "\n\n" + _foxy_question_text(game["questions"][next_index], next_index))
+    return True
 
 
 class _LocalizedMessageProxy:
@@ -1776,7 +1724,7 @@ async def show_group_locks(message) -> None:
 
 
 async def transfer_group_owner(message) -> None:
-    """Start a two-person, expiring confirmation for global FOXY ownership transfer."""
+    """Start an expiring ownership transfer confirmed with a text token."""
     current_owner = _uid(message)
     if current_owner is None or not _is_owner(current_owner):
         await message.reply("فقط مالک اصلی FOXY می‌تواند انتقال مالکیت را شروع کند.")
@@ -1787,47 +1735,36 @@ async def transfer_group_owner(message) -> None:
         return
     token = secrets.token_urlsafe(7).replace("-", "").replace("_", "")[:10]
     _PENDING_OWNER_TRANSFERS[token] = (int(current_owner), int(target_id), time.monotonic() + 300)
-    buttons = Button.inline_markup([[
-        Button.inline("✅ قبول انتقال مالکیت", f"ownertransfer:{token}")
-    ]])
     await message.reply(
-        f"درخواست انتقال مالکیت برای شناسهٔ {target_id} ساخته شد. "
-        "انتقال فقط وقتی انجام می‌شود که همان کاربر دکمهٔ زیر را بزند؛ این درخواست ۵ دقیقه اعتبار دارد.",
-        reply_markup=buttons,
+        f"درخواست انتقال مالکیت برای شناسهٔ {target_id} ساخته شد.\n"
+        f"برای تأیید، همان حساب مقصد باید این عبارت را بفرستد:\n"
+        f"تأیید انتقال مالکیت {token}\n"
+        "این کد پس از ۵ دقیقه منقضی می‌شود."
     )
 
 
-@bot.on_callback_query(data="ownertransfer:*")
-async def owner_transfer_callback(callback):
-    user = getattr(callback, "from_user", None)
-    user_id = getattr(user, "id", None) if user else None
-    data = str(getattr(callback, "data", "") or "")
-    token = data.split(":", 1)[1] if ":" in data else ""
+async def confirm_owner_transfer(message) -> None:
+    actor_id = _uid(message)
+    raw_args = _args(message).strip()
+    token = raw_args.split(maxsplit=1)[0] if raw_args else ""
     pending = _PENDING_OWNER_TRANSFERS.get(token)
     if not pending:
-        await callback.answer("درخواست انتقال منقضی یا نامعتبر است.", show_alert=True)
+        await message.reply("درخواست انتقال منقضی یا نامعتبر است.")
         return
     old_owner, new_owner, expires_at = pending
     if time.monotonic() > expires_at:
         _PENDING_OWNER_TRANSFERS.pop(token, None)
-        await callback.answer("مهلت این درخواست تمام شده است.", show_alert=True)
+        await message.reply("مهلت این درخواست تمام شده است.")
         return
-    if user_id is None or int(user_id) != new_owner:
-        await callback.answer("فقط حسابی که مالک فعلی انتخاب کرده می‌تواند این انتقال را بپذیرد.", show_alert=True)
+    if actor_id is None or int(actor_id) != new_owner:
+        await message.reply("فقط حسابی که مالک فعلی انتخاب کرده می‌تواند این انتقال را بپذیرد.")
         return
     if not transfer_owner(old_owner, new_owner):
         _PENDING_OWNER_TRANSFERS.pop(token, None)
-        await callback.answer("مالکیت تغییر نکرد؛ مالک فعلی دیگر معتبر نیست.", show_alert=True)
+        await message.reply("مالکیت تغییر نکرد؛ مالک فعلی دیگر معتبر نیست.")
         return
     _PENDING_OWNER_TRANSFERS.pop(token, None)
-    await callback.answer("مالکیت FOXY منتقل شد.")
-    try:
-        await callback.message.edit_text(
-            f"👑 انتقال مالکیت تأیید شد. مالک جدید FOXY AI با شناسهٔ {new_owner} است."
-        )
-    except Exception:
-        pass
-    logger.info("FOXY ownership transferred after target acceptance")
+    await message.reply(f"👑 انتقال مالکیت تأیید شد. مالک جدید FOXY AI با شناسهٔ {new_owner} است.")
 
 
 async def generate_ai_feature(message, instruction: str) -> None:
@@ -2003,8 +1940,62 @@ async def hadith_feature(message) -> None:
 
 
 async def _dispatch_persian_menu(message, raw_text: str) -> bool:
-    """Route visible Persian menu labels to the existing, permission-checked handlers."""
-    text = _normalize_menu_text(raw_text)
+    """Route old slash commands and Persian labels to the same guarded handlers."""
+    raw = str(raw_text or "").strip()
+    if raw.startswith("/"):
+        parts = raw.split(maxsplit=1)
+        command = parts[0].split("@", 1)[0].casefold()
+        args = parts[1] if len(parts) > 1 else ""
+        proxy = _LocalizedMessageProxy(message, args)
+        slash_handlers = {
+            "/start": start, "/channels": channels_command, "/updates": channels_command,
+            "/telegram": telegram_link, "/verify": verify_access, "/myid": myid,
+            "/help": help_command, "/commands": help_command, "/about": about,
+            "/dbstatus": db_status, "/joke": joke, "/poll": poll_command,
+            "/vote": vote_command, "/pollresults": poll_results_command,
+            "/pollclose": poll_close_command, "/profile": profile_command,
+            "/idea": idea_command, "/ideas": ideas_command, "/ideadone": idea_done_command,
+            "/challenge": challenge_command, "/ask": ask, "/ai": ask,
+            "/search": search_command, "/research": research_command,
+            "/remember": remember, "/memory": memory, "/forget": forget,
+            "/clearhistory": clearhistory, "/ownerpanel": owner_panel,
+            "/teachprompt": teach_prompt, "/showprompt": show_training_prompt,
+            "/teach": teach, "/knowledge": knowledge, "/unlearn": unlearn,
+            "/suggest": suggest, "/suggestions": suggestions, "/approve": approve_suggestion,
+            "/reject": reject_suggestion, "/admin": admin_panel, "/grouphelp": admin_panel,
+            "/antilink": antilink, "/antispam": antispam, "/antirepeat": antirepeat,
+            "/badwords": badwords, "/report": report_message, "/announce": announce,
+            "/setrules": setrules, "/rules": rules, "/warn": warn, "/warnings": warnings,
+            "/clearwarns": clearwarns, "/del": delete_replied, "/pin": pin_replied,
+            "/unpin": unpin_replied, "/modlog": modlog, "/groupstats": groupstats,
+            "/status": status, "/game": foxy_game_command, "/minigame": foxy_game_command,
+            "/install": install_group, "/installgroup": install_group,
+            "/numbergame": group_number_game, "/wordgame": group_word_game,
+            "/ownertransfer": transfer_group_owner, "/acceptowner": confirm_owner_transfer,
+            "/confirmowner": confirm_owner_transfer,
+        }
+        handler = slash_handlers.get(command)
+        if handler is not None:
+            await handler(proxy)
+            return True
+        if command in {"/speaker", "/groupadmin"}:
+            value = args.strip().casefold()
+            if command == "/speaker":
+                await set_group_speaker(proxy, value in {"on", "1", "روشن", "فعال"})
+            elif value in {"add", "on", "افزودن"}:
+                await manage_group_admin(proxy, True)
+            elif value in {"remove", "off", "حذف"}:
+                await manage_group_admin(proxy, False)
+            else:
+                await message.reply("استفاده: /groupadmin add یا /groupadmin remove")
+            return True
+        if command in {"/lock", "/unlock"}:
+            key = args.strip()
+            lock_key = _LOCK_ALIASES.get(key, key)
+            await group_lock_control(proxy, "lock" if command == "/lock" else "unlock", lock_key)
+            return True
+        return False
+    text = _normalize_menu_text(raw)
 
     # Content locks use the same labels as the Soroush group-management menu.
     for label, lock_key in sorted(_LOCK_ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
@@ -2101,6 +2092,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("لقبم", lambda m: show_group_profile(m, "nicknames", "لقب"), "none"),
         ("اصلم", lambda m: show_group_profile(m, "originals", "اصل"), "none"),
         ("انتقال مالکیت", transfer_group_owner, "none"),
+        ("تأیید انتقال مالکیت", confirm_owner_transfer, "args"),
+        ("تایید انتقال مالکیت", confirm_owner_transfer, "args"),
         ("ویژه", add_special_user, "none"),
         ("حذف ویژه", remove_special_user, "none"),
         ("معاف", add_exempt_user, "none"),
@@ -2257,7 +2250,8 @@ async def catch_all(message):
         group_settings = get_group_settings(chat_id)
         if not int(group_settings.get("group_installed") or 0):
             resolved_install = resolve_persian_command(text)
-            if resolved_install and resolved_install[0] == "/install":
+            slash_name = text.split(maxsplit=1)[0].split("@", 1)[0].casefold() if text.startswith("/") else ""
+            if slash_name in {"/install", "/installgroup"} or (resolved_install and resolved_install[0] == "/install"):
                 await install_group(message)
             return
         if resolve_persian_command(text) and resolve_persian_command(text)[0] == "/install":
@@ -2306,9 +2300,13 @@ async def catch_all(message):
         sender = getattr(message, "from_user", None)
         if user_id is None or bool(getattr(sender, "is_bot", False)):
             return
+        if text.startswith("/") and await _dispatch_persian_menu(message, text):
+            return
         if not text.startswith("/"):
             if text and await _dispatch_persian_menu(message, text):
                 return
+        if text and await answer_foxy_game_text(message, text):
+            return
         if text and not text.startswith("/") and has_active_group_game(chat_id):
             game_reply = answer_group_game(
                 chat_id, user_id,
@@ -2329,9 +2327,14 @@ async def catch_all(message):
         return
     # Persian menu labels are available in private chat too; all slash commands
     # remain as compatibility aliases but are no longer needed by users.
-    if user_id is None or text.startswith("/"):
+    if user_id is None:
         return
-    if await _dispatch_persian_menu(message, text):
+    if text.startswith("/"):
+        await _dispatch_persian_menu(message, text)
+        return
+    if text and await _dispatch_persian_menu(message, text):
+        return
+    if text and await answer_foxy_game_text(message, text):
         return
     if text and not text.startswith("چالش") and has_pending_challenge(chat_id):
         sender = getattr(message, "from_user", None)
@@ -2370,5 +2373,4 @@ async def catch_all(message):
 
 
 if __name__ == "__main__":
-    logger.info("FOXY AI polling bot starting")
-    bot.run()
+    raise SystemExit("ربات توکنی قدیمی سروش غیرفعال است؛ از UserBot حساب شخصی استفاده کن.")

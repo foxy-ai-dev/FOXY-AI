@@ -43,7 +43,6 @@ jobs:
       - name: Telegram adapter smoke test
         env:
           TELEGRAM_BOT_TOKEN: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-          BOT_TOKEN: "test-soroush-token"
           DATABASE_PATH: "/tmp/foxy-ai-ci.sqlite3"
         working-directory: FOXY_AI_BOT
         run: |
@@ -116,43 +115,38 @@ jobs:
               finally:
                   bc.search_command = original_search
 
-              # Start a three-round quiz and ensure another user cannot answer it.
+              # Start a three-round quiz with text replies, not inline callbacks.
               game_message = SimpleNamespace(
                   chat=SimpleNamespace(id="ci-foxy-game", type="private"),
                   from_user=SimpleNamespace(id=72002, is_bot=False, full_name="Game Tester"),
                   reply=AsyncMock(),
-                  edit_text=AsyncMock(),
               )
               await bc.foxy_game_command(game_message)
               key = ("ci-foxy-game", 72002)
               state = bc._FOXY_GAME_SESSIONS[key]
               assert len(state["questions"]) == 3 and state["round"] == 0
-              first_answer = int(state["questions"][0]["answer"])
-              payload = f"foxyquiz:answer:72002:0:{first_answer}"
 
               other_player = SimpleNamespace(
+                  chat=game_message.chat,
                   from_user=SimpleNamespace(id=72003),
-                  message=game_message,
-                  data=payload,
-                  answer=AsyncMock(),
+                  command_args="",
+                  reply=AsyncMock(),
               )
-              await bc.foxy_game_callback(other_player)
+              assert await bc.answer_foxy_game_text(other_player, "1") is False
               assert state["round"] == 0
-              other_player.answer.assert_awaited_once()
 
-              # The actual player completes all three questions successfully.
               for round_index in range(3):
-                  choice = int(state["questions"][round_index]["answer"])
-                  callback = SimpleNamespace(
-                      from_user=SimpleNamespace(id=72002),
-                      message=game_message,
-                      data=f"foxyquiz:answer:72002:{round_index}:{choice}",
-                      answer=AsyncMock(),
+                  choice = int(state["questions"][round_index]["answer"]) + 1
+                  answer_message = SimpleNamespace(
+                      chat=game_message.chat,
+                      from_user=game_message.from_user,
+                      command_args="",
+                      reply=AsyncMock(),
                   )
-                  await bc.foxy_game_callback(callback)
+                  assert await bc.answer_foxy_game_text(answer_message, str(choice)) is True
 
               assert key not in bc._FOXY_GAME_SESSIONS
-              final_result = game_message.edit_text.await_args.args[0]
+              final_result = answer_message.reply.await_args.args[0]
               assert "امتیاز تو:" in final_result and "از ۳" in final_result
 
           asyncio.run(verify_persian_menu_and_foxy_quiz())
@@ -261,21 +255,18 @@ jobs:
               callback_message = SimpleNamespace(edit_text=AsyncMock())
               wrong_user = SimpleNamespace(
                   from_user=SimpleNamespace(id=88005),
-                  data=f"ownertransfer:{token}",
-                  message=callback_message,
-                  answer=AsyncMock(),
+                  command_args=token,
+                  reply=AsyncMock(),
               )
-              await bc.owner_transfer_callback(wrong_user)
+              await bc.confirm_owner_transfer(wrong_user)
               assert get_owner_id() == 88002
               correct_user = SimpleNamespace(
                   from_user=SimpleNamespace(id=88004),
-                  data=f"ownertransfer:{token}",
-                  message=callback_message,
-                  answer=AsyncMock(),
+                  command_args=token,
+                  reply=AsyncMock(),
               )
-              await bc.owner_transfer_callback(correct_user)
+              await bc.confirm_owner_transfer(correct_user)
               assert get_owner_id() == 88004
-              callback_message.edit_text.assert_awaited_once()
 
               # Persian "rank" reports FOXY's internal role, not a platform role.
               rank_message = SimpleNamespace(
@@ -675,12 +666,14 @@ jobs:
           assert "_GROUP_WAKE_GENERATIONS" not in Path("telegram_integration.py").read_text(encoding="utf-8")
           assert "_block_unapproved_update" not in web_source
           assert "block_unjoined_telegram_update" not in web_source
-          assert "asyncio.create_task(" in web_source and "_dispatch_soroush_update" in web_source
+          assert "_dispatch_soroush_update" not in web_source
+          assert '@app.post("/hook/{secret}")' not in web_source
+          assert "soroush_userbot" in web_source and "install_hosted_userbot(app)" in web_source
           assert "telegram_application.update_queue.put_nowait(update)" in web_source
           assert "can_read_all_group_messages" in web_source
           assert "classify_group_admin_request" in Path("telegram_integration.py").read_text(encoding="utf-8")
           assert "can_join_groups" in web_source
-          assert "await bot.delete_my_commands()" in web_source
+          assert "_remove_legacy_soroush_webhook" in web_source
           assert 'allowed_updates=["message", "my_chat_member"]' in web_source
           assert 'telemetry={"tracing": False, "metrics": False, "logs": False}' in web_source
           assert "fastapi>=0.143,<1" in requirements_source
@@ -689,7 +682,7 @@ jobs:
           print("Persian FOXY wake word and group text/caption activation checks: passed")
           print("Natural-language moderation intent and admin permission checks: passed")
           print("Group database migrations and moderation permission checks: passed")
-          print("Soroush and Telegram webhooks dispatch updates without membership gates: passed")
+          print("Soroush UserBot and Telegram webhook architecture checks: passed")
           print("Persian no-slash menu routing and three-round FOXY quiz authorization/scoring: passed")
           print("Soroush per-user stats, group roles, soft locks, exemptions, and accepted owner transfer: passed")
           PY

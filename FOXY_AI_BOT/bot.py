@@ -1,11 +1,7 @@
-"""Local polling entry point. Set BOT_MODE=polling and run python bot.py."""
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except Exception:
-    pass
+"""Compatibility launcher: Soroush now runs only as the personal-account UserBot."""
+import asyncio
 
-from bot_core import bot
+from soroush_userbot import main
 
 if __name__ == "__main__":
-    bot.run()
+    asyncio.run(main())
