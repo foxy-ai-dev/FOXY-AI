@@ -1353,9 +1353,49 @@ async def clearwarns(message):
 async def delete_replied(message):
     if not await _need_mod(message):
         return
+    raw_count = _args(message).strip()
+    if raw_count:
+        try:
+            count = max(1, min(100, int(raw_count.split(maxsplit=1)[0])))
+        except (TypeError, ValueError):
+            await message.reply("برای حذف گروهی تعداد ۱ تا ۱۰۰ را وارد کن؛ مثال: «حذف پیام ۳۰».")
+            return
+        client = getattr(bot, "client", None)
+        get_messages = getattr(client, "get_messages", None)
+        delete_messages = getattr(client, "delete_messages", None)
+        if not callable(get_messages) or not callable(delete_messages):
+            await message.reply("حذف گروهی در نسخهٔ فعلی کتابخانه در دسترس نیست.")
+            return
+        try:
+            recent = await get_messages(_chat_id(message), limit=count + 1)
+            message_ids = []
+            for item in (recent or []):
+                if isinstance(item, dict):
+                    item_id = item.get("id") or item.get("message_id")
+                else:
+                    item_id = getattr(item, "id", None) or getattr(item, "message_id", None)
+                if item_id is not None and str(item_id) != str(getattr(message, "message_id", "")):
+                    try:
+                        message_ids.append(int(item_id))
+                    except (TypeError, ValueError):
+                        continue
+                if len(message_ids) >= count:
+                    break
+            if not message_ids:
+                await message.reply("پیام قابل‌حذفی پیدا نشد.")
+                return
+            result = await delete_messages(_chat_id(message), message_ids)
+            if result is False:
+                raise RuntimeError("DELETE_REJECTED")
+            log_action(_chat_id(message), _uid(message), None, "bulk-delete", f"deleted={len(message_ids)}")
+            await message.reply(f"🧹 {len(message_ids)} پیام حذف شد.")
+        except Exception as exc:
+            logger.warning("Soroush bulk delete failed (%s)", type(exc).__name__)
+            await message.reply("حذف گروهی انجام نشد؛ دسترسی مدیریت پیام را بررسی کن.")
+        return
     target = getattr(message, "reply_to_message", None)
     if not target:
-        await message.reply("برای حذف، روی پیام موردنظر ریپلای کن و «حذف پیام» را بفرست.")
+        await message.reply("برای حذف یک پیام ریپلای کن؛ برای حذف گروهی بنویس «حذف پیام ۳۰».")
         return
     try:
         await target.delete()
