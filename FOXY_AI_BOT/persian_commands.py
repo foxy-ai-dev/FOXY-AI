@@ -261,9 +261,22 @@ _ALIAS_ITEMS: Final[tuple[tuple[str, str, str], ...]] = (
     ("حذف اصل", "/removeoriginal", ""),
     ("لقبم", "/nickname", ""),
     ("اصلم", "/original", ""),
-    ("مقام", "/profile", ""),
+    ("مقام", "/rank", ""),
     ("آمار", "/profile", ""),
     ("آمار گپ", "/groupstats", ""),
+    ("داستان", "/story", ""),
+    ("دیالوگ", "/dialogue", ""),
+    ("دانستنی", "/fact", ""),
+    ("فال", "/fortune", ""),
+    ("بیو", "/bio", ""),
+    ("ارز طلا", "/gold", ""),
+    ("ارز", "/currency", ""),
+    ("بورس", "/stocks", ""),
+    ("اوقات شرعی", "/prayer", ""),
+    ("فونت فارسی", "/fontfa", ""),
+    ("فونت انگلیسی", "/fonten", ""),
+    ("سعدی", "/saady", ""),
+    ("حدیث", "/hadith", ""),
 )
 
 _ALIASES = tuple(
