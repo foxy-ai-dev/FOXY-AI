@@ -126,16 +126,16 @@ def extract_ai_prompt(text: str) -> str | None:
     lookup = original.translate(str.maketrans({
         "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
         "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
-    })).replace("\\u200c", " ").casefold()
+    })).replace("\u200c", " ").casefold()
     pattern = re.compile(
-        r"^\\s*فاکسی(?:\\s+جان)?[\\s،,:؛.!؟-]*هوش[\\s]+مصنوعی"
-        r"(?=$|[\\s:،؛.!؟-])(?:[\\s:،؛.!؟-]+)?",
+        r"^\s*فاکسی(?:\s+جان)?[\s،,:؛.!؟-]*هوش[\s]+مصنوعی"
+        r"(?=$|[\s:،؛.!؟-])(?:[\s:،؛.!؟-]+)?",
         re.IGNORECASE,
     )
     match = pattern.match(lookup)
     if not match:
         return None
-    return original[match.end():].strip(" \\t\\r\\n،,:؛.!؟-")
+    return original[match.end():].strip(" \t\r\n،,:؛.!؟-")
 
 
 def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
