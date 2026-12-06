@@ -755,6 +755,8 @@ jobs:
               # Nontrivial private text reaches AI; predictable small talk uses the fast path.
               client.chat_type = AsyncMock(return_value="User")
               client.send_message = AsyncMock(return_value="foxy-progress")
+              client.edit_message = AsyncMock()
+              client.delete_message = AsyncMock()
               client._run_ai = AsyncMock()
               await client.process_update({
                   "update": {
@@ -781,7 +783,10 @@ jobs:
               })
               client._run_ai.assert_not_awaited()
               client.send_message.assert_awaited_once()
-              assert client.send_message.await_args.args[1].strip()
+              assert "فکر می‌کنه" in client.send_message.await_args.args[1]
+              client.edit_message.assert_awaited_once()
+              assert client.edit_message.await_args.args[0:2] == ("rubika-private-1", "foxy-progress")
+              assert client.edit_message.await_args.args[2].startswith("سلام!")
 
               await client.process_update({
                   "update": {
