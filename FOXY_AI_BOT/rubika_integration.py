@@ -1332,7 +1332,7 @@ class RubikaClient:
                 role = "👑 مالک اصلی FOXY"
             elif str(group_settings.get("group_owner_id") or "") == str(target_id):
                 role = "👑 مالک داخلی همین گروه"
-            elif is_group_manager(chat_key, _stable_user_id(target_id)) or _is_admin(target_id):
+            elif is_group_manager(chat_key, target_id) or _is_admin(target_id):
                 role = "🛡 مدیر داخلی یا مدیر مورداعتماد FOXY"
             elif str(target_id) in special_users:
                 role = "⭐ کاربر ویژهٔ همین گروه"
