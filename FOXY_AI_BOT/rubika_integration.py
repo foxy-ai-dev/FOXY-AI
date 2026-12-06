@@ -702,7 +702,7 @@ class RubikaClient:
             else:
                 await self.send_message(
                     chat_id,
-                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\\n"
+                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\n"
                     "برای ورود و مدیریت آموزش از این نشانی استفاده کن: https://foxy-ai-arzd.onrender.com/soroush-login",
                     message_id,
                 )
@@ -1318,7 +1318,7 @@ class RubikaClient:
             if _is_owner(sender_id):
                 await self.send_message(
                     chat_id,
-                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\\n"
+                    "🧠 بخش «یادگرفتن فاکسی» به پنل امن مدیر منتقل شده است.\n"
                     "https://foxy-ai-arzd.onrender.com/soroush-login",
                     message_id,
                 )
@@ -1384,7 +1384,7 @@ class RubikaClient:
                 role = "👤 کاربر عادی"
             await self.send_message(
                 chat_id,
-                f"🏅 مقام {target_name} در FOXY:\\n{role}\\n"
+                f"🏅 مقام {target_name} در FOXY:\n{role}\n"
                 "این مقام، نقش داخلی FOXY است و رتبهٔ رسمی حساب روبیکا را تغییر نمی‌دهد.",
                 message_id,
             )
@@ -1393,7 +1393,7 @@ class RubikaClient:
             locks = _safe_json_settings(chat_key).get("locked_types", [])
             labels = [LOCK_LABELS.get(str(key), str(key)) for key in locks]
             reply = "🔓 هیچ قفل نوع پیامی فعال نیست." if not labels else (
-                "🔒 قفل‌های فعال گروه:\\n" + "\\n".join(f"• {label}" for label in labels)
+                "🔒 قفل‌های فعال گروه:\n" + "\n".join(f"• {label}" for label in labels)
             )
             await self.send_message(chat_id, reply, message_id)
             return
@@ -1421,7 +1421,7 @@ class RubikaClient:
             labels = [LOCK_LABELS.get(str(item), str(item)) for item in locks]
             await self.send_message(
                 chat_id,
-                "🔒 قفل‌های فعال گروه:\\n" + ("\\n".join(f"• {item}" for item in labels) if labels else "هیچ قفلی فعال نیست."),
+                "🔒 قفل‌های فعال گروه:\n" + ("\n".join(f"• {item}" for item in labels) if labels else "هیچ قفلی فعال نیست."),
                 message_id,
             )
             return True
