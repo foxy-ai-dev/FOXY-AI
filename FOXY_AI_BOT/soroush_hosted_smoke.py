@@ -151,6 +151,7 @@ assert "api/foxy-learning/suggestions/approve" in hosted
 assert "api/foxy-learning/knowledge/update" in hosted
 assert "backdrop-filter:blur" in hosted and "perspective(900px)" in hosted
 assert "setInterval(()=>{if(!$(\"panel\").classList.contains(\"hidden\"))refreshStatus()},20000)" in hosted
+assert '"login_starting"' in hosted
 assert "main.innerHTML=" not in hosted, "Diagnostic commands must be rendered as text, not HTML"
 for name, source in (
     ("Soroush", core), ("Telegram", telegram), ("Rubika", rubika),
