@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     assert "تغییرات مهم" in UPDATE_COMPLETE_MESSAGE
     assert all(feature in UPDATE_COMPLETE_MESSAGE for feature in RELEASE_FEATURES)
     assert "در حال به‌روزرسانی" in UPDATE_IN_PROGRESS_MESSAGE
-    assert "ممکن است برای چند لحظه" in UPDATE_IN_PROGRESS_MESSAGE
+    assert "راه‌اندازی مجدد" in UPDATE_IN_PROGRESS_MESSAGE
 
     sent = []
 
