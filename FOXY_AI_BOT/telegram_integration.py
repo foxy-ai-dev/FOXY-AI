@@ -975,6 +975,9 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 return
         except Exception:
             logger.exception("Telegram group moderation check failed; continuing")
+        if getattr(update, "edited_message", None) is not None:
+            # Edits are moderation-only; do not generate a fresh AI reply for edited text.
+            return
 
         lock_instruction = parse_lock_instruction(text)
         if lock_instruction:
