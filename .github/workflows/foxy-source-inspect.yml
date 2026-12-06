@@ -44,6 +44,9 @@ jobs:
       - name: Fast response router smoke test
         working-directory: FOXY_AI_BOT
         run: python response_router_smoke.py
+      - name: Deployment notification smoke test
+        working-directory: FOXY_AI_BOT
+        run: python update_notifications_smoke.py
  
       - name: Full AI mode and creator identity smoke test
         working-directory: FOXY_AI_BOT
