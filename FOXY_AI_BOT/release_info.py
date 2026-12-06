@@ -27,6 +27,14 @@ def current_release_id() -> str:
     )[:160]
 
 
+def current_release_label() -> str:
+    """Show a short unique build suffix when Render provides the commit SHA."""
+    release_id = current_release_id()
+    if release_id == RELEASE_VERSION:
+        return RELEASE_VERSION
+    return f"{RELEASE_VERSION}+{release_id[:7]}"
+
+
 UPDATE_IN_PROGRESS_MESSAGE = (
     "🦊 فاکسی: در حال به‌روزرسانی یا راه‌اندازی مجدد هستم.\n"
     "ممکن است برای چند لحظه پاسخ‌گویی متوقف شود؛ بعد از برگشت، نسخهٔ جدید و تغییراتش را اعلام می‌کنم."
@@ -37,7 +45,7 @@ def build_release_announcement() -> str:
     features = "\n".join(f"• {item}" for item in RELEASE_FEATURES)
     return (
         "🦊✅ آپدیت جدید FOXY AI با موفقیت دانلود و نصب شد!\n"
-        f"نسخه: {RELEASE_VERSION}\n\n"
+        f"نسخه: {current_release_label()}\n\n"
         "قابلیت‌های جدید این آپدیت:\n"
         f"{features}\n\n"
         "فاکسی دوباره آمادهٔ پاسخ‌گویی است."
