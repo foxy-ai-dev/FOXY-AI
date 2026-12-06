@@ -207,8 +207,14 @@ def _is_moderator(user_id: int | None) -> bool:
     return _is_owner(user_id) or (user_id is not None and is_moderator(user_id))
 
 
-# Group-local permissions are stored separately from real Soroush roles.
-_PENDING_OWNER_TRANSFERS: dict[str, tuple[int, int, float]] = {}
+# Group-local permissions and ownership transfers stay separate from the global owner.
+_PENDING_OWNER_TRANSFERS: dict[str, tuple[str, int, int, float]] = {}
+_SPLUS_MEMBERSHIP_CACHE: dict[tuple[int, str], tuple[float, bool]] = {}
+_SPLUS_REQUIRED_CHANNELS = (
+    ("@FOXY_AI", "https://splus.ir/FOXY_AI"),
+    ("@FOXYAI_Chat", "https://splus.ir/FOXYAI_Chat"),
+)
+_SPLUS_MEMBERSHIP_CACHE_TTL = 120.0
 
 def _load_json_setting(settings: dict, key: str, expected_type):
     raw = settings.get(key, "")
@@ -1849,11 +1855,70 @@ async def time_feature(message) -> None:
     await message.reply("🕒 ساعت تهران: " + tehran_time_text(seconds=True))
 
 
-async def voice_call_unavailable(message) -> None:
-    await message.reply(
-        "ℹ️ شروع یا پایان ویس‌کال از طریق API ربات این پیام‌رسان در نسخهٔ فعلی پشتیبانی نمی‌شود؛ "
-        "تماس صوتی را از خود برنامهٔ پیام‌رسان مدیریت کن."
-    )
+async def start_group_voice_call(message) -> None:
+    if not await _need_mod(message):
+        return
+    settings = get_group_settings(_chat_id(message))
+    existing = str(settings.get("voice_call_slug") or "").strip()
+    if existing:
+        await message.reply(
+            "📞 یک تماس FOXY از قبل برای این گروه ثبت شده است. "
+            f"لینک تماس: https://splus.ir/meet/{existing}\nبرای پایان، «قطع کال» را بفرست."
+        )
+        return
+    client = getattr(bot, "client", None)
+    create_call = getattr(client, "create_group_call", None)
+    if not callable(create_call):
+        await message.reply("ساخت تماس گروهی در نسخهٔ متصل کتابخانه در دسترس نیست.")
+        return
+    try:
+        title = str(getattr(getattr(message, "chat", None), "title", None) or "تماس گروه FOXY")
+        call = await create_call(title=f"FOXY | {title}"[:80], chat_id=_chat_id(message))
+        if not isinstance(call, dict):
+            await message.reply("ساخت تماس گروهی ناموفق بود؛ سرویس تماس اطلاعاتی برنگرداند.")
+            return
+        slug = str(call.get("slug") or call.get("invite_hash") or "").strip()
+        link = str(call.get("meet_link") or call.get("invite_link") or "").strip()
+        if not slug or not link.startswith("https://splus.ir/meet/"):
+            await message.reply("تماس ساخته شد، اما لینک معتبر تماس دریافت نشد؛ لینک منتشر نشد.")
+            return
+        set_group_setting(_chat_id(message), "voice_call_slug", slug)
+        log_action(_chat_id(message), _uid(message), None, "voice-call-start", slug)
+        await message.reply(
+            "📞 لینک تماس گروهی FOXY ساخته شد!\n"
+            f"برای پیوستن، لینک را باز کن: {link}\n"
+            "اعضا باید خودشان لینک را باز کنند و وارد تماس شوند.\n"
+            "برای پایان تماس بنویس «قطع کال»."
+        )
+    except Exception as exc:
+        logger.warning("Soroush group call creation failed (%s)", type(exc).__name__)
+        await message.reply("ساخت تماس گروهی انجام نشد؛ اتصال حساب یا دسترسی تماس را بررسی کن.")
+
+
+async def end_group_voice_call(message) -> None:
+    if not await _need_mod(message):
+        return
+    settings = get_group_settings(_chat_id(message))
+    slug = str(settings.get("voice_call_slug") or "").strip()
+    if not slug:
+        await message.reply("برای این گروه تماس فعالی که FOXY ساخته باشد ثبت نشده است.")
+        return
+    client = getattr(bot, "client", None)
+    end_call = getattr(client, "end_group_call", None)
+    if not callable(end_call):
+        await message.reply("پایان‌دادن تماس از طریق نسخهٔ متصل کتابخانه در دسترس نیست.")
+        return
+    try:
+        result = await end_call(slug=slug)
+        if result is False:
+            await message.reply("پایان تماس توسط سرویس تأیید نشد؛ تماس همچنان ثبت می‌ماند.")
+            return
+        set_group_setting(_chat_id(message), "voice_call_slug", "")
+        log_action(_chat_id(message), _uid(message), None, "voice-call-end", slug)
+        await message.reply("📴 تماس گروهی FOXY پایان یافت.")
+    except Exception as exc:
+        logger.warning("Soroush group call end failed (%s)", type(exc).__name__)
+        await message.reply("پایان تماس گروهی ناموفق بود؛ دوباره امتحان کن.")
 
 
 async def set_group_speaker(message, enabled: bool) -> None:
@@ -2013,47 +2078,63 @@ async def show_group_locks(message) -> None:
 
 
 async def transfer_group_owner(message) -> None:
-    """Start an expiring ownership transfer confirmed with a text token."""
+    """Start a five-minute transfer of this group's internal FOXY ownership."""
     current_owner = _uid(message)
-    if current_owner is None or not _is_owner(current_owner):
-        await message.reply("فقط مالک اصلی FOXY می‌تواند انتقال مالکیت را شروع کند.")
+    chat_id = str(_chat_id(message))
+    settings = get_group_settings(chat_id)
+    recorded_owner = str(settings.get("group_owner_id") or "")
+    if current_owner is None or (
+        not _is_owner(current_owner) and recorded_owner != str(current_owner)
+    ):
+        await message.reply("فقط مالک داخلی همین گروه یا مالک اصلی FOXY می‌تواند انتقال مالکیت را شروع کند.")
         return
-    target_id = _target_id(message)
-    if target_id is None or target_id == current_owner:
-        await message.reply("برای انتقال مالکیت، روی پیام حساب کاربری جدید ریپلای کن.")
+    target_id = _target_id_with_argument(message)
+    if target_id is None or int(target_id) == int(current_owner):
+        await message.reply("برای انتقال مالکیت، روی پیام عضو مقصد ریپلای کن.")
         return
     token = secrets.token_urlsafe(7).replace("-", "").replace("_", "")[:10]
-    _PENDING_OWNER_TRANSFERS[token] = (int(current_owner), int(target_id), time.monotonic() + 300)
+    _PENDING_OWNER_TRANSFERS[token] = (
+        chat_id, int(current_owner), int(target_id), time.monotonic() + 300
+    )
     await message.reply(
-        f"درخواست انتقال مالکیت برای شناسهٔ {target_id} ساخته شد.\n"
-        f"برای تأیید، همان حساب مقصد باید این عبارت را بفرستد:\n"
+        f"درخواست انتقال مالکیت داخلی این گروه برای شناسهٔ {target_id} ساخته شد.\n"
+        "برای تأیید، همان عضو باید در همین گروه بفرستد:\n"
         f"تأیید انتقال مالکیت {token}\n"
-        "این کد پس از ۵ دقیقه منقضی می‌شود."
+        "این کد پس از ۵ دقیقه منقضی می‌شود؛ مالک سراسری ربات تغییر نمی‌کند."
     )
 
 
 async def confirm_owner_transfer(message) -> None:
     actor_id = _uid(message)
+    chat_id = str(_chat_id(message))
     raw_args = _args(message).strip()
     token = raw_args.split(maxsplit=1)[0] if raw_args else ""
     pending = _PENDING_OWNER_TRANSFERS.get(token)
     if not pending:
         await message.reply("درخواست انتقال منقضی یا نامعتبر است.")
         return
-    old_owner, new_owner, expires_at = pending
+    pending_chat, old_owner, new_owner, expires_at = pending
+    if pending_chat != chat_id:
+        await message.reply("این درخواست فقط در همان گروهی که ساخته شده قابل تأیید است.")
+        return
     if time.monotonic() > expires_at:
         _PENDING_OWNER_TRANSFERS.pop(token, None)
         await message.reply("مهلت این درخواست تمام شده است.")
         return
     if actor_id is None or int(actor_id) != new_owner:
-        await message.reply("فقط حسابی که مالک فعلی انتخاب کرده می‌تواند این انتقال را بپذیرد.")
+        await message.reply("فقط عضو انتخاب‌شده می‌تواند انتقال مالکیت را تأیید کند.")
         return
-    if not transfer_owner(old_owner, new_owner):
+    settings = get_group_settings(chat_id)
+    if str(settings.get("group_owner_id") or "") != str(old_owner):
         _PENDING_OWNER_TRANSFERS.pop(token, None)
-        await message.reply("مالکیت تغییر نکرد؛ مالک فعلی دیگر معتبر نیست.")
+        await message.reply("مالک فعلی گروه تغییر کرده؛ درخواست انتقال لغو شد.")
         return
+    set_group_setting(chat_id, "group_owner_id", str(new_owner))
     _PENDING_OWNER_TRANSFERS.pop(token, None)
-    await message.reply(f"👑 انتقال مالکیت تأیید شد. مالک جدید FOXY AI با شناسهٔ {new_owner} است.")
+    log_action(chat_id, actor_id, new_owner, "group-owner-transfer", "confirmed")
+    await message.reply(
+        f"👑 مالکیت داخلی FOXY در این گروه به شناسهٔ {new_owner} منتقل شد. مالک سراسری ربات دست‌نخورده ماند."
+    )
 
 
 async def generate_ai_feature(message, instruction: str) -> None:
@@ -2262,7 +2343,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/numbergame": group_number_game, "/wordgame": group_word_game,
             "/date": date_feature, "/time": time_feature,
             "/ban": soft_ban_user, "/unban": soft_unban_user,
-            "/voicecall": voice_call_unavailable, "/endvoicecall": voice_call_unavailable,
+            "/voicecall": start_group_voice_call, "/endvoicecall": end_group_voice_call,
             "/groupstats": group_stats_top,
             "/ownertransfer": transfer_group_owner, "/acceptowner": confirm_owner_transfer,
             "/confirmowner": confirm_owner_transfer,
@@ -2387,8 +2468,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("تاریخ", date_feature, "none"),
         ("زمان", time_feature, "none"),
         ("ساعت", time_feature, "none"),
-        ("کال", voice_call_unavailable, "none"),
-        ("قطع کال", voice_call_unavailable, "none"),
+        ("کال", start_group_voice_call, "none"),
+        ("قطع کال", end_group_voice_call, "none"),
         ("حذف پیام", delete_replied, "none"),
         ("سنجاق پیام", pin_replied, "none"),
         ("برداشتن سنجاق", unpin_replied, "none"),
@@ -2521,8 +2602,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/time": time_feature,
             "/ban": soft_ban_user,
             "/unban": soft_unban_user,
-            "/voicecall": voice_call_unavailable,
-            "/endvoicecall": voice_call_unavailable,
+            "/voicecall": start_group_voice_call,
+            "/endvoicecall": end_group_voice_call,
             "/setrules": setrules,
             "/warn": warn,
             "/warnings": warnings,
