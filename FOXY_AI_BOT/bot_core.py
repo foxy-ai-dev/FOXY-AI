@@ -2945,51 +2945,5 @@ async def _run_private_ai(message: Any, prompt: str, chat_id: str, user_id: int)
         await message.reply(final_text)
 
 
-        return
-    if text.startswith("/"):
-        await _dispatch_persian_menu(message, text)
-        return
-    if text and await _dispatch_persian_menu(message, text):
-        return
-    if text and await answer_foxy_game_text(message, text):
-        return
-    if text and not text.startswith("چالش") and has_pending_challenge(chat_id):
-        sender = getattr(message, "from_user", None)
-        display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
-        await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
-        return
-    if text.startswith("!"):
-        text = text[1:].strip()
-        if not text:
-            await message.reply("بعد از ! متن سؤال را بنویس.")
-            return
-    route, _ = route_message(text)
-    if route == "ignore":
-        return
-    # Show a temporary thinking message, then remove it before sending the
-    # final response. The user's original message is never deleted.
-    thinking_message = await message.reply("🧠✨ فاکسی داره فکر می‌کنه...")
-    final_text = None
-    try:
-        reply = await ai_answer(chat_id, user_id, text)
-        final_text = reply[:3800]
-    except RuntimeError as exc:
-        if str(exc) == "AI_NOT_CONFIGURED":
-            final_text = "برای فعال‌شدن چت هوشمند، مدیر باید AI_API_KEY و AI_MODEL را در Environment تنظیم کند. فعلاً /joke و /search هم قابل استفاده‌اند."
-        else:
-            logger.warning("AI chat failed: %s", exc)
-            final_text = "⚠️ پاسخ این درخواست آماده نشد. برای جست‌وجوی اینترنتی می‌تونی از دستور /search استفاده کنی."
-    except Exception as exc:
-        logger.exception("Unexpected AI chat error: %r", exc)
-        final_text = "⚠️ پردازش این پیام کامل نشد. لطفاً پرسشت رو کوتاه‌تر و دوباره ارسال کن."
-    finally:
-        finish_mode = await _finish_thinking_message(message, thinking_message, final_text or "")
-
-    # If the status was deleted, send the answer as a new message. If editing
-    # succeeded, the answer is already visible in the former status bubble.
-    if final_text and finish_mode != "edited":
-        await message.reply(final_text)
-
-
 if __name__ == "__main__":
     raise SystemExit("ربات توکنی قدیمی سروش غیرفعال است؛ از UserBot حساب شخصی استفاده کن.")
