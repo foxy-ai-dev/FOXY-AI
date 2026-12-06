@@ -1021,7 +1021,8 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
     if command in feature_commands:
         return await _run_shared_persian_feature(update, context, command, args)
     if command == "/rank":
-        command = "/profile"
+        await group_rank(update, context)
+        return True
     handlers = {
         "/start": start, "/help": help_command, "/about": about, "/ask": ask,
         "/joke": joke, "/challenge": challenge_command, "/download": download_command,
@@ -1307,6 +1308,44 @@ async def group_profile_command(update: Update, context: ContextTypes.DEFAULT_TY
         _chat_key(chat.id), int(selected.id), display_name,
         platform_user_id=_telegram_user_key(selected.id),
     ))
+
+
+async def group_rank(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not actor:
+        return
+    target_message = getattr(message, "reply_to_message", None)
+    selected = getattr(target_message, "from_user", None) if target_message else actor
+    if selected is None:
+        await message.reply_text("کاربر موردنظر قابل شناسایی نیست.")
+        return
+
+    selected_id = int(selected.id)
+    rank = "👤 کاربر عادی"
+    if _is_owner(selected_id):
+        rank = "👑 مالک اصلی FOXY"
+    elif chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        settings = get_group_settings(_chat_key(chat.id))
+        if str(settings.get("group_owner_id") or "") == str(selected_id):
+            rank = "👑 مالک داخلی همین گروه"
+        elif is_group_manager(_chat_key(chat.id), selected_id):
+            rank = "🛡 مدیر داخلی FOXY"
+        elif str(selected_id) in {str(item) for item in _group_json_list(settings, "special_users")}:
+            rank = "⭐ کاربر ویژهٔ همین گروه"
+        elif str(selected_id) in {str(item) for item in _group_json_list(settings, "exempt_users")}:
+            rank = "🟢 کاربر معاف از فیلترهای همین گروه"
+        else:
+            try:
+                member = await context.bot.get_chat_member(chat.id, selected_id)
+                if member.status in {ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR}:
+                    rank = "🔰 مدیر رسمی گروه در تلگرام"
+            except TelegramError:
+                pass
+    display_name = getattr(selected, "full_name", None) or getattr(selected, "username", None) or str(selected_id)
+    await message.reply_text(
+        f"🏅 مقام {display_name} در FOXY:\n{rank}\n"
+        "این مقام، نقش داخلی FOXY است و رتبهٔ رسمی حساب را تغییر نمی‌دهد."
+    )
 
 
 async def _is_group_local_owner(update: Update) -> bool:
@@ -2021,16 +2060,39 @@ async def group_clearwarns(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def group_ban(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
-    target = await _safe_target(update, context)
-    if not target:
-        return
-    reason = " ".join(context.args or [])[:250] or "بدون دلیل"
+    target = _reply_target(update)
+    reason_parts = list(context.args or [])
+    if target is None:
+        raw_id = reason_parts.pop(0).strip() if reason_parts else ""
+        if not raw_id.isdigit():
+            await update.effective_message.reply_text(
+                "برای بن، روی پیام کاربر ریپلای کن یا شناسهٔ عددی او را بنویس؛ مثال: بن ۱۲۳۴۵۶"
+            )
+            return
+        target_id = int(raw_id)
+        display_name = str(target_id)
+        if update.effective_user and target_id == update.effective_user.id:
+            await update.effective_message.reply_text("نمی‌توانی خودت را از گروه مسدود کنی.")
+            return
+        if _is_owner(target_id):
+            await update.effective_message.reply_text("این عملیات روی مالک ثبت‌شدهٔ ربات اجرا نمی‌شود.")
+            return
+    else:
+        if target.is_bot or (update.effective_user and target.id == update.effective_user.id):
+            await update.effective_message.reply_text("نمی‌توانی این عملیات را روی حساب خودت یا یک ربات اجرا کنی.")
+            return
+        if _is_owner(target.id):
+            await update.effective_message.reply_text("این عملیات روی مالک ثبت‌شدهٔ ربات اجرا نمی‌شود.")
+            return
+        target_id = int(target.id)
+        display_name = target.full_name
+    reason = " ".join(reason_parts)[:250] or "بدون دلیل"
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id, target.id)
-        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, target.id, "ban", reason)
-        await update.effective_message.reply_text(f"🚫 {target.full_name} از گروه مسدود شد.")
+        await context.bot.ban_chat_member(update.effective_chat.id, target_id)
+        log_action(_chat_key(update.effective_chat.id), update.effective_user.id, target_id, "ban", reason)
+        await update.effective_message.reply_text(f"🚫 {display_name} از گروه مسدود شد.")
     except TelegramError:
-        await update.effective_message.reply_text("عملیات انجام نشد؛ دسترسی Ban Users ربات را بررسی کن.")
+        await update.effective_message.reply_text("عملیات انجام نشد؛ شناسه و دسترسی Ban Users ربات را بررسی کن.")
 
 
 async def group_kick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
