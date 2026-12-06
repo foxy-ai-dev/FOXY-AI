@@ -238,6 +238,12 @@ def init_db() -> None:
         with _connect() as db:
             for statement in statements:
                 db.execute(statement)
+            db.execute(
+                "ALTER TABLE learning_chunks ADD COLUMN IF NOT EXISTS search_text TEXT NOT NULL DEFAULT ''"
+            )
+            db.execute(
+                "UPDATE learning_chunks SET search_text=content WHERE search_text=''"
+            )
             for statement in (
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS antirepeat INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_enabled INTEGER NOT NULL DEFAULT 0",
@@ -342,6 +348,7 @@ def init_db() -> None:
                 document_id INTEGER NOT NULL,
                 chunk_index INTEGER NOT NULL,
                 content TEXT NOT NULL,
+                search_text TEXT NOT NULL DEFAULT '',
                 UNIQUE(document_id,chunk_index)
             );
             CREATE INDEX IF NOT EXISTS idx_learning_chunks_document ON learning_chunks(document_id);
@@ -408,6 +415,16 @@ def init_db() -> None:
                 reviewed_at TEXT NOT NULL DEFAULT ''
             );
             """
+        )
+        learning_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(learning_chunks)").fetchall()
+        }
+        if "search_text" not in learning_columns:
+            db.execute(
+                "ALTER TABLE learning_chunks ADD COLUMN search_text TEXT NOT NULL DEFAULT ''"
+            )
+        db.execute(
+            "UPDATE learning_chunks SET search_text=content WHERE search_text=''"
         )
         existing_columns = {row[1] for row in db.execute("PRAGMA table_info(group_settings)").fetchall()}
         migrations = {
