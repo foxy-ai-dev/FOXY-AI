@@ -477,7 +477,30 @@ def has_release_notice(platform: str, chat_id: str, release_id: str) -> bool:
     return row is not None
 
 
+def claim_release_notice(platform: str, chat_id: str, release_id: str) -> bool:
+    """Atomically reserve a notice before sending it so concurrent updates cannot duplicate it."""
+    with _connect() as db:
+        cursor = _execute(
+            db,
+            "INSERT INTO release_notice_deliveries(platform,chat_id,release_id,notified_at) "
+            "VALUES(?,?,?,?) ON CONFLICT(platform,chat_id,release_id) DO NOTHING",
+            (str(platform), str(chat_id), str(release_id), _now()),
+        )
+        return cursor.rowcount > 0
+
+
+def unclaim_release_notice(platform: str, chat_id: str, release_id: str) -> None:
+    """Allow a later retry only when the platform send failed."""
+    with _connect() as db:
+        _execute(
+            db,
+            "DELETE FROM release_notice_deliveries WHERE platform=? AND chat_id=? AND release_id=?",
+            (str(platform), str(chat_id), str(release_id)),
+        )
+
+
 def mark_release_notice(platform: str, chat_id: str, release_id: str) -> None:
+    # Compatibility helper for migrations/tests that mark a delivery explicitly.
     with _connect() as db:
         _execute(
             db,
