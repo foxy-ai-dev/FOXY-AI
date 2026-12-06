@@ -270,6 +270,10 @@ def _init_db_schema() -> None:
                 "UPDATE learning_chunks SET search_text=content WHERE search_text=''"
             )
             for statement in (
+                "ALTER TABLE knowledge_suggestions ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT ''",
+            ):
+                db.execute(statement)
+            for statement in (
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS antirepeat INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_enabled INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS welcome_text TEXT NOT NULL DEFAULT ''",
@@ -465,6 +469,13 @@ def _init_db_schema() -> None:
             );
             """
         )
+        suggestion_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(knowledge_suggestions)").fetchall()
+        }
+        if "source_platform" not in suggestion_columns:
+            db.execute(
+                "ALTER TABLE knowledge_suggestions ADD COLUMN source_platform TEXT NOT NULL DEFAULT ''"
+            )
         learning_columns = {
             row[1] for row in db.execute("PRAGMA table_info(learning_chunks)").fetchall()
         }
