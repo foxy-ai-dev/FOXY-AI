@@ -32,6 +32,10 @@ jobs:
         working-directory: FOXY_AI_BOT
         run: python search_service_smoke.py
 
+      - name: Group controls smoke test
+        working-directory: FOXY_AI_BOT
+        run: python group_controls_smoke.py
+
 
       - name: Persian no-slash command router smoke test
         working-directory: FOXY_AI_BOT
@@ -681,7 +685,7 @@ jobs:
           assert "_remove_legacy_soroush_webhook" not in web_source
           assert 'os.getenv("BOT_TOKEN"' not in web_source
           assert "attapy" not in web_source
-          assert 'allowed_updates=["message", "my_chat_member"]' in web_source
+          assert 'allowed_updates=["message", "edited_message", "my_chat_member"]' in web_source
           assert 'telemetry={"tracing": False, "metrics": False, "logs": False}' in web_source
           assert "fastapi>=0.143,<1" in requirements_source
           print("python-telegram-bot:", telegram.__version__)
