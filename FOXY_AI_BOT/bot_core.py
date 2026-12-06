@@ -712,6 +712,8 @@ async def verify_access(message):
     if user_id is None:
         await message.reply("شناسه کاربری دریافت نشد.")
         return
+    for channel, _link in _SPLUS_REQUIRED_CHANNELS:
+        _SPLUS_MEMBERSHIP_CACHE.pop((int(user_id), channel), None)
     statuses = []
     for channel, link in _SPLUS_REQUIRED_CHANNELS:
         result = await _check_soroush_channel_membership(user_id, channel)
