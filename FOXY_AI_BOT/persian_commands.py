@@ -30,6 +30,12 @@ def normalize_command_text(value: str) -> str:
 
 # Longer labels are tried first so "راهنمای مدیریت" never becomes "راهنما".
 _ALIAS_ITEMS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("فهرست دستورات مدیریت گروه", "/admin", ""),
+    ("لیست دستورات مدیریت گروه", "/admin", ""),
+    ("دستورات مدیریت گروه", "/admin", ""),
+    ("لیست دستورات گروه", "/admin", ""),
+    ("فهرست مدیریت گروه", "/admin", ""),
+    ("مدیریت گروه", "/admin", ""),
     ("راهنمای مدیریت", "/admin", ""),
     ("پنل مدیریت", "/admin", ""),
     ("پنل مدیران", "/admin", ""),
