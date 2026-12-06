@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 from collections import defaultdict, deque
@@ -1668,8 +1669,24 @@ async def group_lock_control(message, action: str, lock_key: str) -> None:
 
 
 
+async def _send_soroush_install_gif(message: Any) -> bool:
+    """Send the bundled FOXY install GIF through the authenticated Soroush account."""
+    asset = Path(__file__).resolve().parent / "assets" / "foxy_installed.gif"
+    client = getattr(bot, "client", None)
+    sender = getattr(client, "send_file", None)
+    if not asset.is_file() or not callable(sender):
+        logger.warning("Soroush installation GIF is unavailable")
+        return False
+    try:
+        await sender(_chat_id(message), str(asset), progress=False)
+        return True
+    except Exception as exc:
+        logger.warning("Soroush installation GIF upload failed (%s)", type(exc).__name__)
+        return False
+
+
 async def install_group(message) -> None:
-    """The first member to type «نصب» becomes this group's internal FOXY owner."""
+    """Activate FOXY once per group; the installer becomes this group's internal owner."""
     if not _is_group(message):
         await message.reply("برای فعال‌کردن FOXY، عبارت «نصب» را داخل گروه بفرست.")
         return
@@ -1680,18 +1697,33 @@ async def install_group(message) -> None:
     installed, owner_id = claim_group_install(chat_id, user_id)
     if not installed:
         if str(owner_id) == str(user_id):
-            await message.reply("✅ FOXY قبلاً در این گروه نصب شده و مدیریت اصلی همین‌جا برای تو محفوظ است.")
+            set_group_setting(chat_id, "speaker_enabled", 1)
+            await message.reply(
+                "✅ FOXY از قبل در این گروه نصب شده بود؛ پاسخ‌گویی هوشمند دوباره روشن شد. 🦊"
+            )
+        else:
+            await message.reply(
+                "ℹ️ FOXY قبلاً در این گروه نصب شده است؛ مالک داخلی گروه تغییر نکرده."
+            )
         return
+
     set_group_setting(chat_id, "speaker_enabled", 1)
     set_group_setting(chat_id, "welcome_enabled", 1)
-    await message.reply(
-        "🦊 FOXY AI با موفقیت در این گروه نصب شد!\n\n"
-        "👑 تو به‌عنوان مالک اصلی FOXY در این گروه ثبت شدی. این نقش فقط برای همین گروه است.\n"
-        "🛡 برای مدیرکردن یک نفر، روی پیام او ریپلای کن و «ادمین کردن» را بفرست؛ برای حذف دسترسی «حذف ادمین» را بفرست.\n"
-        "🤖 هوش مصنوعی گروه روشن است و به پیام‌های عادی پاسخ می‌دهد. برای کنترل آن بنویس «هوش مصنوعی خاموش» یا «هوش مصنوعی روشن».\n"
-        "🎮 بازی‌های تازه: «بازی حدس عدد» و «بازی کلمات».\n"
-        "برای راهنما بنویس «راهنما»."
+    sender = getattr(message, "from_user", None)
+    owner_name = (
+        getattr(sender, "full_name", None)
+        or getattr(sender, "first_name", None)
+        or str(user_id)
     )
+    await message.reply(
+        "🦊 سلام! من FOXY AI هستم و با موفقیت در این گروه نصب شدم.\n\n"
+        f"👑 رئیست کیه؟ «{owner_name}»؛ چون اولین نفر «نصب» را فرستاد، مالک داخلی FOXY در این گروه ثبت شد.\n"
+        "🛡 این نقش فقط برای تنظیمات داخلی FOXY است و مدیر واقعی پیام‌رسان را تغییر نمی‌دهد.\n"
+        "🤖 پاسخ‌گویی هوشمند روشن شد و پیام‌های متنی دریافتی گروه را پردازش می‌کنم.\n"
+        "🎮 بازی‌های گروهی: «بازی حدس عدد» و «بازی کلمات».\n"
+        "برای راهنما بنویس «راهنما». 🦊✨"
+    )
+    await _send_soroush_install_gif(message)
 
 
 async def manage_group_admin(message, enabled: bool) -> None:
