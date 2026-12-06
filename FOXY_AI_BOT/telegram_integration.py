@@ -481,8 +481,59 @@ async def group_bot_membership(update: Update, context: ContextTypes.DEFAULT_TYP
     await _setup_group_chat(context.bot, chat)
 
 
+async def _telegram_group_read_access_notice(bot, chat) -> str:
+    """Explain Telegram's actual group-privacy state using getMe and membership status."""
+    try:
+        bot_user = await bot.get_me()
+        member = await bot.get_chat_member(chat.id, bot_user.id)
+        status = getattr(getattr(member, "status", None), "value", getattr(member, "status", None))
+        is_admin = status in {"administrator", "creator"}
+        can_read_all = getattr(bot_user, "can_read_all_group_messages", None)
+        if is_admin or can_read_all is True:
+            return ""
+        if can_read_all is False:
+            return (
+                "\n\n⚠️ تلگرام هنوز همه پیام‌های عادی این گروه را به FOXY نمی‌فرستد. "
+                "برای فعال‌کردن دریافت کامل، در BotFather به تنظیمات ربات برو و "
+                "Group Privacy را خاموش کن؛ سپس FOXY را از گروه حذف و دوباره اضافه کن. "
+                "راه دیگر، مدیرکردن ربات در همین گروه است."
+            )
+        return (
+            "\n\nℹ️ وضعیت دریافت همه پیام‌های گروه از تلگرام قابل تشخیص نبود. "
+            "برای اطمینان، ربات باید مدیر گروه باشد یا Group Privacy آن در BotFather خاموش شود."
+        )
+    except TelegramError as exc:
+        logger.info("Telegram group privacy diagnostics unavailable (%s)", type(exc).__name__)
+        return (
+            "\n\nℹ️ دسترسی خواندن پیام‌های گروه به‌طور خودکار تأیید نشد؛ "
+            "وضعیت مدیر بودن ربات و Group Privacy را بررسی کن."
+        )
+
+
+async def _send_default_install_animation(context: ContextTypes.DEFAULT_TYPE, chat_id: int, gif_id: str = "") -> bool:
+    """Send the group's saved GIF, or FOXY's bundled install animation."""
+    asset = Path(__file__).resolve().parent / "assets" / "foxy_installed.gif"
+    try:
+        if gif_id:
+            await context.bot.send_animation(
+                chat_id=chat_id, animation=gif_id, caption="🦊✨ من نصب شدم! FOXY آماده‌ست."
+            )
+        elif asset.is_file():
+            with asset.open("rb") as media:
+                await context.bot.send_animation(
+                    chat_id=chat_id, animation=media, caption="🦊✨ من نصب شدم! FOXY آماده‌ست."
+                )
+        else:
+            logger.warning("Telegram installation GIF asset is missing")
+            return False
+        return True
+    except (TelegramError, OSError) as exc:
+        logger.warning("Telegram installation GIF send failed (%s)", type(exc).__name__)
+        return False
+
+
 async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Give the official add link in private chat or initialize the current group."""
+    """Install FOXY in the current group or show the private add link."""
     message = update.effective_message
     chat = update.effective_chat
     if not message or not chat:
@@ -491,30 +542,38 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
         user = update.effective_user
         if not user:
             return
-        installed, owner_id = claim_group_install(_chat_key(chat.id), user.id)
+        group_key = _chat_key(chat.id)
+        installed, owner_id = claim_group_install(group_key, user.id)
         if not installed:
             if str(owner_id) == str(user.id):
-                await message.reply_text("✅ FOXY قبلاً در این گروه نصب شده و مدیریت اصلی همین‌جا برای تو محفوظ است.")
+                set_group_setting(group_key, "speaker_enabled", 1)
+                await message.reply_text(
+                    "✅ FOXY از قبل در این گروه نصب شده بود؛ پاسخ‌گویی هوشمند دوباره روشن شد. 🦊"
+                )
+            else:
+                await message.reply_text(
+                    "ℹ️ FOXY قبلاً در این گروه نصب شده است؛ مالک داخلی گروه تغییر نکرده."
+                )
             return
-        set_group_setting(_chat_key(chat.id), "speaker_enabled", 1)
-        set_group_setting(_chat_key(chat.id), "welcome_enabled", 1)
+
+        set_group_setting(group_key, "speaker_enabled", 1)
+        set_group_setting(group_key, "welcome_enabled", 1)
         await _setup_group_chat(context.bot, chat)
+        privacy_notice = await _telegram_group_read_access_notice(context.bot, chat)
+        owner_name = user.full_name or user.username or str(user.id)
         welcome = (
-            f"🦊 FOXY AI در گروه «{chat.title or 'گروه شما'}» نصب شد!\n\n"
-            "👑 تو به‌عنوان مالک اصلی FOXY در این گروه ثبت شدی؛ این نقش فقط برای همین گروه است.\n"
-            "🛡 برای مدیرکردن یک نفر، روی پیام او ریپلای کن و «ادمین کردن» را بفرست؛ برای لغو، «حذف ادمین» را بفرست.\n"
-            "🤖 هوش مصنوعی گروه روشن است و به پیام‌های عادی پاسخ می‌دهد. برای کنترلش بنویس «هوش مصنوعی خاموش» یا «هوش مصنوعی روشن».\n"
-            "🎮 بازی‌های تازه: «بازی حدس عدد» و «بازی کلمات».\n"
-            "برای راهنما بنویس «راهنما»."
+            f"🦊 سلام! من FOXY AI هستم و در گروه «{chat.title or 'گروه شما'}» نصب شدم.\n\n"
+            f"👑 رئیست کیه؟ «{owner_name}»؛ چون اولین نفر «نصب» را فرستاد، مالک داخلی FOXY در این گروه ثبت شد.\n"
+            "🛡 این نقش فقط برای تنظیمات داخلی FOXY است و مدیر واقعی تلگرام را تغییر نمی‌دهد.\n"
+            "🤖 پاسخ‌گویی هوشمند روشن است و پیام‌های متنی دریافتی گروه را پردازش می‌کنم.\n"
+            "🔐 اطلاع به اعضا: متن و کپشن پیام‌هایی که برای FOXY قابل‌دسترسی باشند، برای تولید پاسخ به سرویس هوش مصنوعی متصل ارسال و در تاریخچه گفتگو نگهداری می‌شوند؛ اطلاعات خصوصی نفرستید.\n"
+            "🎮 بازی‌های گروهی: «بازی حدس عدد» و «بازی کلمات».\n"
+            "برای راهنما بنویسید «راهنما». 🦊✨"
+            + privacy_notice
         )
-        gif_id = str(get_group_settings(_chat_key(chat.id)).get("welcome_gif_id") or "")
-        if gif_id:
-            try:
-                await context.bot.send_animation(chat_id=chat.id, animation=gif_id, caption=welcome[:900])
-            except TelegramError:
-                await message.reply_text(welcome)
-        else:
-            await message.reply_text(welcome)
+        await message.reply_text(welcome, disable_web_page_preview=True)
+        gif_id = str(get_group_settings(group_key).get("welcome_gif_id") or "")
+        await _send_default_install_animation(context, chat.id, gif_id)
         return
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton("➕ افزودن FOXY AI به گروه", url="https://t.me/foxyai_1bot?startgroup=download")
@@ -1860,6 +1919,39 @@ async def group_modlog(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.effective_message.reply_text("\n".join(lines)[:3900])
 
 
+async def group_nontext_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Receive and count non-text group messages; media is not sent to the text-only AI."""
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if (
+        not message or not chat or not user or user.is_bot
+        or chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}
+    ):
+        return
+    settings = get_group_settings(_chat_key(chat.id))
+    if not int(settings.get("group_installed") or 0):
+        return
+    media_kinds = [
+        name for name, present in (
+            ("photo", bool(message.photo)),
+            ("video", bool(message.video)),
+            ("document", bool(message.document)),
+            ("audio", bool(message.audio)),
+            ("voice", bool(message.voice)),
+            ("sticker", bool(message.sticker)),
+            ("animation", bool(message.animation)),
+            ("video_note", bool(message.video_note)),
+            ("location", bool(message.location)),
+        ) if present
+    ]
+    logger.info("Telegram group non-text message received: media_kinds=%s", ",".join(media_kinds) or "other")
+    try:
+        await _moderate_group_message(update, context)
+    except Exception as exc:
+        logger.warning("Telegram non-text group moderation failed (%s)", type(exc).__name__)
+
+
 async def group_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
@@ -2026,8 +2118,14 @@ def build_telegram_application() -> Application | None:
         application.add_handler(CommandHandler(name, handler))
     application.add_handler(ChatMemberHandler(group_bot_membership, ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, group_welcome))
-    application.add_handler(MessageHandler(filters.ANIMATION, capture_welcome_gif))
     application.add_handler(MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, text_chat))
+    application.add_handler(
+        MessageHandler(
+            filters.ALL & ~filters.TEXT & ~filters.CAPTION & ~filters.COMMAND,
+            group_nontext_message,
+        ),
+        group=1,
+    )
 
     async def _handle_telegram_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         error = context.error
