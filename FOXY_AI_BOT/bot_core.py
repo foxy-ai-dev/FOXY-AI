@@ -2075,6 +2075,10 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/status": status, "/game": foxy_game_command, "/minigame": foxy_game_command,
             "/install": install_group, "/installgroup": install_group,
             "/numbergame": group_number_game, "/wordgame": group_word_game,
+            "/date": date_feature, "/time": time_feature,
+            "/ban": soft_ban_user, "/unban": soft_unban_user,
+            "/voicecall": voice_call_unavailable, "/endvoicecall": voice_call_unavailable,
+            "/groupstats": group_stats_top,
             "/ownertransfer": transfer_group_owner, "/acceptowner": confirm_owner_transfer,
             "/confirmowner": confirm_owner_transfer,
         }
@@ -2100,6 +2104,13 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             return True
         return False
     text = _normalize_menu_text(raw)
+
+    # Accept both «قفل فیلم» and «فیلم قفل» forms.
+    lock_instruction = parse_lock_instruction(raw)
+    if lock_instruction:
+        action, lock_key = lock_instruction
+        await group_lock_control(message, action, lock_key)
+        return True
 
     # Content locks use the same labels as the Soroush group-management menu.
     for label, lock_key in sorted(_LOCK_ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
@@ -2182,7 +2193,17 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("تنظیم قوانین", setrules, "args"),
         ("اخطار", warn, "none"),
         ("تعداد اخطار", warnings, "none"),
+        ("حذف اخطار", clearwarns, "none"),
+        ("پاک کردن اخطار", clearwarns, "none"),
         ("پاک کردن اخطارها", clearwarns, "none"),
+        ("بن", soft_ban_user, "none"),
+        ("آن بن", soft_unban_user, "none"),
+        ("آنبن", soft_unban_user, "none"),
+        ("تاریخ", date_feature, "none"),
+        ("زمان", time_feature, "none"),
+        ("ساعت", time_feature, "none"),
+        ("کال", voice_call_unavailable, "none"),
+        ("قطع کال", voice_call_unavailable, "none"),
         ("حذف پیام", delete_replied, "none"),
         ("سنجاق پیام", pin_replied, "none"),
         ("برداشتن سنجاق", unpin_replied, "none"),
@@ -2209,6 +2230,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("حذف لقب", remove_group_nickname, "none"),
         ("حذف اصل", remove_group_original, "none"),
         ("حذف قوانین", clear_group_rules, "none"),
+        ("سخنگو روشن", lambda m: set_group_speaker(m, True), "none"),
+        ("سخنگو خاموش", lambda m: set_group_speaker(m, False), "none"),
         ("داستان", story_feature, "args"),
         ("دیالوگ", dialogue_feature, "args"),
         ("دانستنی", fact_feature, "args"),
@@ -2309,6 +2332,12 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/dbstatus": db_status,
             "/admin": admin_panel,
             "/rules": rules,
+            "/date": date_feature,
+            "/time": time_feature,
+            "/ban": soft_ban_user,
+            "/unban": soft_unban_user,
+            "/voicecall": voice_call_unavailable,
+            "/endvoicecall": voice_call_unavailable,
             "/setrules": setrules,
             "/warn": warn,
             "/warnings": warnings,
@@ -2427,7 +2456,11 @@ async def catch_all(message):
             return
         if not bool(settings.get("speaker_enabled", 1)):
             return
-        await _reply_group_ai(message, text, chat_id, user_id)
+        prompt = text[1:].strip() if text.startswith("!") else text
+        if not prompt:
+            await message.reply("بعد از ! متن سؤال را بنویس.")
+            return
+        await _reply_group_ai(message, prompt, chat_id, user_id)
         return
     # Persian menu labels are available in private chat too; all slash commands
     # remain as compatibility aliases but are no longer needed by users.
@@ -2445,6 +2478,11 @@ async def catch_all(message):
         display_name = getattr(sender, "full_name", None) or getattr(sender, "first_name", None) or str(user_id)
         await message.reply(handle_challenge_answer(chat_id, str(user_id), str(display_name), text))
         return
+    if text.startswith("!"):
+        text = text[1:].strip()
+        if not text:
+            await message.reply("بعد از ! متن سؤال را بنویس.")
+            return
     route, prepared = route_message(text)
     if route == "ignore":
         return
