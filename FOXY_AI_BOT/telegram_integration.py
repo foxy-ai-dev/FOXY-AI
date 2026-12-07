@@ -33,7 +33,7 @@ from telegram.ext import (
 
 from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request, invalidate_training_context_cache
 from jokes import get_joke
-from entertainment_features import get_entertainment_reply
+from entertainment_features import get_entertainment_reply, get_dua_reply
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
@@ -418,6 +418,7 @@ async def _setup_group_chat(
                 BotCommand("rules", "قوانین گروه"),
                 BotCommand("groupinfo", "اطلاعات گروه"),
                 BotCommand("download", "دانلود فایل با ریپلای"),
+                BotCommand("dua", "دعای موضوعی"),
                 BotCommand("install", "نصب و نمایش راهنمای گروه"),
             ],
             scope=BotCommandScopeChat(chat_id=chat.id),
@@ -868,8 +869,12 @@ async def _run_shared_persian_feature(
         return True
     group_mode = chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}
 
+    if command == "/dua":
+        await message.reply_text(get_dua_reply(args, _chat_key(chat.id)))
+        return True
+
     local_kinds = {
-        "/riddle": "riddle", "/dua": "dua", "/motivation": "motivation",
+        "/riddle": "riddle", "/motivation": "motivation",
         "/anecdote": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
     }
     if command in local_kinds:
@@ -982,6 +987,11 @@ async def group_clear_rules(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     set_group_setting(chat_id, "rules", "")
     log_action(chat_id, update.effective_user.id, None, "clearrules")
     await update.effective_message.reply_text("✅ قوانین گروه حذف شد.")
+
+
+async def dua_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Telegram slash-command entry point for topic-based suggested prayers."""
+    await _run_shared_persian_feature(update, context, "/dua", _args(context))
 
 
 async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
@@ -2820,6 +2830,7 @@ def build_telegram_application() -> Application | None:
         ("joke", joke),
         ("challenge", challenge_command),
         ("download", download_command),
+        ("dua", dua_command),
         ("install", installgroup_command),
         ("installgroup", installgroup_command),
         ("search", search_command),
