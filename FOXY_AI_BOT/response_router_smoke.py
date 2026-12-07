@@ -14,9 +14,25 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
         clear_training_prompt, delete_learning_document, get_training_prompt,
         get_training_prompt_meta, init_db, list_learning_documents,
         save_learning_document, search_learning_documents, set_training_prompt,
+        get_group_settings, set_group_setting,
     )
+    from ai_service import _reply_style_instruction
 
     init_db()
+
+    # Group writing styles are persistent and default safely for existing groups.
+    initial_style = get_group_settings("writer-style-smoke-group").get("reply_style")
+    assert initial_style == "casual", initial_style
+    for style in ("polite", "casual", "brief", "verbose", "fun", "default"):
+        set_group_setting("writer-style-smoke-group", "reply_style", style)
+        assert get_group_settings("writer-style-smoke-group")["reply_style"] == style
+    assert _reply_style_instruction("polite")
+    assert _reply_style_instruction("casual")
+    assert _reply_style_instruction("brief")
+    assert _reply_style_instruction("verbose")
+    assert _reply_style_instruction("fun")
+    assert _reply_style_instruction("default") == ""
+    print("FOXY group writing style persistence and prompt mapping: passed")
 
     FAST_CASES = (
         "سلام", "سَلام؟", "سلام‌فاکسی", "درود", "صبح بخیر", "صبح‌بخیر", "شب بخیر", "شب‌بخیر",
