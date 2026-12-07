@@ -1,6 +1,7 @@
 """Fast smoke checks for Persian, no-slash command routing."""
 from persian_commands import resolve_persian_command
 from entertainment_features import get_entertainment_reply
+from jokes import get_joke, get_joke_categories, get_joke_idea_count, get_joke_variant_count
 
 CASES = {
     "راهنما": ("/help", ""),
@@ -22,6 +23,10 @@ CASES = {
     "حالت پرحرف": ("/writerstyle", "verbose"),
     "حالت شوخ": ("/writerstyle", "fun"),
     "حالت خاموش": ("/writerstyle", "default"),
+    "جوک": ("/joke", ""),
+    "جوک هوش مصنوعی": ("/joke", "هوش مصنوعی"),
+    "شوخی برنامه نویسی": ("/joke", "برنامه نویسی"),
+    "دسته‌های جوک": ("/joke", "دسته ها"),
     "چیستان": ("/riddle", ""),
     "دعا": ("/dua", ""),
     "انگیزشی": ("/motivation", ""),
@@ -88,4 +93,18 @@ for kind in ("riddle", "dua", "motivation", "memory", "pnp", "text", "sermon"):
     assert fourth != picks[-1], (kind, picks, fourth)
     assert get_entertainment_reply(kind, "entertainment-other-chat")
 
-print(f"Persian no-slash command router: {len(CASES)} aliases, entertainment variation and non-command fallbacks passed")
+# The attached FOXY pack contains 200 distinct ideas and five exact writing
+# variants per idea, for 1,000 selectable joke texts.
+assert get_joke_idea_count() == 200
+assert get_joke_variant_count() == 1000
+joke_categories = get_joke_categories()
+assert len(joke_categories) == 10
+assert get_joke("دسته‌ها", "joke-categories-smoke").startswith("🎭 دسته‌های جوک")
+assert "دستهٔ" in get_joke("دسته ناموجود", "joke-invalid-category-smoke")
+for category in joke_categories:
+    picks = [get_joke(category, f"joke-category-{category}") for _ in range(10)]
+    assert len(set(picks)) == 10, (category, picks)
+programming_joke = get_joke("برنامه‌نویسی", "joke-alias-smoke")
+assert "دستهٔ" not in programming_joke
+
+print(f"Persian no-slash command router: {len(CASES)} aliases, 1,000 joke variants, 10 categories, entertainment variation and non-command fallbacks passed")
