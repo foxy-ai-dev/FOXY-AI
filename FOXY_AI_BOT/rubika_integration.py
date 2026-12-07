@@ -923,7 +923,7 @@ class RubikaClient:
             elif command == "/status":
                 await self.send_message(chat_id, await self._status_text(chat_id, False), message_id)
             elif command == "/joke":
-                await self.send_message(chat_id, get_joke(), message_id)
+                await self.send_message(chat_id, get_joke(args, chat_id), message_id)
             return True
 
         if command == "/ask":
@@ -2612,7 +2612,7 @@ class RubikaClient:
             await self._search(chat_id, str(message.get("message_id") or ""), args, research=True, sender_id=sender_id, group_mode=True)
             return
         if command == "/joke":
-            await self.send_message(chat_id, get_joke(), str(message.get("message_id") or ""))
+            await self.send_message(chat_id, get_joke(args, chat_id), str(message.get("message_id") or ""))
             return
         if command == "/download":
             await self._download_replied_file(chat_id, message, sender_id)
