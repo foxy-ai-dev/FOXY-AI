@@ -346,26 +346,27 @@ jobs:
               await ti.text_chat(plain_update, SimpleNamespace(bot=bot))
               assert ti._run_ai.await_count == 0, "uninstalled groups must stay silent"
 
-              # After installation, ordinary messages are moderation-only and never reach AI.
+              # After installation, the enabled group speaker sends ordinary substantive messages to AI.
               set_group_setting(ti._chat_key(chat.id), "group_installed", 1)
               set_group_setting(ti._chat_key(chat.id), "speaker_enabled", 1)
               await ti.text_chat(plain_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 0, "ordinary group messages must not trigger FOXY"
+              assert ti._run_ai.await_count == 1, "enabled group speaker must answer ordinary messages"
+              assert ti._run_ai.await_args.args == (plain_update, "سلام گروه")
+              assert ti._run_ai.await_args.kwargs == {"group_mode": True, "rate_checked": True}
 
               wake_message = SimpleNamespace(
                   text="فاکسی، امروز چه خبره؟", caption=None, reply_to_message=None, reply_text=AsyncMock()
               )
               wake_update = SimpleNamespace(effective_message=wake_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(wake_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 0, "a wake word alone must not trigger AI"
-              assert "فاکسی هوش مصنوعی" in wake_message.reply_text.await_args.args[0]
+              assert ti._run_ai.await_count == 2, "an addressed substantive message should reach AI"
 
               caption_message = SimpleNamespace(
                   text=None, caption="@foxyai_1bot این عکس چیه؟", reply_to_message=None, reply_text=AsyncMock()
               )
               caption_update = SimpleNamespace(effective_message=caption_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(caption_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 0, "a caption mention alone must not trigger AI"
+              assert ti._run_ai.await_count == 3, "a caption mention with a question should reach AI"
 
               reply_message = SimpleNamespace(
                   text="این مورد رو هم بررسی کن",
@@ -375,7 +376,7 @@ jobs:
               )
               reply_update = SimpleNamespace(effective_message=reply_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(reply_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 0, "a reply to FOXY alone must not trigger AI"
+              assert ti._run_ai.await_count == 4, "a substantive reply to FOXY should reach AI"
 
               # Only the dedicated command runs AI in a group after the wake word.
               explicit_message = SimpleNamespace(
@@ -386,7 +387,7 @@ jobs:
                   effective_message=explicit_message, effective_user=user, effective_chat=chat
               )
               await ti.text_chat(explicit_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 1
+              assert ti._run_ai.await_count == 5
               assert ti._run_ai.await_args.args == (explicit_update, "امروز چه خبره؟")
               assert ti._run_ai.await_args.kwargs == {"group_mode": True, "rate_checked": True}
 
@@ -398,7 +399,7 @@ jobs:
                   effective_message=armed_message, effective_user=user, effective_chat=chat
               )
               await ti.text_chat(armed_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 1
+              assert ti._run_ai.await_count == 5
               assert "پیام بعدی" in armed_message.reply_text.await_args.args[0]
 
               followup_message = SimpleNamespace(
@@ -409,7 +410,7 @@ jobs:
                   effective_message=followup_message, effective_user=user, effective_chat=chat
               )
               await ti.text_chat(followup_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 2
+              assert ti._run_ai.await_count == 6
               assert ti._run_ai.await_args.args == (followup_update, "لطفاً آخرین خبرها را بررسی کن")
 
               # End the sender's personal AI session before testing the separate
@@ -421,7 +422,7 @@ jobs:
                   effective_message=stop_message, effective_user=user, effective_chat=chat
               )
               await ti.text_chat(stop_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 2
+              assert ti._run_ai.await_count == 6
               stop_message.reply_text.assert_awaited_once()
               assert "حالت هوش مصنوعی تو خاموش شد" in stop_message.reply_text.await_args.args[0]
 
@@ -433,7 +434,7 @@ jobs:
               )
               off_update = SimpleNamespace(effective_message=off_message, effective_user=user, effective_chat=chat)
               await ti.text_chat(off_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 2
+              assert ti._run_ai.await_count == 6
               off_message.reply_text.assert_awaited_once()
               assert "سخنگوی هوشمند این گروه خاموش است" in off_message.reply_text.await_args.args[0]
               set_group_setting(ti._chat_key(chat.id), "speaker_enabled", 1)
@@ -447,7 +448,7 @@ jobs:
                   effective_message=wake_only, effective_user=user, effective_chat=chat
               )
               await ti.text_chat(wake_only_update, SimpleNamespace(bot=bot))
-              assert ti._run_ai.await_count == 2
+              assert ti._run_ai.await_count == 6
               wake_only.reply_text.assert_awaited_once()
               ti.allow_ai_request = original_rate_guard
 
