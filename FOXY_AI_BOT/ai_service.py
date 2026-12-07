@@ -414,6 +414,15 @@ async def classify_group_admin_request(prompt: str) -> dict | None:
 
 
 async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = "", *, group_mode: bool = False, rate_checked: bool = False) -> str:
+    # Prepared small-talk and identity answers bypass the external model even in persistent AI mode.
+    try:
+        from response_router import route_message
+        ready_mode, ready_text = route_message(prompt)
+        if ready_mode == "ready" and ready_text:
+            return ready_text
+    except Exception:
+        pass
+
     # Search only for clearly time-sensitive or search-oriented AI requests.
     # This keeps ordinary conversation fast while making the explicit AI mode
     # capable of using the project's configured web-search backend.

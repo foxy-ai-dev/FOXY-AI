@@ -21,6 +21,9 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     FAST_CASES = (
         "سلام", "سَلام؟", "سلام‌فاکسی", "درود", "صبح بخیر", "صبح‌بخیر", "شب بخیر", "شب‌بخیر",
         "فاکسی", "فاکسی جان", "فاکسی خوبی؟", "خوبی؟", "چطوری؟",
+        "سازنده‌ات کیه", "سازنده ات کیه", "فاکسی سازنده‌ات کیه",
+        "توسعه‌دهنده‌ات کیه", "چه کسی تو را ساخته", "من رفتم",
+        "من دیگه رفتم", "من باید برم", "فعلا خداحافظ", "شب خوش",
         "چه خبر", "مرسی", "ممنون", "خداحافظ", "خخخخ",
     )
     for phrase in FAST_CASES:
@@ -59,6 +62,13 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert process_ai_activation("پاسخ در پلتفرم دیگر", "rubika", "private-1", 42) == ("none", None)
     assert process_ai_activation("پاسخ در گفتگوی دیگر", "telegram", "private-2", 42) == ("none", None)
     assert process_ai_activation("ادامه پرسش", "telegram", "private-1", 42) == ("run", "ادامه پرسش")
+
+    # AI activation stays enabled for this sender until explicitly disabled.
+    assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "persistent-1", 42) == ("armed", None)
+    assert process_ai_activation("سؤال اول", "telegram", "persistent-1", 42) == ("run", "سؤال اول")
+    assert process_ai_activation("سؤال دوم", "telegram", "persistent-1", 42) == ("run", "سؤال دوم")
+    assert process_ai_activation("فاکسی هوش مصنوعی خاموش شو", "telegram", "persistent-1", 42) == ("disabled", None)
+    assert process_ai_activation("سؤال سوم", "telegram", "persistent-1", 42) == ("none", None)
 
     # The full owner prompt is versioned and survives a new storage connection.
     first = set_training_prompt("همیشه فارسی روان پاسخ بده و در صورت تردید سؤال بپرس.")

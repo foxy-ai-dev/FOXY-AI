@@ -1084,6 +1084,17 @@ def clear_training_prompt() -> dict[str, Any]:
     return {"version": version, "updated_at": updated_at, "length": 0, "saved": False}
 
 
+def set_ai_mode(platform: str, chat_id: str, user_id: str | int) -> None:
+    """Enable persistent AI mode for one sender in one chat/platform."""
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO ai_pending_requests(platform,chat_id,user_id,expires_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(platform,chat_id,user_id) DO UPDATE SET expires_at=excluded.expires_at",
+            (str(platform), str(chat_id), str(user_id), 4102444800),
+        )
+
+
 def set_pending_ai(platform: str, chat_id: str, user_id: str | int, ttl_seconds: int = 600) -> None:
     expires_at = int(time.time()) + max(30, min(1800, int(ttl_seconds)))
     with _connect() as db:
@@ -1110,6 +1121,8 @@ def consume_pending_ai(platform: str, chat_id: str, user_id: str | int) -> bool:
         if USE_POSTGRES:
             sql += " FOR UPDATE"
         row = _execute(db, sql, (str(platform), str(chat_id), str(user_id))).fetchone()
+        if row and int(row["expires_at"]) == 4102444800:
+            return True
         _execute(
             db,
             "DELETE FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?",

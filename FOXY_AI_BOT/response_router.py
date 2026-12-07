@@ -25,6 +25,8 @@ _READY_RESPONSES = {
     ),
     "identity": (
         "من FOXY AI هستم؛ دستیار هوشمندی که می‌تونه گفت‌وگو کنه، به سؤال‌ها جواب بده و بعضی کارهای گروه رو انجام بده. 🦊",
+        "من فاکسی هستم؛ دستیار هوشمندی ساخته‌شده توسط Nevrox Studio و Mr Foxy. 🦊 سایت سازنده: https://nevroxstudio.ir/",
+        "سازنده من Nevrox Studio است و Mr Foxy از سازندگان من محسوب می‌شود. 🦊",
     ),
     "capabilities": (
         "می‌تونم به سؤال‌ها جواب بدم، گفت‌وگو کنم، بازی‌های گروهی اجرا کنم و در حد دسترسی‌های ربات به مدیریت گروه کمک کنم. سؤال‌های پیچیده رو هم برای تحلیل به هوش مصنوعی می‌فرستم. 🦊",
@@ -56,11 +58,17 @@ _ALIASES = {
     },
     "goodbye": {
         "خداحافظ", "فعلا", "فعلاً", "بای", "خدانگهدار", "شب بخیر",
+        "من رفتم", "من دیگه رفتم", "من باید برم", "فعلا خداحافظ",
+        "خداحافظ فاکسی", "شب خوش", "روز خوش", "تا بعد", "میبینمت",
     },
     "identity": {
         "فاکسی", "فاکسی جان", "foxy", "foxy ai",
         "تو کی هستی", "تو چی هستی", "اسمت چیه", "اسم تو چیه",
         "فاکسی کیه", "کیه", "خودتو معرفی کن",
+        "فاکسی سازنده ات کیه", "سازنده ات کیه", "سازنده تو کیه",
+        "سازنده فاکسی کیه", "فاکسی رو کی ساخته", "چه کسی تو رو ساخته",
+        "چه کسی فاکسی رو ساخته", "توسعه دهنده ات کیه", "توسعه دهنده تو کیه",
+        "سازنده هوش مصنوعی فاکسی کیه", "سازندگان تو کیا هستن",
     },
     "capabilities": {
         "چه کارهایی بلدی", "چه کارایی بلدی", "چه قابلیت هایی داری", "چه قابلیتهایی داری",
@@ -134,23 +142,29 @@ def extract_ai_prompt(text: str) -> str | None:
 
 
 def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
-    """Start an explicit AI request or consume that sender's one-shot follow-up."""
-    from storage import clear_pending_ai, consume_pending_ai, set_pending_ai
+    """Enable persistent AI mode for this sender, or run one explicitly triggered prompt."""
+    from storage import clear_pending_ai, consume_pending_ai, set_ai_mode
+
+    normalized = _normalize(text)
+    if normalized in {
+        "فاکسی هوش مصنوعی خاموش شو", "هوش مصنوعی خاموش شو",
+        "فاکسی خاموش شو", "خاموش شو", "حالت عادی", "غیرفعال کن",
+        "غیر فعال کن", "خروج از حالت هوش مصنوعی",
+    }:
+        clear_pending_ai(platform, chat_id, user_id)
+        return "disabled", None
 
     prompt = extract_ai_prompt(text)
     if prompt is not None:
-        clear_pending_ai(platform, chat_id, user_id)
         if prompt.strip():
             return "run", prompt.strip()
-        set_pending_ai(platform, chat_id, user_id, ttl_seconds=600)
+        set_ai_mode(platform, chat_id, user_id)
         return "armed", None
 
     if consume_pending_ai(platform, chat_id, user_id):
         follow_up = str(text or "").strip()
         if follow_up:
             return "run", follow_up
-        set_pending_ai(platform, chat_id, user_id, ttl_seconds=600)
-        return "armed", None
     return "none", None
 
 
