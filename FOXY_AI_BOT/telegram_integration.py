@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from telegram import BotCommand, BotCommandScopeChat, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, BotCommandScopeChat, ChatPermissions, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -92,6 +92,62 @@ from storage import (
 
 logger = logging.getLogger("foxy_ai.telegram")
 _GROUP_INSTALL_NOTICE_SENT: set[str] = set()
+
+# Native copy-to-clipboard buttons are supported by Telegram Bot API 7.11+.
+# Keep the copied payload exact: labels are only visual hints.
+_GENERAL_COPY_COMMANDS = (
+    "پرسش از فاکسی [سؤال]", "جستجو [موضوع]", "پژوهش [موضوع]", "راهنما",
+    "بازی حدس عدد", "بازی کلمات", "چالش روز", "چالش راهنما",
+    "چالش جواب [پاسخ]", "چالش رتبه", "جوک", "شوخی",
+    "جوک هوش مصنوعی", "شوخی برنامه‌نویسی", "دسته‌های جوک",
+    "داستان", "دیالوگ", "دانستنی", "فال", "بیو", "چیستان",
+    "انگیزشی", "خاطره", "پ ن پ", "تکست", "خطبه",
+    "فهرست سوره‌ها", "سوره [نام]", "سوره [نام] صفحه [شماره]",
+    "آیه [شماره سوره]:[شماره آیه]", "آیه تصادفی", "دعا کن",
+    "دعای آرامش", "دعای امتحان", "دعای سلامتی", "دعای خانواده",
+    "دعای موفقیت", "دعای سفر", "فونت فارسی", "فونت انگلیسی",
+    "سعدی", "حدیث", "ارز [نام]", "ارز طلا", "بورس",
+    "اوقات شرعی [شهر]", "ذخیره یادداشت [متن]", "یادداشت‌ها",
+    "فراموشی یادداشت‌ها", "پاک کردن تاریخچه", "نظرسنجی [پرسش]",
+    "رأی [شماره]", "نتیجه نظرسنجی", "بستن نظرسنجی", "پروفایل",
+    "آمار من", "راهنمای مدیریت", "نصب",
+)
+
+_GROUP_COPY_COMMANDS = (
+    "بن", "آن بن", "اخطار", "تعداد اخطار", "حذف اخطار",
+    "سکوت", "حذف سکوت", "اخراج", "ویژه", "حذف ویژه", "معاف",
+    "حذف معاف", "حذف پیام", "سنجاق پیام", "برداشتن سنجاق", "گزارش",
+    "هوش مصنوعی روشن", "هوش مصنوعی خاموش", "حالت مودب",
+    "حالت خودمانی", "حالت کم‌حرف", "حالت پرحرف", "حالت شوخ",
+    "حالت خاموش", "حالت کنونی", "ضدلینک روشن", "ضدلینک خاموش",
+    "ضداسپم روشن", "ضداسپم خاموش", "ضدتکرار روشن",
+    "ضدتکرار خاموش", "خوشامدگویی روشن", "خوشامدگویی خاموش",
+    "تنظیم پیام خوشامدگویی [متن]", "قفل گروه", "بازکردن قفل گروه",
+    "عکس قفل", "لینک قفل", "عکس باز", "لیست قفل",
+    "اخطار لینک روشن", "اخطار لینک خاموش", "تنظیم قوانین [متن]",
+    "قوانین", "فیلتر واژه اضافه [عبارت]", "فیلتر واژه حذف [عبارت]",
+    "فیلتر واژه نمایش", "اطلاعیه [متن]", "گزارش مدیریت",
+    "آمار گروه", "اطلاعات گروه", "نظرسنجی [پرسش]", "رأی [شماره]",
+    "نتیجه نظرسنجی", "بستن نظرسنجی",
+)
+
+
+def _copy_command_keyboard(commands: Iterable[str]) -> InlineKeyboardMarkup:
+    """Create native Telegram buttons that copy each exact Persian command."""
+    values = tuple(command for command in commands if command and len(command) <= 256)
+    if len(values) > 100:
+        raise ValueError("Telegram inline keyboards support at most 100 copy buttons")
+    rows = []
+    for index in range(0, len(values), 2):
+        rows.append([
+            InlineKeyboardButton(
+                text=f"📋 {command}",
+                copy_text=CopyTextButton(text=command),
+            )
+            for command in values[index:index + 2]
+        ])
+    return InlineKeyboardMarkup(rows)
+
 
 # Hosted Telegram Bot API download limit for bots.
 MAX_TELEGRAM_DOWNLOAD_BYTES = 20 * 1024 * 1024
@@ -616,7 +672,10 @@ async def installgroup_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(general_help_text("تلگرام"))
+    await update.effective_message.reply_text(
+        general_help_text("تلگرام") + "\n\n📋 برای کپی خودکار هر دستور، دکمهٔ همان دستور را بزن.",
+        reply_markup=_copy_command_keyboard(_GENERAL_COPY_COMMANDS),
+    )
 
 
 async def about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2185,7 +2244,10 @@ async def capture_welcome_gif(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def group_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _require_group_admin(update, context):
         return
-    await update.effective_message.reply_text(group_help_text("تلگرام"))
+    await update.effective_message.reply_text(
+        group_help_text("تلگرام") + "\n\n📋 برای کپی خودکار هر دستور مدیریتی، دکمهٔ همان دستور را بزن.",
+        reply_markup=_copy_command_keyboard(_GROUP_COPY_COMMANDS),
+    )
 
 
 async def group_warn(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
