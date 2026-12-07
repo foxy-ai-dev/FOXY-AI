@@ -44,12 +44,11 @@ assert "hosted_userbot_manager.public_status()" in web
 assert "ai_health_status()" in web
 assert "await close_http_client()" in web
 
-# Initialize the shared database once before platform adapters and release tasks.
+# Initialize the shared database once before platform adapters start.
 web_lifespan = web[web.index("async def lifespan(app: FastAPI):"):]
-known_targets = web[web.index("def _known_release_targets("):web.index("async def _telegram_send_notice(")]
 assert "init_db()" in web_lifespan
 assert web_lifespan.index("init_db()") < web_lifespan.index("if TELEGRAM_BOT_TOKEN:")
-assert "init_db()" not in known_targets, "Per-adapter concurrent DB initialization can race"
+assert "def _known_release_targets(" not in web
 assert "_remove_legacy_soroush_webhook" not in web
 assert 'os.getenv("BOT_TOKEN"' not in web
 assert "attapy" not in web
@@ -94,23 +93,27 @@ assert "async def close_http_client()" in (root / "ai_service.py").read_text(enc
 assert "FOXY AI هستم" in (root / "response_router.py").read_text(encoding="utf-8")
 assert "await self.delete_message(chat_id, status_id)" in rubika
 
-# Deployment messaging is deliberately a single compact completion notice per chat.
-assert 'RELEASE_VERSION = "1.3.1"' in release_info
-assert "RENDER_GIT_COMMIT" in release_info
-assert "UPDATE_COMPLETE_MESSAGE" in update_notifications
-assert "claim_release_notice" in update_notifications
+# Deployment notices are intentionally disabled; only the panel owner can send manual group updates.
 for name, source in (
     ("Soroush", core), ("Telegram", telegram), ("Rubika", rubika),
 ):
-    assert "send_release_notice_once" in source, f"{name} adapter is missing post-deploy chat notice"
-assert "notify_release_targets" in web
-assert "notify_update_in_progress_targets" not in web
-assert "_announce_telegram_release(in_progress=True)" not in web
-assert "_announce_rubika_release(in_progress=True)" not in web
-assert "notify_release_targets" in hosted
-assert "_announce_soroush_release(in_progress=True)" not in hosted
-assert "list_installed_group_chat_ids" in (root / "storage.py").read_text(encoding="utf-8")
+    assert "send_release_notice_once" not in source, f"{name} must not send automatic release notices"
+assert "notify_release_targets" not in web
+assert "notify_release_targets" not in hosted
+for route in (
+    "/api/foxy-admin/broadcast/targets",
+    "/api/foxy-admin/broadcast",
+):
+    assert route in web, f"Missing owner-only broadcast route: {route}"
+assert "send_manual_broadcast" in web
+assert "_require_admin(request)" in web
+assert "_check_host(request, require_origin=True)" in web
+assert 'data-tab="broadcast"' in hosted and "📣 گذاشتن آپدیت" in hosted
+assert 'maxlength="3500"' in hosted
+assert "/api/foxy-admin/broadcast/targets" in hosted
+assert 'apiPost("/api/foxy-admin/broadcast"' in hosted
 storage = (root / "storage.py").read_text(encoding="utf-8")
+assert "list_installed_group_chat_ids" in storage
 assert "SUBSTR(CAST(chat_id AS TEXT),1,9)" in storage
 assert "platform_events" in storage and "record_platform_event" in storage
 assert "set_group_speaker_enabled" in storage and "speaker_reenable_at" in storage
@@ -118,7 +121,6 @@ assert "maybe_capture_knowledge_suggestion" in storage
 assert "SHARED_KNOWLEDGE_TOO_LARGE" in storage
 assert "async def _connection_supervisor" in hosted
 assert "timeout=45" in hosted and "timeout=15" in hosted
-assert "notify_update_in_progress_targets" not in web
 
 
 # The owner learning interface is part of the authenticated web dashboard only.

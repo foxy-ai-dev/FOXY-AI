@@ -24,7 +24,6 @@ from mini_game import (
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
 from response_router import extract_wake_prompt, route_message, process_ai_activation
-from update_notifications import send_release_notice_once
 from help_texts import general_help_text, group_help_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
@@ -2856,7 +2855,6 @@ async def catch_all(message):
                 )
             except Exception as exc:
                 logger.debug("Soroush learning suggestion capture skipped (%s)", type(exc).__name__)
-        await send_release_notice_once("soroush", chat_id, message.reply)
         # Welcome new members only after the group owner has explicitly installed FOXY.
         member_list = (
             getattr(message, "new_chat_members", None)
@@ -2981,7 +2979,6 @@ async def catch_all(message):
     if user_id is None:
         return
     # Private conversations receive the release note once after a deploy.
-    await send_release_notice_once("soroush", chat_id, message.reply)
     if text.startswith("/"):
         await _dispatch_persian_menu(message, text)
         return
