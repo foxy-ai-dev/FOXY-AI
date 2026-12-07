@@ -39,6 +39,9 @@ _READY_RESPONSES = {
         "اشکالی نداره! 😊",
         "مهم نیست، بگو چطور کمکت کنم. 🦊",
     ),
+    "ai_off": (
+        "🌙 حالت هوش مصنوعی برای این گفت‌وگو خاموش شد. هر وقت خواستی دوباره «فاکسی هوش مصنوعی» را بفرست. 🦊",
+    ),
 }
 
 _ALIASES = {
@@ -77,6 +80,11 @@ _ALIASES = {
     },
     "apology": {
         "ببخشید", "معذرت", "معذرت میخوام", "ببخشید فاکسی",
+    },
+    "ai_off": {
+        "هوش مصنوعی خاموش شو", "خاموش شو", "حالت عادی",
+        "غیرفعال کن", "غیر فعال کن", "خروج از حالت هوش مصنوعی",
+        "فاکسی هوش مصنوعی خاموش شو",
     },
 }
 
@@ -152,11 +160,14 @@ def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str |
         "غیر فعال کن", "خروج از حالت هوش مصنوعی",
     }:
         clear_pending_ai(platform, chat_id, user_id)
-        return "disabled", None
+        return "none", None
 
     prompt = extract_ai_prompt(text)
     if prompt is not None:
         if prompt.strip():
+            if _normalize(prompt) in {"بیدار شو", "فعال شو", "روشن شو", "حالت هوش مصنوعی", "شروع به کار کن"}:
+                set_ai_mode(platform, chat_id, user_id)
+                return "armed", None
             return "run", prompt.strip()
         set_ai_mode(platform, chat_id, user_id)
         return "armed", None
