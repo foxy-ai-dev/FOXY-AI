@@ -114,6 +114,10 @@ def _digits_to_ascii(value: str) -> str:
     return str(value or "").translate(table)
 
 
+def _digits_to_persian(value: int | str) -> str:
+    return str(value).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
 def _normalize(value: str) -> str:
     text = _digits_to_ascii(str(value or "").strip().casefold())
     text = (
@@ -242,7 +246,7 @@ def format_ayah(record: dict[str, Any], heading: str = "📖 آیه‌ای از 
     translation = str(record["translation"])
     return (
         f"{heading}\n"
-        f"📚 سورهٔ {SURAH_NAMES[surah - 1]}، آیهٔ {ayah}\n\n"
+        f"📚 سورهٔ {SURAH_NAMES[surah - 1]}، آیهٔ {_digits_to_persian(ayah)}\n\n"
         f"{arabic}\n\n"
         f"معنی فارسی:\n{translation}\n\n"
         f"منبع ترجمه: {TRANSLATION_CREDIT}"
@@ -270,20 +274,20 @@ async def render_surah_request(args: str, page_size: int = 4) -> str:
     start = (page - 1) * page_size
     selected = records[start:start + page_size]
     lines = [
-        f"📖 سورهٔ {SURAH_NAMES[surah - 1]} ({surah})",
-        f"صفحهٔ {page} از {pages} — آیه‌های {start + 1} تا {start + len(selected)}",
+        f"📖 سورهٔ {SURAH_NAMES[surah - 1]} ({_digits_to_persian(surah)})",
+        f"صفحهٔ {_digits_to_persian(page)} از {_digits_to_persian(pages)} — آیه‌های {_digits_to_persian(start + 1)} تا {_digits_to_persian(start + len(selected))}",
         "",
     ]
     for item in selected:
         ayah_no = int(item["aya"])
         lines.extend((
-            f"🔹 آیهٔ {ayah_no}",
+            f"🔹 آیهٔ {_digits_to_persian(ayah_no)}",
             str(item["arabic_text"]),
             f"معنی فارسی: {item['translation']}",
             "",
         ))
     if page < pages:
-        lines.append(f"برای ادامه بنویس: «سوره {surah} صفحه {page + 1}»")
+        lines.append(f"برای ادامه بنویس: «سوره {_digits_to_persian(surah)} صفحه {_digits_to_persian(page + 1)}»")
     else:
         lines.append("✅ پایان سوره")
     lines.extend(("", f"منبع ترجمه: {TRANSLATION_CREDIT}"))
@@ -294,7 +298,7 @@ def render_surah_list() -> str:
     lines = ["📚 فهرست ۱۱۴ سورهٔ قرآن کریم:"]
     for start in range(0, 114, 19):
         lines.append("  |  ".join(
-            f"{i + 1}. {SURAH_NAMES[i]}" for i in range(start, min(start + 19, 114))
+            f"{_digits_to_persian(i + 1)}. {SURAH_NAMES[i]}" for i in range(start, min(start + 19, 114))
         ))
     lines.extend((
         "",
