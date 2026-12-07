@@ -341,9 +341,15 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
         payload = {
             "model": AI_MODEL,
             "messages": messages,
-            "temperature": 0.7,
             "max_tokens": _AI_MAX_OUTPUT_TOKENS,
         }
+        # Gemini 3.8 can spend substantial time on internal reasoning by default.
+        # Use low reasoning effort for responsive chat, and avoid legacy sampling
+        # parameters that are not part of the current Gemini 3.8 API contract.
+        if AI_MODEL.casefold().startswith("gemini-3.8"):
+            payload["reasoning_effort"] = "low"
+        else:
+            payload["temperature"] = 0.7
         response = await _http_client().post(
             AI_API_URL,
             json=payload,
