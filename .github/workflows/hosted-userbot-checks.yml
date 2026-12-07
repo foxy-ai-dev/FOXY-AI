@@ -26,6 +26,7 @@ jobs:
         run: |
           python FOXY_AI_BOT/command_router_smoke.py
           python FOXY_AI_BOT/help_texts_smoke.py
+          python FOXY_AI_BOT/quran_service_smoke.py
       - name: Soroush reply-to-file download smoke test
         run: python FOXY_AI_BOT/download_feature_smoke.py
       - name: Deployment notification smoke test
