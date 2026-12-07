@@ -1623,7 +1623,11 @@ async def challenge_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def joke(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(get_joke())
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat:
+        return
+    await message.reply_text(get_joke(_args(context), _chat_key(chat.id)))
 
 
 async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
