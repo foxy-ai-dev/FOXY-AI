@@ -2061,7 +2061,7 @@ async def group_ai_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         log_action(chat_key, user.id, None, "ai-mode", "on" if enabled else "off")
     await message.reply_text(
-        "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد. پیام‌های بعدی‌ات با AI پاسخ داده می‌شوند. 🦊"
+        "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را در پیام بعدی بفرست تا با AI پاسخ بدهم. 🦊"
         if enabled else
         "🌙 حالت هوش مصنوعی تو خاموش شد؛ پاسخ‌های عادی طبق تنظیمات گروه ادامه دارند. 🦊"
     )
