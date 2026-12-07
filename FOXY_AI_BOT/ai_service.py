@@ -271,18 +271,23 @@ def _extract_completion_text(data: object) -> str:
     def collect(value: object) -> list[str]:
         parts: list[str] = []
         if isinstance(value, str):
-            if value.strip():
-                parts.append(value.strip())
+            cleaned = value.strip()
+            if cleaned and cleaned.casefold() not in {"none", "null", "undefined"}:
+                parts.append(cleaned)
         elif isinstance(value, list):
             for block in value:
-                if isinstance(block, str) and block.strip():
-                    parts.append(block.strip())
+                if isinstance(block, str):
+                    cleaned = block.strip()
+                    if cleaned and cleaned.casefold() not in {"none", "null", "undefined"}:
+                        parts.append(cleaned)
                 elif isinstance(block, dict):
                     kind = str(block.get("type") or "").casefold()
                     if kind in {"text", "output_text", "refusal"}:
                         text_value = block.get("text") or block.get("content")
-                        if isinstance(text_value, str) and text_value.strip():
-                            parts.append(text_value.strip())
+                        if isinstance(text_value, str):
+                            cleaned = text_value.strip()
+                            if cleaned and cleaned.casefold() not in {"none", "null", "undefined"}:
+                                parts.append(cleaned)
         return parts
 
     choices = data.get("choices")
