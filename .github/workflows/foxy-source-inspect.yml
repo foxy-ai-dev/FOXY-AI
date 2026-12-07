@@ -412,7 +412,20 @@ jobs:
               assert ti._run_ai.await_count == 2
               assert ti._run_ai.await_args.args == (followup_update, "لطفاً آخرین خبرها را بررسی کن")
 
-              # A direct wake while the speaker is off returns an actionable notice, not AI.
+              # End the sender's personal AI session before testing the separate
+              # group-wide normal speaker switch. Personal AI intentionally bypasses it.
+              stop_message = SimpleNamespace(
+                  text="فاکسی خاموش", caption=None, reply_to_message=None, reply_text=AsyncMock()
+              )
+              stop_update = SimpleNamespace(
+                  effective_message=stop_message, effective_user=user, effective_chat=chat
+              )
+              await ti.text_chat(stop_update, SimpleNamespace(bot=bot))
+              assert ti._run_ai.await_count == 2
+              stop_message.reply_text.assert_awaited_once()
+              assert "حالت هوش مصنوعی تو خاموش شد" in stop_message.reply_text.await_args.args[0]
+
+              # A direct wake while the normal speaker is off returns a notice, not AI.
               set_group_setting(ti._chat_key(chat.id), "speaker_enabled", 0)
               off_message = SimpleNamespace(
                   text="فاکسی این پیام نباید پاسخ AI بگیرد",
