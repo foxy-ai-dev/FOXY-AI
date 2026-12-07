@@ -106,6 +106,7 @@ def _init_db_schema() -> None:
                 rules TEXT NOT NULL DEFAULT '',
                 speaker_enabled INTEGER NOT NULL DEFAULT 1,
                 speaker_reenable_at TEXT NOT NULL DEFAULT '',
+                reply_style TEXT NOT NULL DEFAULT 'casual',
                 locked_types TEXT NOT NULL DEFAULT '[]',
                 special_users TEXT NOT NULL DEFAULT '[]',
                 exempt_users TEXT NOT NULL DEFAULT '[]',
@@ -281,6 +282,7 @@ def _init_db_schema() -> None:
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS previous_permissions TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS speaker_enabled INTEGER NOT NULL DEFAULT 1",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS speaker_reenable_at TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS reply_style TEXT NOT NULL DEFAULT 'casual'",
                 "ALTER TABLE knowledge_suggestions ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS locked_types TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS special_users TEXT NOT NULL DEFAULT '[]'",
@@ -326,7 +328,8 @@ def _init_db_schema() -> None:
                 antispam INTEGER NOT NULL DEFAULT 0,
                 rules TEXT NOT NULL DEFAULT '',
                 speaker_enabled INTEGER NOT NULL DEFAULT 1,
-                speaker_reenable_at TEXT NOT NULL DEFAULT ''
+                speaker_reenable_at TEXT NOT NULL DEFAULT '',
+                reply_style TEXT NOT NULL DEFAULT 'casual'
             );
             CREATE TABLE IF NOT EXISTS warnings (
                 chat_id TEXT NOT NULL,
@@ -495,6 +498,7 @@ def _init_db_schema() -> None:
             "previous_permissions": "TEXT NOT NULL DEFAULT ''",
             "speaker_enabled": "INTEGER NOT NULL DEFAULT 1",
             "speaker_reenable_at": "TEXT NOT NULL DEFAULT ''",
+            "reply_style": "TEXT NOT NULL DEFAULT 'casual'",
             "locked_types": "TEXT NOT NULL DEFAULT '[]'",
             "special_users": "TEXT NOT NULL DEFAULT '[]'",
             "exempt_users": "TEXT NOT NULL DEFAULT '[]'",
@@ -749,7 +753,7 @@ def set_group_speaker_enabled(
 def set_group_setting(chat_id: str, key: str, value: Any) -> None:
     if key not in {
         "antilink", "antispam", "antirepeat", "welcome_enabled", "welcome_text",
-        "bad_words", "previous_permissions", "rules", "speaker_enabled",
+        "bad_words", "previous_permissions", "rules", "speaker_enabled", "reply_style",
         "locked_types", "special_users", "exempt_users", "soft_muted_users", "soft_mutes",
         "nicknames", "originals", "link_warn", "group_installed",
         "group_owner_id", "group_admins", "welcome_gif_id", "voice_call_slug",
