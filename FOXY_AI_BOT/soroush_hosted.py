@@ -262,8 +262,12 @@ button.ghost{background:#121c36;border-color:#6375ad44;box-shadow:none}
     </div>
 
     <div class="subcard" style="margin-top:14px">
-      <div class="section-head"><div><h3>🧠 دستکاری و ویرایش حافظه</h3><p>موارد تأییدشده را اصلاح یا حذف کن؛ نسخهٔ اصلاح‌شده در پاسخ‌های بعدی استفاده می‌شود.</p></div><button id="refresh-memory" class="secondary">تازه‌سازی حافظه</button></div>
-      <div id="knowledge-list" class="memory-list"><div class="empty">برای نمایش حافظه، این بخش را تازه‌سازی کن.</div></div>
+      <div class="section-head"><div><h3>🧠 حافظهٔ مشترک فاکسی</h3><p>این موارد برای پاسخ‌گویی هوش مصنوعی در سروش، تلگرام و روبیکا استفاده می‌شوند؛ یادداشت‌های خصوصی کاربران در این بخش نمایش داده نمی‌شوند.</p></div><button id="refresh-memory" class="secondary">تازه‌سازی حافظه</button></div>
+      <label for="knowledge-new">افزودن مطلب به حافظهٔ مشترک</label>
+      <textarea id="knowledge-new" maxlength="1200" placeholder="مثلاً: نام سازندهٔ FOXY AI، مستر فاکسی است."></textarea>
+      <div class="actions"><button id="knowledge-add">➕ ثبت در حافظه</button></div>
+      <div class="hint">حداکثر ۱۲۰۰ نویسه. پس از ثبت، حافظهٔ مشترک فوراً تازه‌سازی می‌شود و در درخواست‌های بعدی AI در دسترس است.</div>
+      <div id="knowledge-list" class="memory-list"><div class="empty">برای دریافت حافظه، دکمهٔ تازه‌سازی را بزن.</div></div>
     </div>
 
     <div class="subcard" style="margin-top:14px">
@@ -359,6 +363,7 @@ async function loadTraining(){const d=await apiGet("/api/foxy-learning/prompt");
 async function loadDocuments(){const d=await apiGet("/api/foxy-learning/documents");$("documents-meta").textContent="مصرف: "+(d.used_mb||0)+" از "+(d.quota_mb||500)+" مگابایت";const root=$("documents-list");root.replaceChildren();if(!(d.documents||[]).length){root.innerHTML='<div class="empty">هنوز منبع آموزشی بارگذاری نشده است.</div>';return}for(const item of d.documents){const row=document.createElement("div");row.className="doc-item";const info=document.createElement("div");const title=document.createElement("b");title.textContent=item.filename;const small=document.createElement("small");small.textContent=Math.round((item.size_bytes||0)/1024)+" کیلوبایت · "+(item.chunk_count||0)+" بخش";info.append(title,small);const del=document.createElement("button");del.className="danger";del.textContent="حذف";del.onclick=async()=>{if(!confirm("این منبع حذف شود؟"))return;try{await apiPost("/api/foxy-learning/documents/delete",{id:item.id});await loadDocuments();msg("منبع حذف شد.","good")}catch(e){msg(e.message,"err")}};row.append(info,del);root.appendChild(row)}}
 async function loadAutoSuggest(){const d=await apiGet("/api/foxy-learning/auto-suggest");$("auto-suggest").checked=!!d.enabled;$("auto-suggest-meta").textContent=d.enabled?"فعال است؛ پیشنهادهای مناسب پس از بررسی مالک وارد حافظه می‌شوند.":"خاموش است؛ پیام‌های کاربران وارد صف پیشنهادها نمی‌شوند."}
 async function loadKnowledge(){const d=await apiGet("/api/foxy-learning/knowledge");const root=$("knowledge-list");root.replaceChildren();if(!(d.items||[]).length){root.innerHTML='<div class="empty">حافظهٔ مشترک هنوز خالی است.</div>';return}for(const item of d.items){const box=document.createElement("div");box.className="memory-item";const head=document.createElement("div");head.className="row";const id=document.createElement("b");id.textContent="حافظه #"+item.id;id.style.fontSize="11px";const label=document.createElement("span");label.className="pill good";label.textContent="تأییدشده";head.append(id,label);const area=document.createElement("textarea");area.maxLength=1200;area.value=item.content||"";const actions=document.createElement("div");actions.className="actions";const save=document.createElement("button");save.textContent="ذخیرهٔ ویرایش";save.onclick=async()=>{setBusy(save,true,"در حال ذخیره...");try{await apiPost("/api/foxy-learning/knowledge/update",{id:item.id,content:area.value});msg("حافظه #"+item.id+" ویرایش شد.","good")}catch(e){msg(e.message,"err")}finally{setBusy(save,false)}};const del=document.createElement("button");del.className="danger";del.textContent="حذف حافظه";del.onclick=async()=>{if(!confirm("این مورد از حافظهٔ اصلی حذف شود؟"))return;try{await apiPost("/api/foxy-learning/knowledge/delete",{id:item.id});await loadKnowledge();msg("مورد حافظه حذف شد.","good")}catch(e){msg(e.message,"err")}};actions.append(save,del);box.append(head,area,actions);root.appendChild(box)}}
+$("knowledge-add").onclick=async()=>{const area=$("knowledge-new");const content=area.value.trim();if(!content){msg("متن حافظه را ابتدا بنویس.","err");return}const button=$("knowledge-add");setBusy(button,true,"در حال ثبت...");try{const result=await apiPost("/api/foxy-learning/knowledge/add",{content});area.value="";await loadKnowledge();msg(result.message||"مطلب با موفقیت به حافظهٔ مشترک اضافه شد.","good")}catch(e){msg(e.message,"err")}finally{setBusy(button,false)}};
 async function loadSuggestions(){const d=await apiGet("/api/foxy-learning/suggestions");const root=$("suggestions-list");root.replaceChildren();if(!(d.items||[]).length){root.innerHTML='<div class="empty">پیشنهاد در انتظار بررسی وجود ندارد.</div>';return}for(const item of d.items){const box=document.createElement("div");box.className="suggestion-item";const meta=document.createElement("small");meta.textContent="پیشنهاد #"+item.id+" · "+(item.source_platform||"ورودی")+" · "+(item.created_at||"");const body=document.createElement("p");body.textContent=item.content||"";const actions=document.createElement("div");actions.className="actions";const approve=document.createElement("button");approve.textContent="تأیید و یادگیری";approve.onclick=async()=>{setBusy(approve,true,"در حال انتقال...");try{await apiPost("/api/foxy-learning/suggestions/approve",{id:item.id});await Promise.all([loadSuggestions(),loadKnowledge()]);msg("پیشنهاد به حافظهٔ اصلی منتقل شد.","good")}catch(e){msg(e.message,"err")}finally{setBusy(approve,false)}};const reject=document.createElement("button");reject.className="danger";reject.textContent="رد پیشنهاد";reject.onclick=async()=>{try{await apiPost("/api/foxy-learning/suggestions/reject",{id:item.id});await loadSuggestions();msg("پیشنهاد حذف شد.","good")}catch(e){msg(e.message,"err")}};actions.append(approve,reject);box.append(meta,body,actions);root.appendChild(box)}}
 async function loadLearningAll(){learningLoaded=true;const tasks=[loadTraining(),loadDocuments(),loadAutoSuggest(),loadKnowledge(),loadSuggestions()];const results=await Promise.allSettled(tasks);const failed=results.filter(x=>x.status==="rejected");if(failed.length)msg("بعضی بخش‌های یادگیری بارگذاری نشدند: "+failed.map(x=>x.reason.message).join(" · "),"err");else msg("همهٔ بخش‌های یادگیری بارگذاری شدند.","good")}
 $("refresh-learning").onclick=async()=>{learningLoaded=false;const b=$("refresh-learning");setBusy(b,true,"در حال بارگیری...");try{await loadLearningAll()}finally{setBusy(b,false)}};
@@ -1202,6 +1207,31 @@ def install_hosted_userbot(app: FastAPI) -> None:
         from storage import get_shared_knowledge
         items = await asyncio.to_thread(get_shared_knowledge, 50)
         return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/foxy-learning/knowledge/add")
+    async def learning_knowledge_add(request: Request):
+        _require_admin(request)
+        _check_host(request, require_origin=True)
+        from storage import add_shared_knowledge
+        from ai_service import invalidate_training_context_cache
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="بدنهٔ درخواست معتبر نیست.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="درخواست معتبر نیست.")
+        content = str(body.get("content") or "").strip()
+        if not content:
+            raise HTTPException(status_code=400, detail="متن حافظه نمی‌تواند خالی باشد.")
+        if len(content) > 1200:
+            raise HTTPException(status_code=400, detail="هر مورد حافظه حداکثر ۱۲۰۰ نویسه است.")
+        owner_id = int(OWNER_IDS[0]) if OWNER_IDS else 0
+        item_id = await asyncio.to_thread(add_shared_knowledge, content, owner_id)
+        invalidate_training_context_cache()
+        return JSONResponse(
+            {"ok": True, "id": item_id, "message": "✅ مطلب به حافظهٔ مشترک اضافه شد و از درخواست‌های بعدی AI استفاده می‌شود."},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/foxy-learning/knowledge/update")
     async def learning_knowledge_update(request: Request):
