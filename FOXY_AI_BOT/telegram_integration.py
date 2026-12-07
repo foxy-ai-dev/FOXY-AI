@@ -1130,6 +1130,10 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if text.startswith("/"):
             return
         wake_prompt = _extract_foxy_wake_prompt(text, message, context)
+        logger.info(
+            "Telegram group route check: explicitly_addressed=%s",
+            wake_prompt is not None,
+        )
         if wake_prompt is None:
             activation, ai_prompt = process_ai_activation(
                 text, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
