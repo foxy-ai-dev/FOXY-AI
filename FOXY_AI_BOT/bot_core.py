@@ -2646,6 +2646,9 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     aliases = [
         ("چیستان", lambda m: local_entertainment_feature(m, "riddle"), "none"),
         ("معما", lambda m: local_entertainment_feature(m, "riddle"), "none"),
+        ("برای من دعا کن", lambda m: local_entertainment_feature(m, "dua"), "none"),
+        ("یه دعا بگو", lambda m: local_entertainment_feature(m, "dua"), "none"),
+        ("دعا کن", lambda m: local_entertainment_feature(m, "dua"), "none"),
         ("دعا", lambda m: local_entertainment_feature(m, "dua"), "args"),
         ("انگیزشی", lambda m: local_entertainment_feature(m, "motivation"), "none"),
         ("متن انگیزشی", lambda m: local_entertainment_feature(m, "motivation"), "none"),
