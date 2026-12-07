@@ -870,7 +870,7 @@ async def _run_shared_persian_feature(
 
     local_kinds = {
         "/riddle": "riddle", "/dua": "dua", "/motivation": "motivation",
-        "/memory": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
+        "/anecdote": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
     }
     if command in local_kinds:
         await message.reply_text(get_entertainment_reply(local_kinds[command], _chat_key(chat.id)))
@@ -993,7 +993,7 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
     feature_commands = {
         "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
         "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-        "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
+        "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
     }
     if command in feature_commands:
         return await _run_shared_persian_feature(update, context, command, args)
