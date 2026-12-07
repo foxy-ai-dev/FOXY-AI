@@ -1,6 +1,6 @@
 """Fast smoke checks for Persian, no-slash command routing."""
 from persian_commands import resolve_persian_command
-from entertainment_features import get_entertainment_reply
+from entertainment_features import get_entertainment_reply, get_dua_reply
 from jokes import get_joke, get_joke_categories, get_joke_idea_count, get_joke_variant_count
 
 CASES = {
@@ -101,6 +101,13 @@ for kind in ("riddle", "dua", "motivation", "memory", "pnp", "text", "sermon"):
     fourth = get_entertainment_reply(kind, "entertainment-smoke-chat")
     assert fourth != picks[-1], (kind, picks, fourth)
     assert get_entertainment_reply(kind, "entertainment-other-chat")
+
+for topic in ("امتحان", "آرامش", "سلامتی", "خانواده", "موفقیت", "صبح", "شب", "سفر"):
+    picks = [get_dua_reply(topic, "dua-topic-smoke-chat") for _ in range(3)]
+    assert len(set(picks)) == 3, (topic, picks)
+    assert all("🤲" in item for item in picks), (topic, picks)
+assert "امتحان" in get_dua_reply("امتحان", "dua-topic-label-smoke")
+assert "موضوع دلخواه" in get_dua_reply("موضوع دلخواه", "dua-topic-custom-smoke")
 
 # The attached FOXY pack contains 200 distinct ideas and five exact writing
 # variants per idea, for 1,000 selectable joke texts.
