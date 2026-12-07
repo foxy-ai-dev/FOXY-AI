@@ -83,6 +83,7 @@ from storage import (
     approve_knowledge_suggestion, reject_knowledge_suggestion,
     maybe_capture_knowledge_suggestion, record_platform_event,
     claim_group_install, is_group_manager, set_group_admin,
+    set_pending_ai, clear_pending_ai,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -996,6 +997,7 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
         "/install": installgroup_command, "/installgroup": installgroup_command,
         "/numbergame": group_number_game, "/wordgame": group_word_game,
         "/groupadmin": group_admin_role, "/speaker": group_speaker,
+        "/aimode": group_ai_mode, "/writerstyle": group_reply_style,
         "/search": search_command, "/research": research_command,
         "/remember": remember, "/memory": memory, "/forget": forget,
         "/clearhistory": clearhistory, "/myid": myid, "/verify": verify,
@@ -2024,6 +2026,65 @@ async def group_speaker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await update.effective_message.reply_text(
         "🤖 پاسخ‌گویی هوشمند گروه روشن شد." if enabled else
         "🔕 پاسخ‌گویی هوشمند گروه خاموش شد؛ فرمان‌های مدیریتی همچنان در دسترس‌اند."
+    )
+
+
+async def group_ai_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Enable or disable a five-minute AI session for the invoking Telegram user only."""
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    value = (context.args or [""])[0].strip().casefold()
+    if value not in {"on", "off", "روشن", "خاموش"}:
+        await message.reply_text("استفاده: «فاکسی هوش مصنوعی روشن» یا «فاکسی خاموش».")
+        return
+    enabled = value in {"on", "روشن"}
+    chat_key = _chat_key(chat.id)
+    user_key = _telegram_user_key(user.id)
+    if enabled:
+        set_pending_ai("telegram", chat_key, user_key, ttl_seconds=300)
+    else:
+        clear_pending_ai("telegram", chat_key, user_key)
+    if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        log_action(chat_key, user.id, None, "ai-mode", "on" if enabled else "off")
+    await message.reply_text(
+        "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد. پیام‌های بعدی‌ات با AI پاسخ داده می‌شوند. 🦊"
+        if enabled else
+        "🌙 حالت هوش مصنوعی تو خاموش شد؛ پاسخ‌های عادی طبق تنظیمات گروه ادامه دارند. 🦊"
+    )
+
+
+_GROUP_REPLY_STYLE_LABELS = {
+    "polite": "مودب", "casual": "خودمانی", "brief": "کم‌حرف",
+    "verbose": "پرحرف", "fun": "شوخ", "default": "پیش‌فرض",
+}
+
+
+async def group_reply_style(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat:
+        return
+    style = (context.args or ["status"])[0].strip().casefold()
+    if chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply_text("تنظیم لحن فقط داخل گروه قابل استفاده است.")
+        return
+    if style == "status":
+        current = get_group_settings(_chat_key(chat.id)).get("reply_style", "casual")
+        await message.reply_text(
+            f"✍️ حالت نوشتاری فعلی فاکسی در این گروه: «{_GROUP_REPLY_STYLE_LABELS.get(str(current), 'خودمانی')}» 🦊"
+        )
+        return
+    if style not in _GROUP_REPLY_STYLE_LABELS:
+        await message.reply_text("حالت نامعتبر است؛ یکی از حالت‌های مودب، خودمانی، کم‌حرف، پرحرف، شوخ یا خاموش را انتخاب کن.")
+        return
+    if not await _require_group_admin(update, context):
+        return
+    set_group_setting(_chat_key(chat.id), "reply_style", style)
+    log_action(_chat_key(chat.id), actor.id if actor else None, None, "reply-style", style)
+    await message.reply_text(
+        "🌙 لحن اختصاصی خاموش شد و به پیش‌فرض برگشت؛ سخنگوی گروه همچنان فعال می‌ماند. 🦊"
+        if style == "default" else
+        f"✍️ لحن پاسخ‌های هوش مصنوعی این گروه روی «{_GROUP_REPLY_STYLE_LABELS[style]}» ذخیره شد. 🦊"
     )
 
 
