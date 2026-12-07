@@ -165,3 +165,6 @@ print("FOXY group wake-word routing: passed")
     assert get_memories(memory_user_id) == [memory_note]
     clear_memories(memory_user_id)
     print("FOXY personal memory persistence and AI context retrieval: passed")
+
+print("FOXY fast responses, explicit AI activation, sender-scoped persistence and RAG storage: passed")
+print("FOXY group wake-word routing: passed")
