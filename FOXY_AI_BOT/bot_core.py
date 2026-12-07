@@ -5,6 +5,7 @@ import random
 import re
 import secrets
 import time
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from typing import Any
 
 from ai_service import answer as ai_answer, allow_ai_request, invalidate_training_context_cache
 from jokes import get_joke
-from entertainment_features import get_entertainment_reply
+from entertainment_features import get_entertainment_reply, get_dua_reply
 from search_service import search as web_search
 from settings import OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import (
@@ -2446,7 +2447,91 @@ async def hadith_feature(message) -> None:
 
 async def local_entertainment_feature(message, kind: str) -> None:
     """Serve short Persian entertainment replies locally, without AI or repeated recent picks."""
+    if kind == "dua":
+        await message.reply(get_dua_reply(_args(message), _chat_id(message)))
+        return
     await message.reply(get_entertainment_reply(kind, _chat_id(message)))
+
+
+async def download_replied_file(message) -> None:
+    """Download a replied-to Soroush media message and resend it safely."""
+    reply_proxy = getattr(message, "reply_to_message", None)
+    source = getattr(reply_proxy, "raw", reply_proxy)
+    client = getattr(message, "client", None)
+    if source is None:
+        await message.reply("📥 برای دریافت فایل، روی پیامِ دارای عکس، ویدئو، صدا یا فایل پاسخ بده و «دانلود» را بفرست.")
+        return
+    if client is None or not callable(getattr(client, "download_media", None)) or not callable(getattr(client, "send_file", None)):
+        await message.reply("⚠️ دریافت فایل در این اتصال سروش در دسترس نیست؛ اتصال حساب و دسترسی فایل را بررسی کن.")
+        return
+
+    media = getattr(source, "media", None)
+    file_info = getattr(source, "file", None)
+    media_fields = ("photo", "video", "document", "audio", "voice", "animation", "sticker", "file")
+    has_media = bool(media or file_info) or any(
+        getattr(source, key, None) not in (None, False, "", [], {}) for key in media_fields
+    )
+    if not has_media:
+        await message.reply("پیام انتخاب‌شده فایل یا رسانهٔ قابل دریافت ندارد.")
+        return
+
+    known_size = getattr(file_info, "size", None) or getattr(source, "file_size", None)
+    max_bytes = 50 * 1024 * 1024
+    try:
+        if known_size is not None and int(known_size) > max_bytes:
+            await message.reply("حجم این فایل از سقف ۵۰ مگابایت بیشتر است.")
+            return
+    except (TypeError, ValueError):
+        pass
+
+    filename = (
+        getattr(file_info, "name", None)
+        or getattr(source, "file_name", None)
+        or getattr(source, "filename", None)
+        or "foxy_download.bin"
+    )
+    filename = Path(str(filename).replace(chr(92), "/")).name
+    filename = re.sub(r"[\x00-\x1f]", "_", filename).strip(". ")[:120] or "foxy_download.bin"
+    status_message = None
+    try:
+        status_message = await message.reply("⬇️ فاکسی در حال دریافت فایل است...")
+        chat_id = getattr(message, "chat_id", None) or _chat_id(message)
+        reply_to_id = getattr(message, "message_id", None) or getattr(message, "id", None)
+        with tempfile.TemporaryDirectory(prefix="foxy-soroush-download-") as folder:
+            destination = Path(folder) / filename
+            downloaded = await client.download_media(source, file_path=str(destination))
+            downloaded_path = Path(str(downloaded)) if downloaded else destination
+            if not downloaded_path.is_file():
+                downloaded_path = destination
+            if not downloaded_path.is_file():
+                raise FileNotFoundError("Soroush media download produced no file")
+            actual_size = downloaded_path.stat().st_size
+            if actual_size > max_bytes:
+                await message.reply("حجم فایل از سقف ۵۰ مگابایت بیشتر است؛ فایل ارسال نشد.")
+                return
+            await client.send_file(
+                chat_id,
+                str(downloaded_path),
+                caption="📥 نسخهٔ دریافت‌شده از پیام",
+                reply_to=reply_to_id,
+                progress=False,
+            )
+        logger.info("Soroush replied-file download completed: bytes=%s", actual_size)
+        if status_message is not None:
+            try:
+                await status_message.delete()
+            except Exception:
+                pass
+    except Exception as exc:
+        logger.warning("Soroush replied-file download failed (%s)", type(exc).__name__)
+        notice = "❌ دریافت یا ارسال فایل ناموفق بود. ممکن است رسانه در دسترس نباشد یا نوع آن پشتیبانی نشود."
+        if status_message is not None:
+            try:
+                await status_message.edit_text(notice)
+                return
+            except Exception:
+                pass
+        await message.reply(notice)
 
 
 async def _dispatch_persian_menu(message, raw_text: str) -> bool:
@@ -2469,6 +2554,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/search": search_command, "/research": research_command,
             "/remember": remember, "/memory": memory, "/forget": forget,
             "/anecdote": lambda m: local_entertainment_feature(m, "memory"),
+            "/dua": lambda m: local_entertainment_feature(m, "dua"),
+            "/download": download_replied_file,
             "/clearhistory": clearhistory,
             "/suggest": suggest, "/suggestions": suggestions, "/approve": approve_suggestion,
             "/reject": reject_suggestion, "/admin": admin_panel, "/grouphelp": admin_panel,
@@ -2559,7 +2646,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     aliases = [
         ("چیستان", lambda m: local_entertainment_feature(m, "riddle"), "none"),
         ("معما", lambda m: local_entertainment_feature(m, "riddle"), "none"),
-        ("دعا", lambda m: local_entertainment_feature(m, "dua"), "none"),
+        ("دعا", lambda m: local_entertainment_feature(m, "dua"), "args"),
         ("انگیزشی", lambda m: local_entertainment_feature(m, "motivation"), "none"),
         ("متن انگیزشی", lambda m: local_entertainment_feature(m, "motivation"), "none"),
         ("خاطره", lambda m: local_entertainment_feature(m, "memory"), "none"),
@@ -2748,6 +2835,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/remember": remember,
             "/memory": memory,
             "/anecdote": lambda m: local_entertainment_feature(m, "memory"),
+            "/dua": lambda m: local_entertainment_feature(m, "dua"),
+            "/download": download_replied_file,
             "/forget": forget,
             "/clearhistory": clearhistory,
             "/suggest": suggest,
