@@ -102,13 +102,17 @@ try:
     ai._get_shared_context_cached = lambda: ("", [])
     ai._save_exchange = lambda *_args: None
 
-    response = asyncio.run(ai.answer("private-smoke", 741, "سلام", rate_checked=True))
+    substantive_prompt = "لطفاً درباره کاربرد DNS توضیح بده"
+    response = asyncio.run(ai.answer("private-smoke", 741, substantive_prompt, rate_checked=True))
     assert response == "پاسخ کامل از سرویس هوش مصنوعی"
     assert any(
         item.get("role") == "system" and item.get("content") == FOXY_IDENTITY_PROMPT
         for item in captured
     )
-    assert any(item.get("role") == "user" and item.get("content") == "سلام" for item in captured)
+    assert any(
+        item.get("role") == "user" and item.get("content") == substantive_prompt
+        for item in captured
+    )
 
     async def failing_completion(_messages):
         raise RuntimeError("AI_REQUEST_FAILED: ReadTimeout")
