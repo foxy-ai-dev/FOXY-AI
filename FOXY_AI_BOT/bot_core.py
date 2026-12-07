@@ -2715,17 +2715,24 @@ async def catch_all(message):
             slash_name = text.split(maxsplit=1)[0].split("@", 1)[0].casefold() if text.startswith("/") else ""
             if slash_name in {"/install", "/installgroup"} or (resolved_install and resolved_install[0] == "/install"):
                 await install_group(message)
-            elif text and chat_id not in _GROUP_INSTALL_NOTICE_SENT:
-                try:
-                    await message.reply(
-                        "🦊 من به این گروه دسترسی دارم، اما هنوز در آن فعال نشده‌ام.\n"
-                        "برای راه‌اندازی، فقط عبارت «نصب» را داخل گروه بفرست؛ "
-                        "بعد از پیام تأیید، پاسخ‌گویی هوشمند فعال می‌شود."
-                    )
-                    _GROUP_INSTALL_NOTICE_SENT.add(chat_id)
-                    logger.info("Soroush group activation notice delivered")
-                except Exception:
-                    logger.exception("Could not send Soroush group activation notice")
+            else:
+                explicitly_addressed = bool(
+                    text and extract_wake_prompt(text, mention_names=("foxy",)) is not None
+                )
+                if text and (chat_id not in _GROUP_INSTALL_NOTICE_SENT or explicitly_addressed):
+                    try:
+                        await message.reply(
+                            "🦊 من به این گروه دسترسی دارم، اما هنوز در آن فعال نشده‌ام.\n"
+                            "برای راه‌اندازی، فقط عبارت «نصب» را داخل گروه بفرست؛ "
+                            "بعد از پیام تأیید، پاسخ‌گویی هوشمند فعال می‌شود."
+                        )
+                        _GROUP_INSTALL_NOTICE_SENT.add(chat_id)
+                        logger.info(
+                            "Soroush group activation notice delivered: explicitly_addressed=%s",
+                            explicitly_addressed,
+                        )
+                    except Exception:
+                        logger.exception("Could not send Soroush group activation notice")
             return
         if resolved_command and resolved_command[0] == "/install":
             await install_group(message)
