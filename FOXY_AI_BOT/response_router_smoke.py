@@ -134,6 +134,20 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert get_memories(memory_user_id) == [memory_note]
 
     import asyncio
+    import sys
+    import types
+    try:
+        import httpx  # noqa: F401
+    except ImportError:
+        # This smoke test replaces the AI HTTP call and never opens a network connection.
+        class _UnusedHTTPClient:
+            is_closed = False
+
+        sys.modules["httpx"] = types.SimpleNamespace(
+            Timeout=lambda *args, **kwargs: None,
+            Limits=lambda *args, **kwargs: None,
+            AsyncClient=lambda *args, **kwargs: _UnusedHTTPClient(),
+        )
     import ai_service
     captured_messages = []
 
