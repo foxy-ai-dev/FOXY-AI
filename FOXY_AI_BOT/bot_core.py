@@ -704,7 +704,7 @@ async def db_status(message):
 
 @bot.on_message(commands=["joke"])
 async def joke(message):
-    await message.reply(get_joke())
+    await message.reply(get_joke(_args(message), _chat_id(message)))
 
 
 @bot.on_message(commands=["poll"])
@@ -2607,7 +2607,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("پرسش", ask, "args"),
         ("جستجو", search_command, "args"),
         ("پژوهش", research_command, "args"),
-        ("شوخی", joke, "none"),
+        ("شوخی", joke, "args"),
         ("شناسه من", myid, "none"),
         ("وضعیت پایگاه داده", db_status, "none"),
         ("یادداشت ها", memory, "none"),
@@ -2642,7 +2642,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("آمار گپ", group_stats_top, "none"),
         ("مقام", group_rank, "none"),
         ("آمارم", group_stats_person, "none"),
-        ("جوک", joke, "none"),
+        ("جوک", joke, "args"),
         ("آمار", group_stats_person, "none"),
         ("لقبم", lambda m: show_group_profile(m, "nicknames", "لقب"), "none"),
         ("اصلم", lambda m: show_group_profile(m, "originals", "اصل"), "none"),
