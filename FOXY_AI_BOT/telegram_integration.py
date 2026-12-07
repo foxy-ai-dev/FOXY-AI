@@ -1154,7 +1154,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
                 return
             if activation == "armed":
-                await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊")
+                await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را در پیام بعدی بفرست تا با AI پاسخ بدهم. 🦊")
                 return
             if activation == "run":
                 # A personal AI session is independent from the group-wide normal speaker switch.
@@ -1200,7 +1200,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
             return
         if activation == "armed":
-            await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊")
+            await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را در پیام بعدی بفرست تا با AI پاسخ بدهم. 🦊")
             return
         if activation == "run":
             prompt = ai_prompt or ""
