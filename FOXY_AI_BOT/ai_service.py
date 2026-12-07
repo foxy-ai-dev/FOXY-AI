@@ -291,6 +291,8 @@ def _extract_completion_text(data: object) -> str:
         return parts
 
     choices = data.get("choices")
+    if "choices" in data and (not isinstance(choices, list) or not choices):
+        raise RuntimeError("AI_INVALID_RESPONSE")
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
         choice = choices[0]
         message = choice.get("message")
