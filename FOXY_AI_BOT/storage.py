@@ -581,7 +581,7 @@ def list_installed_group_chat_ids(platform: str, limit: int = 50) -> list[str]:
     column types or schemas, while statistics are updated only after handlers
     pass the explicit group-install gate.
     """
-    safe_limit = max(1, min(200, int(limit)))
+    safe_limit = max(1, min(1000, int(limit)))
     if platform == "telegram":
         # Avoid literal SQL percent signs: psycopg interprets them while
         # adapting the portable ? placeholders used by _execute.

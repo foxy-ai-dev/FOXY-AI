@@ -8,31 +8,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from telegram import BotCommand, Update
-from settings import (
-    RENDER_EXTERNAL_URL,
-    TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_OWNER_IDS,
-    RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET, RUBIKA_OWNER_IDS,
-)
+from settings import RENDER_EXTERNAL_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET
 from storage import init_db, list_installed_group_chat_ids, record_platform_event
-from update_notifications import notify_release_targets
+from update_notifications import send_manual_broadcast
 from telegram_integration import telegram_application
 from ai_service import close_http_client, health_status as ai_health_status
 from rubika_integration import RubikaClient
-from soroush_hosted import manager as hosted_userbot_manager, install_hosted_userbot
+from soroush_hosted import (
+    manager as hosted_userbot_manager, install_hosted_userbot, _check_host, _require_admin,
+)
 
 logging.basicConfig(level=logging.INFO)
-
-
-def _known_release_targets(platform: str, owner_ids) -> list[str]:
-    try:
-        groups = list_installed_group_chat_ids(platform, limit=20)
-    except Exception as exc:
-        logger.warning(
-            "Could not load installed groups for release notice: platform=%s error_type=%s",
-            platform, type(exc).__name__,
-        )
-        groups = []
-    return list(dict.fromkeys([*groups, *(str(item) for item in owner_ids)]))
 
 
 async def _telegram_send_notice(chat_id: str, text: str):
@@ -45,24 +31,6 @@ async def _rubika_send_notice(chat_id: str, text: str):
     if _rubika_client is None:
         raise RuntimeError("Rubika adapter is unavailable")
     return await _rubika_client.send_message(chat_id, text)
-
-
-async def _announce_telegram_release() -> None:
-    if telegram_application is None:
-        return
-    targets = _known_release_targets("telegram", TELEGRAM_OWNER_IDS)
-    sent, failed = await notify_release_targets("telegram", targets, _telegram_send_notice)
-    logger.info("FOXY Telegram update notice: sent=%s failed=%s", sent, failed)
-
-
-async def _announce_rubika_release() -> None:
-    if _rubika_client is None:
-        return
-    # Send only to persisted real chat IDs. Raw owner user IDs are not valid
-    # proactive Rubika chat destinations.
-    targets = _known_release_targets("rubika", ())
-    sent, failed = await notify_release_targets("rubika", targets, _rubika_send_notice)
-    logger.info("FOXY Rubika update notice: sent=%s failed=%s", sent, failed)
 
 
 class _SecretRedactionFilter(logging.Filter):
@@ -89,7 +57,6 @@ logger = logging.getLogger("foxy_ai.web")
 
 # Soroush is handled only by the authenticated personal-account UserBot.
 _RUBIKA_UPDATE_TASKS: set[asyncio.Task] = set()
-_RELEASE_NOTICE_TASKS: set[asyncio.Task] = set()
 _rubika_client: RubikaClient | None = None
 
 
@@ -111,34 +78,6 @@ async def _dispatch_rubika_update(update: dict, update_kind: str) -> None:
 def _track_rubika_task(task: asyncio.Task) -> None:
     _RUBIKA_UPDATE_TASKS.add(task)
     task.add_done_callback(_RUBIKA_UPDATE_TASKS.discard)
-
-
-def _schedule_release_notice(coro, label: str) -> None:
-    task = asyncio.create_task(coro, name=f"foxy-release-notice-{label}")
-    _RELEASE_NOTICE_TASKS.add(task)
-
-    def _finished(done: asyncio.Task) -> None:
-        _RELEASE_NOTICE_TASKS.discard(done)
-        if not done.cancelled():
-            try:
-                error = done.exception()
-            except Exception:
-                error = None
-            if error is not None:
-                logger.warning(
-                    "Background release announcement failed: platform=%s error_type=%s",
-                    label, type(error).__name__,
-                )
-
-    task.add_done_callback(_finished)
-
-
-async def _cancel_release_notice_tasks() -> None:
-    tasks = list(_RELEASE_NOTICE_TASKS)
-    for task in tasks:
-        task.cancel()
-    if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @asynccontextmanager
@@ -292,7 +231,6 @@ async def lifespan(app: FastAPI):
                 await telegram_application.start()
                 telegram_started = True
                 logger.info("FOXY AI Telegram webhook activated")
-                _schedule_release_notice(_announce_telegram_release(), "telegram")
             except Exception as exc:
                 # Telegram is an optional adapter. Keep the Soroush service
                 # online when Telegram API calls time out or are unavailable.
@@ -308,7 +246,6 @@ async def lifespan(app: FastAPI):
                 _rubika_client = RubikaClient(RUBIKA_BOT_TOKEN, RUBIKA_WEBHOOK_SECRET)
                 rubika_identity = await _rubika_client.activate_webhook(RENDER_EXTERNAL_URL)
                 logger.info("FOXY AI Rubika webhook activated; bot identity verified: %s", rubika_identity)
-                _schedule_release_notice(_announce_rubika_release(), "rubika")
             except Exception as exc:
                 logger.warning("Rubika startup did not complete (%s); other platforms remain available", type(exc).__name__)
                 if _rubika_client is not None:
@@ -319,9 +256,7 @@ async def lifespan(app: FastAPI):
                 _rubika_client = None
         yield
     finally:
-        # A deployment now sends one compact completion notice per active chat.
-        # Avoid a second "restarting" message to reduce notification noise.
-        await _cancel_release_notice_tasks()
+        # Deployments do not send automatic group announcements.
         if _rubika_client is not None:
             try:
                 await _rubika_client.close()
@@ -447,3 +382,83 @@ async def telegram_webhook(secret: str, request: Request):
 
 # Password-protected personal-account UserBot panel on the same Render site.
 install_hosted_userbot(app)
+
+
+_BROADCAST_PLATFORMS = ("soroush", "telegram", "rubika")
+
+
+async def _installed_broadcast_groups() -> dict[str, list[str]]:
+    loaded = await asyncio.gather(*(
+        asyncio.to_thread(list_installed_group_chat_ids, platform, 1000)
+        for platform in _BROADCAST_PLATFORMS
+    ))
+    return dict(zip(_BROADCAST_PLATFORMS, loaded))
+
+
+def _broadcast_senders():
+    senders = {}
+    if hosted_userbot_manager.client is not None and hosted_userbot_manager.is_connected():
+        async def send_soroush(chat_id: str, text: str):
+            client = hosted_userbot_manager.client
+            if client is None or not hosted_userbot_manager.is_connected():
+                raise RuntimeError("Soroush UserBot is disconnected")
+            destination = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
+            return await client.send_message(destination, text)
+        senders["soroush"] = send_soroush
+    if telegram_application is not None and getattr(telegram_application, "running", False):
+        senders["telegram"] = _telegram_send_notice
+    if _rubika_client is not None:
+        senders["rubika"] = _rubika_send_notice
+    return senders
+
+
+@app.get("/api/foxy-admin/broadcast/targets")
+async def manual_broadcast_targets(request: Request):
+    _require_admin(request)
+    _check_host(request)
+    groups = await _installed_broadcast_groups()
+    senders = _broadcast_senders()
+    platforms = {
+        platform: {
+            "groups": len(groups[platform]),
+            "available": platform in senders,
+        }
+        for platform in _BROADCAST_PLATFORMS
+    }
+    return {
+        "platforms": platforms,
+        "total_groups": sum(item["groups"] for item in platforms.values()),
+    }
+
+
+@app.post("/api/foxy-admin/broadcast")
+async def manual_group_broadcast(request: Request):
+    _require_admin(request)
+    _check_host(request, require_origin=True)
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="بدنهٔ درخواست معتبر نیست.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="درخواست معتبر نیست.")
+    message = str(body.get("message") or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="متن آپدیت نمی‌تواند خالی باشد.")
+    if len(message) > 3500:
+        raise HTTPException(status_code=400, detail="حداکثر طول پیام ۳۵۰۰ نویسه است.")
+
+    groups = await _installed_broadcast_groups()
+    report = await send_manual_broadcast(
+        message,
+        groups,
+        _broadcast_senders(),
+        max_concurrency=3,
+        timeout=15.0,
+    )
+    logger.info(
+        "Owner-initiated group broadcast completed: targets=%s sent=%s failed=%s",
+        sum(int(item["targets"]) for item in report.values()),
+        sum(int(item["sent"]) for item in report.values()),
+        sum(int(item["failed"]) for item in report.values()),
+    )
+    return {"ok": True, "results": report}

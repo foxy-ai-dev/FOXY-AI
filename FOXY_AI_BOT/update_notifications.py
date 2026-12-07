@@ -164,3 +164,59 @@ async def notify_update_in_progress_targets(
 
     results = await asyncio.gather(*(deliver(chat_id) for chat_id in unique_ids))
     return sum(results), len(results) - sum(results)
+
+
+async def send_manual_broadcast(
+    message: str,
+    groups_by_platform: dict[str, Iterable[str | int]],
+    senders_by_platform: dict[str, Callable[[str, str], Awaitable[object]]],
+    *,
+    max_concurrency: int = 4,
+    timeout: float = 15.0,
+) -> dict[str, dict[str, int | bool]]:
+    """Send an owner-authored message only to the supplied group chat IDs."""
+    text = str(message or "").strip()
+    if not text:
+        raise ValueError("Broadcast message cannot be empty")
+
+    semaphore = asyncio.Semaphore(max(1, int(max_concurrency)))
+    report: dict[str, dict[str, int | bool]] = {}
+
+    async def deliver(platform: str, chat_id: str, sender: Sender) -> bool:
+        async with semaphore:
+            try:
+                await asyncio.wait_for(sender(chat_id, text), timeout=timeout)
+                return True
+            except Exception as exc:
+                logger.warning(
+                    "Manual group broadcast failed: platform=%s error_type=%s",
+                    platform, type(exc).__name__,
+                )
+                return False
+
+    for platform, raw_chat_ids in groups_by_platform.items():
+        chat_ids = list(dict.fromkeys(
+            str(item).strip() for item in raw_chat_ids if str(item).strip()
+        ))
+        sender = senders_by_platform.get(platform)
+        if sender is None:
+            report[platform] = {
+                "targets": len(chat_ids),
+                "sent": 0,
+                "failed": 0,
+                "unavailable": bool(chat_ids),
+            }
+            continue
+
+        results = await asyncio.gather(
+            *(deliver(platform, chat_id, sender) for chat_id in chat_ids)
+        )
+        sent = sum(results)
+        report[platform] = {
+            "targets": len(chat_ids),
+            "sent": sent,
+            "failed": len(results) - sent,
+            "unavailable": False,
+        }
+
+    return report

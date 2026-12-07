@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     )
     from update_notifications import (
         notify_release_targets, notify_update_in_progress_targets,
-        send_release_notice_once,
+        send_release_notice_once, send_manual_broadcast,
     )
 
     init_db()
@@ -141,6 +141,44 @@ with tempfile.TemporaryDirectory(prefix="foxy-update-notices-") as temp_dir:
     asyncio.run(test_concurrent_delivery_is_deduplicated())
     asyncio.run(test_failed_delivery_can_retry())
     asyncio.run(test_group_broadcast_helpers())
+
+    async def test_manual_owner_broadcast():
+        sent.clear()
+        report = await send_manual_broadcast(
+            "متن آپدیت دستی",
+            {
+                "soroush": ["group-a", "group-a", "group-b"],
+                "telegram": ["-100501"],
+                "rubika": ["rubika-group-2"],
+            },
+            {
+                "soroush": record_send,
+                "telegram": record_send,
+                # Rubika intentionally has no sender in this scenario.
+            },
+        )
+        assert report["soroush"] == {
+            "targets": 2, "sent": 2, "failed": 0, "unavailable": False
+        }
+        assert report["telegram"]["sent"] == 1
+        assert report["rubika"] == {
+            "targets": 1, "sent": 0, "failed": 0, "unavailable": True
+        }
+        assert len(sent) == 3
+        assert all(message == "متن آپدیت دستی" for _, message in sent)
+
+        async def fail_send(_chat_id: str, _message: str):
+            raise RuntimeError("offline")
+
+        failed_report = await send_manual_broadcast(
+            "پیام آزمایشی",
+            {"soroush": ["group-fail"]},
+            {"soroush": fail_send},
+        )
+        assert failed_report["soroush"]["failed"] == 1
+        assert failed_report["soroush"]["sent"] == 0
+
+    asyncio.run(test_manual_owner_broadcast())
 
     increment_group_messages("telegram:-100401")
     increment_group_messages("rubika:rubika-group-1")

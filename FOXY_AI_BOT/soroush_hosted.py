@@ -27,8 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from settings import DATABASE_URL, RENDER_EXTERNAL_URL, OWNER_IDS
-from storage import list_installed_group_chat_ids, record_platform_event
-from update_notifications import notify_release_targets, notify_update_in_progress_targets
+from storage import record_platform_event
 from soroush_userbot import DATA_DIR, SESSION_NAME, build_client, register_handlers
 
 logger = logging.getLogger("foxy.hosted_soroush")
@@ -215,6 +214,7 @@ button.ghost{background:#121c36;border-color:#6375ad44;box-shadow:none}
     <button class="tab active" data-tab="overview">نمای کلی</button>
     <button class="tab" data-tab="learning">یادگیری و حافظه</button>
     <button class="tab" data-tab="logs">فرمان‌ها و خطاها</button>
+    <button class="tab" data-tab="broadcast">📣 گذاشتن آپدیت</button>
   </nav>
 
   <section id="tab-overview" class="glass section">
@@ -281,6 +281,23 @@ button.ghost{background:#121c36;border-color:#6375ad44;box-shadow:none}
     </div>
     <div id="event-list" class="event-list"><div class="empty">هنوز رویدادی بارگیری نشده است.</div></div>
   </section>
+  <section id="tab-broadcast" class="glass section hidden">
+    <div class="section-head">
+      <div><h2>📣 گذاشتن آپدیت</h2><p>متن دلخواهت را بنویس تا با تأیید تو برای گروه‌های ثبت‌شدهٔ سروش، تلگرام و روبیکا ارسال شود.</p></div>
+      <button id="refresh-broadcast-targets" class="secondary">تازه‌سازی گروه‌ها</button>
+    </div>
+    <div class="subcard">
+      <div class="row"><h3>پیام اطلاع‌رسانی مدیر</h3><span class="pill warn">فقط مدیر پنل</span></div>
+      <p>این پیام خودکار نیست؛ فقط وقتی خودت از این پنل دکمهٔ ارسال را بزنی فرستاده می‌شود. پیام خصوصی کاربران هدف ارسال نیست.</p>
+      <label for="broadcast-text">متن آپدیت</label>
+      <textarea id="broadcast-text" maxlength="3500" placeholder="متن اطلاعیه یا توضیح قابلیت‌های جدید را اینجا بنویس..."></textarea>
+      <div id="broadcast-targets-meta" class="meta">برای شمارش گروه‌های ثبت‌شده، فهرست را تازه‌سازی کن.</div>
+      <div class="actions">
+        <button id="broadcast-send">📣 ارسال برای تمام گروه‌ها</button>
+      </div>
+      <div id="broadcast-result" class="status" role="status" aria-live="polite">هنوز پیامی ارسال نشده است.</div>
+    </div>
+  </section>
   <div id="panel-message" class="status" role="status" aria-live="polite">پنل آماده است.</div>
 </section>
 <p class="foot">FOXY AI · NEVROX STUDIO · اتصال پایدار با تلاش مجدد خودکار، حافظهٔ قابل ویرایش و گزارش‌های امن عملیاتی</p>
@@ -290,6 +307,7 @@ button.ghost{background:#121c36;border-color:#6375ad44;box-shadow:none}
 const $=id=>document.getElementById(id);
 let diagnosticsCache=null;
 let learningLoaded=false;
+let broadcastTargets=null;
 let refreshBusy=false;
 function msg(text,kind){const e=$("panel-message");if(!e)return;e.textContent=text;e.className="status "+(kind||"")}
 function loginMsg(text,kind){const e=$("status");e.textContent=text;e.className="status "+(kind||"")}
@@ -297,7 +315,7 @@ function setBusy(button,busy,label){if(!button)return;if(busy){button.dataset.ol
 async function apiGet(path){const r=await fetch(path,{cache:"no-store",credentials:"same-origin"});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.detail||"دریافت اطلاعات ناموفق بود.");return d}
 async function apiPost(path,data){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(data)});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.detail||"ذخیره‌سازی ناموفق بود.");return d}
 function setPill(el,text,kind){el.textContent=text;el.className="pill "+(kind||"")}
-function setTab(name){document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===name));["overview","learning","logs"].forEach(n=>$("tab-"+n).classList.toggle("hidden",n!==name));if(name==="learning"&&!learningLoaded){loadLearningAll()}if(name==="logs"){loadDiagnostics()}}
+function setTab(name){document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===name));["overview","learning","logs","broadcast"].forEach(n=>$("tab-"+n).classList.toggle("hidden",n!==name));if(name==="learning"&&!learningLoaded){loadLearningAll()}if(name==="logs"){loadDiagnostics()}if(name==="broadcast"){loadBroadcastTargets()}}
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>setTab(b.dataset.tab)));
 
 async function refreshStatus(){
@@ -368,6 +386,45 @@ $("refresh-logs").onclick=loadDiagnostics;
 $("log-filter").onchange=()=>{if(diagnosticsCache)renderDiagnostics(diagnosticsCache)};
 
 
+const broadcastPlatformNames={soroush:"سروش‌پلاس",telegram:"تلگرام",rubika:"روبیکا"};
+async function loadBroadcastTargets(){
+ const root=$("broadcast-targets-meta");
+ if(root)root.textContent="در حال شمارش گروه‌های ثبت‌شده...";
+ try{
+  const d=await apiGet("/api/foxy-admin/broadcast/targets");
+  broadcastTargets=d;
+  const parts=Object.entries(d.platforms||{}).map(([key,item])=>{
+   const state=item.available?"آمادهٔ ارسال":"ارسال‌گر در دسترس نیست";
+   return (broadcastPlatformNames[key]||key)+": "+(item.groups||0)+" گروه · "+state;
+  });
+  root.textContent="مجموع گروه‌های ثبت‌شده: "+(d.total_groups||0)+" · "+parts.join(" | ");
+ }catch(e){if(root)root.textContent=e.message;msg(e.message,"err")}
+}
+$("refresh-broadcast-targets").onclick=async()=>{const b=$("refresh-broadcast-targets");setBusy(b,true,"در حال شمارش...");try{await loadBroadcastTargets()}finally{setBusy(b,false)}};
+$("broadcast-send").onclick=async()=>{
+ const content=$("broadcast-text").value.trim();
+ if(!content){msg("متن آپدیت را وارد کن.","err");return}
+ if(content.length>3500){msg("متن پیام بیش از حد طولانی است.","err");return}
+ if(!broadcastTargets)try{await loadBroadcastTargets()}catch{return}
+ const total=Number(broadcastTargets?.total_groups||0);
+ if(total<=0){msg("هیچ گروه ثبت‌شده‌ای برای ارسال پیدا نشد.","warn");return}
+ if(!confirm("این پیام برای "+total+" گروه ثبت‌شده ارسال شود؟ پیام خصوصی کاربران شامل ارسال نیست."))return;
+ const b=$("broadcast-send");setBusy(b,true,"در حال ارسال به گروه‌ها...");
+ $("broadcast-result").textContent="ارسال شروع شد؛ نتیجه پس از پایان نمایش داده می‌شود.";
+ try{
+  const d=await apiPost("/api/foxy-admin/broadcast",{message:content});
+  const parts=Object.entries(d.results||{}).map(([key,item])=>{
+   const detail=(broadcastPlatformNames[key]||key)+": "+item.sent+"/"+item.targets+" ارسال موفق";
+   return detail+(item.failed?"، "+item.failed+" ناموفق":"")+(item.unavailable?"، سرویس در دسترس نیست":"");
+  });
+  const result="ارسال به پایان رسید. "+parts.join(" | ");
+  $("broadcast-result").textContent=result;
+  const anyFailure=Object.values(d.results||{}).some(item=>item.failed||item.unavailable);
+  msg(result,anyFailure?"warn":"good");
+  await loadBroadcastTargets();
+ }catch(e){$("broadcast-result").textContent=e.message;msg(e.message,"err")}
+ finally{setBusy(b,false)}
+};
 window.addEventListener("DOMContentLoaded",()=>{refreshStatus();});
 setInterval(()=>{if(!$("panel").classList.contains("hidden"))refreshStatus()},20000);
 </script>
@@ -494,7 +551,6 @@ class HostedUserBot:
         self.login_task: asyncio.Task | None = None
         self.runner_task: asyncio.Task | None = None
         self.sync_task: asyncio.Task | None = None
-        self.release_notice_task: asyncio.Task | None = None
         self.code_future: asyncio.Future | None = None
         self.password_future: asyncio.Future | None = None
         self.save_lock = asyncio.Lock()
@@ -701,11 +757,6 @@ class HostedUserBot:
                     account_id=str(me.get("id", "")),
                 )
                 logger.info("Soroush UserBot socket connected; event handler is active")
-                if self.release_notice_task is None or self.release_notice_task.done():
-                    self.release_notice_task = asyncio.create_task(
-                        _announce_soroush_release(),
-                        name="foxy-soroush-release-announcement",
-                    )
 
                 # run_until_disconnected is the library's documented event loop.
                 # A periodic get_me check detects half-open sockets without reading
@@ -914,13 +965,6 @@ class HostedUserBot:
         if not self.password_future.done():
             self.password_future.set_result(password)
 
-    async def cancel_release_announcement(self) -> None:
-        task = self.release_notice_task
-        self.release_notice_task = None
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
     async def shutdown(self) -> None:
         self.stopping = True
         if self.client is not None:
@@ -932,7 +976,7 @@ class HostedUserBot:
 
         tasks = [
             task for task in (
-                self.sync_task, self.runner_task, self.login_task, self.release_notice_task
+                self.sync_task, self.runner_task, self.login_task
             ) if task and not task.done()
         ]
         for task in tasks:
@@ -942,43 +986,9 @@ class HostedUserBot:
         self.client = None
         self.runner_task = None
         self.sync_task = None
-        self.release_notice_task = None
 
 
 manager = HostedUserBot()
-
-
-def _soroush_release_targets() -> list[str]:
-    try:
-        groups = list_installed_group_chat_ids("soroush", limit=20)
-    except Exception as exc:
-        logger.warning("Could not load Soroush groups for release notice (%s)", type(exc).__name__)
-        groups = []
-    return list(dict.fromkeys([*groups, *(str(item) for item in OWNER_IDS)]))
-
-
-async def _soroush_send_notice(chat_id: str, text: str):
-    client = manager.client
-    if client is None or not manager.is_connected():
-        raise RuntimeError("Soroush UserBot is not connected")
-    destination = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
-    return await client.send_message(destination, text)
-
-
-async def _announce_soroush_release(*, in_progress: bool = False) -> None:
-    # Let the UserBot's receive loop finish attaching after a fresh reconnect
-    # before the first outbound release fan-out begins.
-    if not in_progress:
-        await asyncio.sleep(1.5)
-    if manager.client is None or not manager.is_connected():
-        return
-    targets = _soroush_release_targets()
-    notifier = notify_update_in_progress_targets if in_progress else notify_release_targets
-    sent, failed = await notifier("soroush", targets, _soroush_send_notice)
-    logger.info(
-        "FOXY Soroush deployment notice: stage=%s sent=%s failed=%s",
-        "in_progress" if in_progress else "complete", sent, failed,
-    )
 
 
 def install_hosted_userbot(app: FastAPI) -> None:
@@ -1279,7 +1289,6 @@ def install_hosted_userbot(app: FastAPI) -> None:
         try:
             yield
         finally:
-            await manager.cancel_release_announcement()
             await manager.shutdown()
 
     previous = app.router.lifespan_context

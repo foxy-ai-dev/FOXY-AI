@@ -38,7 +38,6 @@ from challenge_game import handle_challenge, handle_challenge_answer, has_pendin
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
 from response_router import extract_wake_prompt, route_message, process_ai_activation
-from update_notifications import send_release_notice_once
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -1102,9 +1101,6 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 )
             except Exception as exc:
                 logger.debug("Telegram learning suggestion capture skipped (%s)", type(exc).__name__)
-        await send_release_notice_once(
-            "telegram", chat.id, lambda text: message.reply_text(text, disable_web_page_preview=True)
-        )
         logger.info(
             "Telegram group text handler matched: has_text=%s has_caption=%s",
             bool(message.text), bool(message.caption),
@@ -1228,9 +1224,6 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if chat.type == ChatType.PRIVATE:
-        await send_release_notice_once(
-            "telegram", chat.id, lambda notice: message.reply_text(notice, disable_web_page_preview=True)
-        )
         if await _dispatch_persian_command(update, context, text):
             return
         if has_pending_challenge(_chat_key(chat.id)):
