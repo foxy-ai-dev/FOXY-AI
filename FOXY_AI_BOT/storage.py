@@ -1099,6 +1099,31 @@ def set_ai_mode(platform: str, chat_id: str, user_id: str | int) -> None:
         )
 
 
+_AI_DISABLED_SENTINEL = -1
+
+
+def disable_ai_mode(platform: str, chat_id: str, user_id: str | int) -> None:
+    """Persistently disable automatic AI replies for one sender in one chat."""
+    with _connect() as db:
+        _execute(
+            db,
+            "INSERT INTO ai_pending_requests(platform,chat_id,user_id,expires_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(platform,chat_id,user_id) DO UPDATE SET expires_at=excluded.expires_at",
+            (str(platform), str(chat_id), str(user_id), _AI_DISABLED_SENTINEL),
+        )
+
+
+def is_ai_disabled(platform: str, chat_id: str, user_id: str | int) -> bool:
+    """Return whether this sender explicitly turned AI off in this chat."""
+    with _connect() as db:
+        row = _execute(
+            db,
+            "SELECT expires_at FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?",
+            (str(platform), str(chat_id), str(user_id)),
+        ).fetchone()
+    return bool(row and int(row["expires_at"]) == _AI_DISABLED_SENTINEL)
+
+
 def set_pending_ai(platform: str, chat_id: str, user_id: str | int, ttl_seconds: int = 300) -> None:
     """Enable AI follow-up mode for one sender for a bounded duration."""
     expires_at = int(time.time()) + max(30, min(1800, int(ttl_seconds)))
@@ -1131,6 +1156,9 @@ def consume_pending_ai(platform: str, chat_id: str, user_id: str | int) -> bool:
         if not row:
             return False
         expires_at = int(row["expires_at"])
+        if expires_at == _AI_DISABLED_SENTINEL:
+            # Keep the OFF marker until the sender explicitly turns AI back on.
+            return False
         if expires_at == 4102444800 or expires_at > now:
             return True
         _execute(

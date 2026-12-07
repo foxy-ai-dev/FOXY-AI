@@ -51,7 +51,7 @@ from storage import (
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
     record_group_user_message, get_group_user_stats, get_top_group_users, get_group_message_count, transfer_owner,
     claim_group_install, is_group_manager, set_group_admin,
-    set_pending_ai, clear_pending_ai,
+    set_pending_ai, clear_pending_ai, disable_ai_mode,
 )
 
 class _FeatureRegistry:
@@ -2046,7 +2046,7 @@ async def set_group_ai_mode(message, enabled: bool) -> None:
         set_pending_ai("soroush", chat_id, user_id, ttl_seconds=300)
         action = "on"
     else:
-        clear_pending_ai("soroush", chat_id, user_id)
+        disable_ai_mode("soroush", chat_id, user_id)
         action = "off"
 
     if _is_group(message):
@@ -3067,6 +3067,7 @@ async def catch_all(message):
             mention_names=("foxy",),
             replied_to_bot=replied_to_foxy,
         )
+        explicitly_addressed = prompt is not None
         activation, ai_prompt = process_ai_activation(
             text, "soroush", chat_id, user_id
         )
@@ -3099,6 +3100,9 @@ async def catch_all(message):
                 return
             if not should_auto_answer(prompt):
                 logger.info("Soroush group message skipped: low-information text")
+                return
+            if activation == "blocked" and not explicitly_addressed:
+                logger.info("Soroush group AI skipped: sender disabled AI mode")
                 return
 
         allowed, notice = allow_ai_request(chat_id, user_id, group_mode=True)
@@ -3146,6 +3150,8 @@ async def catch_all(message):
     if route == "ready" and prepared:
         await _reply_prepared_with_thinking(message, prepared)
         logger.info("Soroush fast reply selected: mode=prepared private=true")
+        return
+    if activation == "blocked":
         return
     if should_auto_answer(text):
         await _run_private_ai(message, text, chat_id, user_id)

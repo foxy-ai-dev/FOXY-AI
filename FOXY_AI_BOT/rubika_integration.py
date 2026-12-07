@@ -82,7 +82,7 @@ from storage import (
     approve_knowledge_suggestion,
     reject_knowledge_suggestion,
     claim_group_install, is_group_manager, set_group_admin,
-    set_pending_ai, clear_pending_ai,
+    set_pending_ai, clear_pending_ai, disable_ai_mode,
 )
 
 logger = logging.getLogger("foxy_ai.rubika")
@@ -2243,7 +2243,7 @@ class RubikaClient:
                 text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
             )
             if activation == "disabled":
-                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊", message_id)
+                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ تا وقتی دوباره روشنش نکنی، پاسخ خودکار AI برای پیام‌هایت متوقف می‌ماند. 🦊", message_id)
                 return
             if activation == "armed":
                 await self.send_message(chat_id, "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊", message_id)
@@ -2280,6 +2280,9 @@ class RubikaClient:
                     await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                     logger.info("Rubika fast reply selected: mode=prepared group=true")
                     return
+                if activation == "blocked":
+                    logger.info("Rubika group AI skipped: sender disabled AI mode")
+                    return
                 if should_auto_answer(text):
                     allowed, notice = allow_ai_request(
                         _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
@@ -2302,7 +2305,7 @@ class RubikaClient:
                 "فاکسی " + prompt, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
             )
             if activation == "disabled":
-                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊", message_id)
+                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ تا وقتی دوباره روشنش نکنی، پاسخ خودکار AI برای پیام‌هایت متوقف می‌ماند. 🦊", message_id)
                 return
             if activation == "armed":
                 await self.send_message(chat_id, "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊", message_id)
@@ -2386,6 +2389,9 @@ class RubikaClient:
             activation, ai_prompt = process_ai_activation(
                 text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
             )
+            if activation == "disabled":
+                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ تا وقتی دوباره روشنش نکنی، پاسخ خودکار AI برای پیام‌هایت متوقف می‌ماند. 🦊", message_id)
+                return
             if activation == "armed":
                 await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
                 return
@@ -2396,6 +2402,8 @@ class RubikaClient:
             if route == "ready" and prepared:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared private=true")
+                return
+            if activation == "blocked":
                 return
             if should_auto_answer(text):
                 await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
@@ -2413,7 +2421,7 @@ class RubikaClient:
         if enabled:
             set_pending_ai("rubika", chat_key, user_key, ttl_seconds=300)
         else:
-            clear_pending_ai("rubika", chat_key, user_key)
+            disable_ai_mode("rubika", chat_key, user_key)
         if group_mode:
             log_action(chat_key, user_key, None, "ai-mode", "on" if enabled else "off")
         await self.send_message(

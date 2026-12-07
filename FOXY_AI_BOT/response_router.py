@@ -167,12 +167,12 @@ def extract_ai_prompt(text: str) -> str | None:
 
 
 def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
-    """Arm a sender-scoped five-minute AI session, run follow-ups, or disable it."""
-    from storage import clear_pending_ai, consume_pending_ai, set_pending_ai
+    """Arm AI, run an explicit request, or persistently disable auto-replies."""
+    from storage import (
+        consume_pending_ai, disable_ai_mode, is_ai_disabled, set_pending_ai,
+    )
 
     normalized = _normalize(text)
-    # Keep a second normalized copy with FOXY's name intact so «فاکسی خاموش»
-    # can stop AI mode without treating a standalone «خاموش» as a bot command.
     raw_normalized = unicodedata.normalize("NFKC", str(text or "")).translate(
         str.maketrans({
             "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
@@ -185,22 +185,25 @@ def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str |
 
     off_phrases = {
         "هوش مصنوعی خاموش", "هوش مصنوعی خاموش شو",
-        "خروج از حالت هوش مصنوعی", "حالت عادی",
-        "غیرفعال کن", "غیر فعال کن", "خاموش شو",
+        "هوش مصنوعی خاموش کن", "هوش مصنوعی رو خاموش کن",
+        "هوش مصنوعی را خاموش کن", "خروج از حالت هوش مصنوعی",
+        "حالت عادی", "غیرفعال شو", "غیرفعال کن", "غیر فعال کن",
+        "خاموش کن", "خاموشش کن", "خاموش شو",
     }
     raw_off_phrases = {
-        "فاکسی خاموش", "فاکسی جان خاموش",
+        "فاکسی خاموش", "فاکسی خاموش شو", "فاکسی خاموش کن",
+        "فاکسی جان خاموش", "فاکسی جان خاموش شو",
         "فاکسی هوش مصنوعی خاموش", "فاکسی هوش مصنوعی خاموش شو",
-        "فاکسی جان هوش مصنوعی خاموش",
+        "فاکسی هوش مصنوعی خاموش کن", "فاکسی جان هوش مصنوعی خاموش",
     }
     if normalized in off_phrases or raw_normalized in raw_off_phrases:
-        clear_pending_ai(platform, chat_id, user_id)
+        disable_ai_mode(platform, chat_id, user_id)
         return "disabled", None
 
     on_phrases = {
         "هوش مصنوعی روشن", "هوش مصنوعی روشن شو",
         "حالت هوش مصنوعی روشن", "فعال سازی هوش مصنوعی",
-        "فعال سازی حالت هوش مصنوعی",
+        "فعال سازی حالت هوش مصنوعی", "فعال کن", "روشن شو",
     }
     if normalized in on_phrases:
         set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
@@ -209,16 +212,24 @@ def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str |
     prompt = extract_ai_prompt(text)
     if prompt is not None:
         prompt_mode = _normalize(prompt)
-        if prompt_mode in {"روشن", "روشن شو", "فعال", "فعال شو", "حالت هوش مصنوعی"}:
+        if prompt_mode in {"روشن", "روشن شو", "فعال", "فعال شو", "فعال کن", "حالت هوش مصنوعی"}:
             set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
             return "armed", None
-        if prompt_mode in {"خاموش", "خاموش شو", "غیرفعال", "غیرفعال کن", "حالت عادی"}:
-            clear_pending_ai(platform, chat_id, user_id)
+        if prompt_mode in {
+            "خاموش", "خاموش شو", "خاموش کن", "غیرفعال",
+            "غیرفعال کن", "غیر فعال کن", "حالت عادی",
+        }:
+            disable_ai_mode(platform, chat_id, user_id)
             return "disabled", None
         if prompt.strip():
+            # Explicitly addressing FOXY with an AI question is an opt-in.
+            set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
             return "run", prompt.strip()
         set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
         return "armed", None
+
+    if is_ai_disabled(platform, chat_id, user_id):
+        return "blocked", None
 
     if consume_pending_ai(platform, chat_id, user_id):
         follow_up = str(text or "").strip()

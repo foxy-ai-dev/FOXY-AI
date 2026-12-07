@@ -87,7 +87,7 @@ from storage import (
     approve_knowledge_suggestion, reject_knowledge_suggestion,
     maybe_capture_knowledge_suggestion, record_platform_event,
     claim_group_install, is_group_manager, set_group_admin,
-    set_pending_ai, clear_pending_ai,
+    set_pending_ai, clear_pending_ai, disable_ai_mode,
 )
 
 logger = logging.getLogger("foxy_ai.telegram")
@@ -1253,7 +1253,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if activation != "none":
                 logger.info("Telegram personal AI session matched: source=followup activation=%s", activation)
             if activation == "disabled":
-                await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
+                await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ تا وقتی دوباره روشنش نکنی، پاسخ خودکار AI برای پیام‌هایت متوقف می‌ماند. 🦊")
                 return
             if activation == "armed":
                 await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را در پیام بعدی بفرست تا با AI پاسخ بدهم. 🦊")
@@ -1289,6 +1289,9 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if route == "ready" and prepared:
                 await _reply_prepared_with_thinking(message, prepared)
                 logger.info("Telegram fast reply selected: mode=prepared group=true")
+                return
+            if activation == "blocked":
+                logger.info("Telegram group AI skipped: sender disabled AI mode")
                 return
             if not should_auto_answer(text):
                 return
@@ -1375,6 +1378,9 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         activation, ai_prompt = process_ai_activation(
             text, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
         )
+        if activation == "disabled":
+            await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ تا وقتی دوباره روشنش نکنی، پاسخ خودکار AI برای پیام‌هایت متوقف می‌ماند. 🦊")
+            return
         if activation == "armed":
             await message.reply_text("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
             return
@@ -1385,6 +1391,8 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if route == "ready" and prepared:
             await _reply_prepared_with_thinking(message, prepared)
             logger.info("Telegram fast reply selected: mode=prepared private=true")
+            return
+        if activation == "blocked":
             return
         if should_auto_answer(text):
             await _run_ai(update, text)
@@ -2192,7 +2200,7 @@ async def group_ai_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if enabled:
         set_pending_ai("telegram", chat_key, user_key, ttl_seconds=300)
     else:
-        clear_pending_ai("telegram", chat_key, user_key)
+        disable_ai_mode("telegram", chat_key, user_key)
     if chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         log_action(chat_key, user.id, None, "ai-mode", "on" if enabled else "off")
     await message.reply_text(

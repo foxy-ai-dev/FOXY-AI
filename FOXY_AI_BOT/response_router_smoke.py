@@ -13,6 +13,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     from storage import (
         clear_training_prompt, delete_learning_document, get_training_prompt,
         get_training_prompt_meta, init_db, list_learning_documents,
+        is_ai_disabled,
         save_learning_document, search_learning_documents, set_training_prompt,
         get_group_settings, set_group_setting,
     )
@@ -91,7 +92,23 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert process_ai_activation("پاسخ در پلتفرم دیگر", "rubika", "private-1", 42) == ("none", None)
     assert process_ai_activation("پاسخ در گفتگوی دیگر", "telegram", "private-2", 42) == ("none", None)
     assert process_ai_activation("فاکسی خاموش", "telegram", "private-1", 42) == ("disabled", None)
-    assert process_ai_activation("ادامه پس از خاموشی", "telegram", "private-1", 42) == ("none", None)
+    assert is_ai_disabled("telegram", "private-1", 42) is True
+    assert process_ai_activation("ادامه پس از خاموشی", "telegram", "private-1", 42) == ("blocked", None)
+    # The OFF switch is isolated to the same sender, chat and platform.
+    assert process_ai_activation("سؤال کاربر دیگر", "telegram", "private-1", 99) == ("none", None)
+    assert process_ai_activation("سؤال گفتگوی دیگر", "telegram", "private-2", 42) == ("none", None)
+    assert process_ai_activation("سؤال پلتفرم دیگر", "rubika", "private-1", 42) == ("none", None)
+    # ON resets the OFF marker; explicitly addressing FOXY with an AI question also opts in.
+    assert process_ai_activation("هوش مصنوعی روشن", "telegram", "private-1", 42) == ("armed", None)
+    assert is_ai_disabled("telegram", "private-1", 42) is False
+    assert process_ai_activation("سؤال پس از روشن‌شدن", "telegram", "private-1", 42) == (
+        "run", "سؤال پس از روشن‌شدن"
+    )
+    assert process_ai_activation("خاموش شو", "telegram", "private-1", 42) == ("disabled", None)
+    assert process_ai_activation("فاکسی هوش مصنوعی این سؤال را جواب بده", "telegram", "private-1", 42) == (
+        "run", "این سؤال را جواب بده"
+    )
+    assert is_ai_disabled("telegram", "private-1", 42) is False
 
     assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "persistent-1", 42) == ("armed", None)
     assert process_ai_activation("سؤال اول", "telegram", "persistent-1", 42) == ("run", "سؤال اول")
