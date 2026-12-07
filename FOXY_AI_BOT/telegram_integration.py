@@ -1150,6 +1150,8 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             activation, ai_prompt = process_ai_activation(
                 text, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
             )
+            if activation != "none":
+                logger.info("Telegram personal AI session matched: source=followup activation=%s", activation)
             if activation == "disabled":
                 await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
                 return
@@ -1196,6 +1198,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         activation, ai_prompt = process_ai_activation(
             "فاکسی " + prompt, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
         )
+        logger.info("Telegram personal AI session matched: source=explicit-wake activation=%s", activation)
         if activation == "disabled":
             await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
             return
