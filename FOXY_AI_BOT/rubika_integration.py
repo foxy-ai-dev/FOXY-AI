@@ -277,6 +277,7 @@ class RubikaClient:
                     {"command": "quran", "description": "خواندن سوره با ترجمهٔ فارسی"},
                     {"command": "ayah", "description": "نمایش آیه با ترجمهٔ فارسی"},
                     {"command": "surahs", "description": "فهرست ۱۱۴ سورهٔ قرآن"},
+                    {"command": "randomayah", "description": "آیهٔ تصادفی از قرآن"},
                     {"command": "install", "description": "راهنمای نصب گروه"},
                     {"command": "admin", "description": "راهنمای مدیریت گروه"},
                 ],
