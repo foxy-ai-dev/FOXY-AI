@@ -142,7 +142,24 @@ class _SoroushMessage:
         content = str(text)[:MAX_REPLY_LENGTH]
         try:
             sent = await self.raw_event.reply(content)
-            return _SoroushSentMessage(sent) if sent is not None else None
+            if sent is not None:
+                return _SoroushSentMessage(sent)
+            # Some Soroush event wrappers return None even when reply metadata
+            # is unavailable. Fall back to an explicit chat send so FOXY does
+            # not silently treat an empty reply result as a delivered message.
+            sender = getattr(self.client, "send_message", None)
+            if callable(sender) and self.chat_id is not None:
+                logger.warning(
+                    "Soroush event.reply returned no message object; falling back to direct send"
+                )
+                sent = await asyncio.wait_for(
+                    sender(self.chat_id, content),
+                    timeout=12.0,
+                )
+                if sent is not None:
+                    return _SoroushSentMessage(sent)
+                raise RuntimeError("Soroush direct-send returned no message object")
+            raise RuntimeError("Soroush event.reply returned no message object")
         except Exception as first_error:
             error_name = type(first_error).__name__.casefold()
             error_text = str(first_error).casefold()
