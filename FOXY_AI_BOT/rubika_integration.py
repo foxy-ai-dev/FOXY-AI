@@ -2276,7 +2276,6 @@ class RubikaClient:
             await self.send_message(chat_id, "برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.", message_id)
             return
 
-        if is_private:
         if is_private and command == "/myid":
             await self._private_command(command, chat_id, sender_id, message_id, args)
             return
