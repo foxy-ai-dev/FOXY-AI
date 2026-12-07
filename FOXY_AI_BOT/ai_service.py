@@ -376,37 +376,6 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
         _AI_SEMAPHORE.release()
 
 
-async def _chat_completion(messages: list[dict[str, str]]) -> str:
-    if not AI_API_KEY or not AI_MODEL:
-        raise RuntimeError("AI_NOT_CONFIGURED")
-    try:
-        await asyncio.wait_for(_AI_SEMAPHORE.acquire(), timeout=_AI_QUEUE_WAIT_SECONDS)
-    except asyncio.TimeoutError as exc:
-        raise RuntimeError("AI_BUSY") from exc
-
-    try:
-        response = await _http_client().post(
-            AI_API_URL,
-            json={
-                "model": AI_MODEL,
-                "messages": messages,
-                "temperature": 0.7,
-                "max_tokens": _AI_MAX_OUTPUT_TOKENS,
-            },
-            headers={"Authorization": f"Bearer {AI_API_KEY}"},
-        )
-        response.raise_for_status()
-        data = response.json()
-        return _extract_completion_text(data)
-    except httpx.HTTPStatusError as exc:
-        # Keep provider response bodies out of logs and user-visible exceptions.
-        raise RuntimeError(f"AI_HTTP_{exc.response.status_code}") from exc
-    except (httpx.RequestError, KeyError, IndexError, ValueError) as exc:
-        raise RuntimeError(f"AI_REQUEST_FAILED: {type(exc).__name__}") from exc
-    finally:
-        _AI_SEMAPHORE.release()
-
-
 def _save_exchange(chat_id: str, user_id: int, prompt: str, reply: str) -> None:
     add_history_exchange(chat_id, user_id, prompt, reply)
 
