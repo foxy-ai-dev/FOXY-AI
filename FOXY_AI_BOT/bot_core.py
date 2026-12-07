@@ -15,7 +15,11 @@ from typing import Any
 
 from ai_service import answer as ai_answer, allow_ai_request, invalidate_training_context_cache
 from jokes import get_joke
-from entertainment_features import get_entertainment_reply, get_dua_reply
+from entertainment_features import get_entertainment_reply
+from quran_service import (
+    QuranServiceError, prayer_ayah, render_ayah_request,
+    render_surah_request, render_surah_list, random_ayah, format_ayah,
+)
 from search_service import search as web_search
 from settings import OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import (
@@ -2448,9 +2452,42 @@ async def hadith_feature(message) -> None:
 async def local_entertainment_feature(message, kind: str) -> None:
     """Serve short Persian entertainment replies locally, without AI or repeated recent picks."""
     if kind == "dua":
-        await message.reply(get_dua_reply(_args(message), _chat_id(message)))
+        try:
+            reply = await prayer_ayah(_args(message), _chat_id(message))
+        except QuranServiceError as exc:
+            reply = f"⚠️ {exc}"
+        await message.reply(reply)
         return
     await message.reply(get_entertainment_reply(kind, _chat_id(message)))
+
+
+async def quran_surah_feature(message) -> None:
+    try:
+        reply = await render_surah_request(_args(message))
+    except QuranServiceError as exc:
+        reply = f"⚠️ {exc}"
+    await message.reply(reply)
+
+
+async def quran_surahs_feature(message) -> None:
+    await message.reply(render_surah_list())
+
+
+async def quran_ayah_feature(message) -> None:
+    try:
+        reply = await render_ayah_request(_args(message))
+    except QuranServiceError as exc:
+        reply = f"⚠️ {exc}"
+    await message.reply(reply)
+
+
+async def quran_random_ayah_feature(message) -> None:
+    try:
+        record = await random_ayah(_chat_id(message))
+        reply = format_ayah(record, "🎲 آیهٔ تصادفی از میان تمام ۶۲۳۶ آیهٔ قرآن")
+    except QuranServiceError as exc:
+        reply = f"⚠️ {exc}"
+    await message.reply(reply)
 
 
 async def download_replied_file(message) -> None:
@@ -2555,6 +2592,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/remember": remember, "/memory": memory, "/forget": forget,
             "/anecdote": lambda m: local_entertainment_feature(m, "memory"),
             "/dua": lambda m: local_entertainment_feature(m, "dua"),
+            "/quran": quran_surah_feature, "/surahs": quran_surahs_feature,
+            "/ayah": quran_ayah_feature, "/randomayah": quran_random_ayah_feature,
             "/download": download_replied_file,
             "/clearhistory": clearhistory,
             "/suggest": suggest, "/suggestions": suggestions, "/approve": approve_suggestion,
@@ -2839,6 +2878,8 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
             "/memory": memory,
             "/anecdote": lambda m: local_entertainment_feature(m, "memory"),
             "/dua": lambda m: local_entertainment_feature(m, "dua"),
+            "/quran": quran_surah_feature, "/surahs": quran_surahs_feature,
+            "/ayah": quran_ayah_feature, "/randomayah": quran_random_ayah_feature,
             "/download": download_replied_file,
             "/forget": forget,
             "/clearhistory": clearhistory,
