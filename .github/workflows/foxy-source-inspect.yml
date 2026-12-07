@@ -877,7 +877,7 @@ jobs:
               assert client.call.await_args_list[1].args[0] == "updateBotEndpoints"
               assert client.call.await_args_list[2].args[0] == "setCommands"
 
-              # Plain substantive text stays silent; simple greetings are answered locally.
+              # Substantive private text reaches AI; simple greetings are answered locally.
               client.chat_type = AsyncMock(return_value="User")
               client.send_message = AsyncMock(return_value="foxy-progress")
               client.edit_message = AsyncMock()
@@ -892,8 +892,10 @@ jobs:
                       },
                   },
               })
-              client._run_ai.assert_not_awaited()
+              client._run_ai.assert_awaited_once()
+              assert client._run_ai.await_args.args[3] == "چرا آسمان آبی است؟"
               client.send_message.assert_not_awaited()
+              client._run_ai.reset_mock()
 
               await client.process_update({
                   "update": {
