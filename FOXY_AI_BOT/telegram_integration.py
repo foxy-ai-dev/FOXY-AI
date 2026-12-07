@@ -426,6 +426,7 @@ async def _setup_group_chat(
                 BotCommand("quran", "خواندن سوره با ترجمهٔ فارسی"),
                 BotCommand("ayah", "نمایش آیه با ترجمهٔ فارسی"),
                 BotCommand("surahs", "فهرست ۱۱۴ سورهٔ قرآن"),
+                BotCommand("randomayah", "آیهٔ تصادفی از قرآن"),
                 BotCommand("install", "نصب و نمایش راهنمای گروه"),
             ],
             scope=BotCommandScopeChat(chat_id=chat.id),
