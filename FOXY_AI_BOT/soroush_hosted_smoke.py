@@ -128,6 +128,7 @@ for route in (
     "/api/foxy-learning/prompt", "/api/foxy-learning/clear",
     "/api/foxy-learning/documents", "/api/foxy-userbot/diagnostics",
     "/api/foxy-learning/auto-suggest", "/api/foxy-learning/knowledge",
+    "/api/foxy-learning/knowledge/add",
     "/api/foxy-learning/knowledge/update", "/api/foxy-learning/knowledge/delete",
     "/api/foxy-learning/suggestions", "/api/foxy-learning/suggestions/approve",
     "/api/foxy-learning/suggestions/reject",
@@ -147,6 +148,12 @@ assert "def set_training_prompt(" in (root / "storage.py").read_text(encoding="u
 assert "def search_learning_documents(" in (root / "storage.py").read_text(encoding="utf-8")
 assert "search_learning_documents" in (root / "ai_service.py").read_text(encoding="utf-8")
 assert "update_shared_knowledge" in (root / "storage.py").read_text(encoding="utf-8")
+assert "def learning_knowledge_add" in hosted
+assert 'apiPost("/api/foxy-learning/knowledge/add"' in hosted
+assert "add_shared_knowledge" in hosted
+assert "invalidate_training_context_cache()" in hosted
+assert 'id="knowledge-new"' in hosted and 'id="knowledge-add"' in hosted
+assert "یادداشت‌های خصوصی کاربران" in hosted
 assert "get_platform_event_counts" in (root / "storage.py").read_text(encoding="utf-8")
 assert "api/foxy-userbot/diagnostics" in hosted
 assert "api/foxy-learning/suggestions/approve" in hosted
