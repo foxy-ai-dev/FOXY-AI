@@ -239,7 +239,11 @@ _AI_RETRY_DELAY_SECONDS = 0.8
 async def _post_ai_request(payload: dict) -> httpx.Response:
     """Post one completion request, retrying transient HTTP statuses once."""
     for attempt in range(2):
-        response = await _post_ai_request(payload)
+        response = await _http_client().post(
+            AI_API_URL,
+            json=payload,
+            headers={"Authorization": f"Bearer {AI_API_KEY}"},
+        )
         if response.status_code not in _AI_RETRYABLE_HTTP_STATUSES or attempt == 1:
             return response
 
@@ -388,11 +392,7 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
             payload["reasoning_effort"] = "low"
         else:
             payload["temperature"] = 0.7
-        response = await _http_client().post(
-            AI_API_URL,
-            json=payload,
-            headers={"Authorization": f"Bearer {AI_API_KEY}"},
-        )
+        response = await _post_ai_request(payload)
         response.raise_for_status()
         data = response.json()
         try:
