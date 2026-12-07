@@ -23,7 +23,11 @@ import httpx
 
 from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request, invalidate_training_context_cache
 from jokes import get_joke
-from entertainment_features import get_entertainment_reply, get_dua_reply
+from entertainment_features import get_entertainment_reply
+from quran_service import (
+    QuranServiceError, prayer_ayah, render_ayah_request,
+    render_surah_request, render_surah_list, random_ayah, format_ayah,
+)
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
@@ -269,7 +273,10 @@ class RubikaClient:
                     {"command": "forget", "description": "پاک‌کردن یادداشت‌ها"},
                     {"command": "clearhistory", "description": "پاک‌کردن تاریخچه"},
                     {"command": "download", "description": "دریافت فایل پیام ریپلای‌شده"},
-                    {"command": "dua", "description": "دعای موضوعی"},
+                    {"command": "dua", "description": "آیهٔ تصادفی یا موضوعی از قرآن"},
+                    {"command": "quran", "description": "خواندن سوره با ترجمهٔ فارسی"},
+                    {"command": "ayah", "description": "نمایش آیه با ترجمهٔ فارسی"},
+                    {"command": "surahs", "description": "فهرست ۱۱۴ سورهٔ قرآن"},
                     {"command": "install", "description": "راهنمای نصب گروه"},
                     {"command": "admin", "description": "راهنمای مدیریت گروه"},
                 ],
@@ -1150,7 +1157,27 @@ class RubikaClient:
         message_id: str, args: str, *, group_mode: bool,
     ) -> bool:
         if command == "/dua":
-            await self.send_message(chat_id, get_dua_reply(args, _group_key(chat_id)), message_id)
+            try:
+                reply = await prayer_ayah(args, _group_key(chat_id))
+            except QuranServiceError as exc:
+                reply = f"⚠️ {exc}"
+            await self.send_message(chat_id, reply, message_id)
+            return True
+
+        if command in {"/quran", "/surahs", "/ayah", "/randomayah"}:
+            try:
+                if command == "/quran":
+                    reply = await render_surah_request(args)
+                elif command == "/surahs":
+                    reply = render_surah_list()
+                elif command == "/ayah":
+                    reply = await render_ayah_request(args)
+                else:
+                    record = await random_ayah(_group_key(chat_id))
+                    reply = format_ayah(record, "🎲 آیهٔ تصادفی از میان تمام ۶۲۳۶ آیهٔ قرآن")
+            except QuranServiceError as exc:
+                reply = f"⚠️ {exc}"
+            await self.send_message(chat_id, reply, message_id)
             return True
 
         local_kinds = {
@@ -1357,6 +1384,7 @@ class RubikaClient:
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
+            "/quran", "/surahs", "/ayah", "/randomayah",
         }:
             await self._run_shared_user_feature(
                 command, chat_id, sender_id, message_id, args, group_mode=True
@@ -2416,11 +2444,13 @@ class RubikaClient:
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
+            "/quran", "/surahs", "/ayah", "/randomayah",
         }:
             if command in {
                 "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
                 "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
+            "/quran", "/surahs", "/ayah", "/randomayah",
             }:
                 return await self._run_shared_user_feature(
                     command, chat_id, sender_id, message_id, args, group_mode=False
@@ -2474,6 +2504,7 @@ class RubikaClient:
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
+            "/quran", "/surahs", "/ayah", "/randomayah",
         }:
             await self._run_shared_user_feature(
                 command, chat_id, sender_id, message_id, args, group_mode=True
@@ -2589,7 +2620,7 @@ class RubikaClient:
                 "فرمان‌های روزمره را هم می‌توانی بدون اسلش و با عبارت فارسی بفرستی؛ مثل «راهنما»، «جستجو فناوری» و «چالش راهنما».\n"
                 "گفتگو: فاکسی متن یا /ask متن\n"
                 "چالش روز: /challenge، پاسخ: /challenge جواب پاسخ، جدول: /challenge رتبه\n"
-                "دستورات: /help ، /status ، /ask ، /search ، /research ، /download ، /dua\n"
+                "دستورات: /help ، /status ، /ask ، /search ، /research ، /download ، /dua ، /quran ، /ayah ، /surahs\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
                 "بخش یادگرفتن فاکسی: https://foxy-ai-arzd.onrender.com/soroush-login",
