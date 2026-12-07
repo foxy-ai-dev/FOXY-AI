@@ -1,0 +1,45 @@
+name: FOXY AI Keep Alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foxy-ai-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Wake and verify FOXY AI service
+        env:
+          FOXY_HEALTH_URL: https://foxy-ai-arzd.onrender.com/health
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+
+          # The first request may wake a sleeping free instance.
+          for attempt in 1 2 3 4; do
+            if curl --fail --silent --show-error \
+              --connect-timeout 15 --max-time 90 \
+              "$FOXY_HEALTH_URL" --output "$response_file"; then
+              if grep -q '"ok"[[:space:]]*:[[:space:]]*true' "$response_file"; then
+                echo "FOXY AI health endpoint is responding."
+                exit 0
+              fi
+              echo "Health endpoint returned an unexpected response."
+            else
+              echo "FOXY AI did not respond on attempt $attempt."
+            fi
+            sleep 8
+          done
+
+          echo "FOXY AI health check failed after all retries."
+          exit 1
