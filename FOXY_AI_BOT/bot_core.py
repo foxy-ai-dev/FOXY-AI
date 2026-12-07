@@ -1985,6 +1985,48 @@ async def set_group_speaker(message, enabled: bool) -> None:
     )
 
 
+_GROUP_REPLY_STYLES = {
+    "polite": "مودب",
+    "casual": "خودمانی",
+    "brief": "کم‌حرف",
+    "verbose": "پرحرف",
+    "fun": "شوخ",
+    "default": "پیش‌فرض (بدون لحن اختصاصی)",
+}
+
+
+async def set_group_reply_style(message: Any, style: str) -> None:
+    """Save a group-local writing style; only authorized group managers can change it."""
+    if not await _need_mod(message):
+        return
+    selected = str(style or "").strip().casefold()
+    if selected not in _GROUP_REPLY_STYLES:
+        await message.reply("این حالت نوشتاری شناخته‌شده نیست.")
+        return
+    set_group_setting(_chat_id(message), "reply_style", selected)
+    log_action(_chat_id(message), _uid(message), None, "reply-style", selected)
+    if selected == "default":
+        await message.reply(
+            "🌙 لحن اختصاصی فاکسی خاموش شد و به لحن پیش‌فرض برگشت. "
+            "این دستور، سخنگوی گروه را خاموش نمی‌کند. 🦊"
+        )
+    else:
+        await message.reply(
+            f"✍️ حالت نوشتاری گروه روی «{_GROUP_REPLY_STYLES[selected]}» تنظیم شد. "
+            "این تغییر برای پاسخ‌های هوش مصنوعی همین گروه ذخیره شد. 🦊"
+        )
+
+
+async def show_group_reply_style(message: Any) -> None:
+    if not _is_group(message):
+        await message.reply("این تنظیم فقط داخل گروه معنا دارد.")
+        return
+    settings = get_group_settings(_chat_id(message))
+    selected = str(settings.get("reply_style") or "casual").strip().casefold()
+    label = _GROUP_REPLY_STYLES.get(selected, _GROUP_REPLY_STYLES["casual"])
+    await message.reply(f"✍️ حالت نوشتاری فعلی فاکسی در این گروه: «{label}» 🦊")
+
+
 async def set_group_ai_mode(message, enabled: bool) -> None:
     """Toggle a five-minute AI session for this sender without changing group-wide speaker settings."""
     user_id = _uid(message)
@@ -2509,6 +2551,15 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         return True
 
     aliases = [
+        ("حالت کنونی", show_group_reply_style, "none"),
+        ("حالت مودب", lambda m: set_group_reply_style(m, "polite"), "none"),
+        ("حالت خودمانی", lambda m: set_group_reply_style(m, "casual"), "none"),
+        ("حالت کم حرف", lambda m: set_group_reply_style(m, "brief"), "none"),
+        ("حالت کم‌حرف", lambda m: set_group_reply_style(m, "brief"), "none"),
+        ("حالت پرحرف", lambda m: set_group_reply_style(m, "verbose"), "none"),
+        ("حالت شوخ", lambda m: set_group_reply_style(m, "fun"), "none"),
+        ("حالت شوخ و سرگرم کننده", lambda m: set_group_reply_style(m, "fun"), "none"),
+        ("حالت خاموش", lambda m: set_group_reply_style(m, "default"), "none"),
         ("فاکسی هوش مصنوعی روشن", lambda m: set_group_ai_mode(m, True), "none"),
         ("فاکسی هوش مصنوعی خاموش", lambda m: set_group_ai_mode(m, False), "none"),
         ("فاکسی خاموش", lambda m: set_group_ai_mode(m, False), "none"),
