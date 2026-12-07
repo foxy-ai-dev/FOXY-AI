@@ -2156,6 +2156,10 @@ class RubikaClient:
                 replied_to_bot=replied_to_foxy,
             )
             foxy_addressed = wake_prompt is not None
+            logger.info(
+                "Rubika group route check: explicitly_addressed=%s speaker_enabled=%s",
+                foxy_addressed, bool(_safe_json_settings(_group_key(chat_id)).get("speaker_enabled", 1)),
+            )
             if text and not foxy_addressed and has_pending_challenge(_group_key(chat_id)):
                 sender_name = str(message.get("sender_name") or message.get("first_name") or sender_id)
                 reply = handle_challenge_answer(_group_key(chat_id), str(_stable_user_id(sender_id)), sender_name, text)
