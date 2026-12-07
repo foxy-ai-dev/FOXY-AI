@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
         save_learning_document, search_learning_documents, set_training_prompt,
         get_group_settings, set_group_setting,
     )
-    from ai_service import _reply_style_instruction
+    from writer_styles import reply_style_instruction
 
     init_db()
 
@@ -26,12 +26,12 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     for style in ("polite", "casual", "brief", "verbose", "fun", "default"):
         set_group_setting("writer-style-smoke-group", "reply_style", style)
         assert get_group_settings("writer-style-smoke-group")["reply_style"] == style
-    assert _reply_style_instruction("polite")
-    assert _reply_style_instruction("casual")
-    assert _reply_style_instruction("brief")
-    assert _reply_style_instruction("verbose")
-    assert _reply_style_instruction("fun")
-    assert _reply_style_instruction("default") == ""
+    assert reply_style_instruction("polite")
+    assert reply_style_instruction("casual")
+    assert reply_style_instruction("brief")
+    assert reply_style_instruction("verbose")
+    assert reply_style_instruction("fun")
+    assert reply_style_instruction("default") == ""
     print("FOXY group writing style persistence and prompt mapping: passed")
 
     FAST_CASES = (
