@@ -30,7 +30,7 @@ except (TypeError, ValueError):
     _AI_MAX_OUTPUT_TOKENS = 1536
 # A short queue is safer than rejecting requests almost immediately when all
 # provider slots are briefly busy.
-_AI_QUEUE_WAIT_SECONDS = 1.5
+_AI_QUEUE_WAIT_SECONDS = 2.0
 
 _REQUEST_HISTORY: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 _RATE_LIMIT_STATE_LAST_CLEANUP = 0.0
