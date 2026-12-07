@@ -33,6 +33,10 @@ CASES = {
     "دعا برای امتحان": ("/dua", "امتحان"),
     "دعای آرامش": ("/dua", "آرامش"),
     "دعای سفر": ("/dua", "سفر"),
+    "دعا کن": ("/dua", ""),
+    "یه دعا بگو": ("/dua", ""),
+    "برای من دعا کن": ("/dua", ""),
+    "دعای قبل از خواب": ("/dua", "شب"),
     "انگیزشی": ("/motivation", ""),
     "خاطره": ("/anecdote", ""),
     "خاطره داستانی": ("/anecdote", ""),
@@ -60,6 +64,7 @@ CASES = {
     "پژوهش هوش مصنوعی": ("/research", "هوش مصنوعی"),
     "دانلود فایل": ("/download", ""),
     "دریافت فایل": ("/download", ""),
+    "فایل گرفتن": ("/download", ""),
     "پرسش از فاکسی چرا آسمان آبی است؟": ("/ask", "چرا آسمان آبی است؟"),
     "ذخیره یادداشت من بازی‌سازی را دوست دارم": ("/remember", "من بازی‌سازی را دوست دارم"),
     "چالش راهنما": ("/challenge", "راهنما"),
@@ -107,6 +112,7 @@ for topic in ("امتحان", "آرامش", "سلامتی", "خانواده", "�
     assert len(set(picks)) == 3, (topic, picks)
     assert all("🤲" in item for item in picks), (topic, picks)
 assert "امتحان" in get_dua_reply("امتحان", "dua-topic-label-smoke")
+assert "امتحان" in get_dua_reply("برای امتحان", "dua-topic-prefix-smoke")
 assert "موضوع دلخواه" in get_dua_reply("موضوع دلخواه", "dua-topic-custom-smoke")
 
 # The attached FOXY pack contains 200 distinct ideas and five exact writing
