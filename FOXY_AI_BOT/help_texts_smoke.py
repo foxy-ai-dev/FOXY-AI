@@ -28,4 +28,19 @@ for phrase in ("بن", "آن بن", "اخطار", "ضدلینک روشن", "لی
     assert phrase in admin, f"missing admin entry: {phrase}"
 assert "سخنگو روشن" not in admin
 
-print("Persian-first FOXY menus and icon-led help guides for all messengers: passed")
+# Soroush Plus renders the Markdown flavor supported by SplusLib.
+soroush_general = general_help_text("سروش‌پلاس")
+soroush_admin = group_help_text("سروش‌پلاس")
+assert "**🦊 راهنمای کامل فاکسی**" in soroush_general
+assert "`جستجو [موضوع]`" in soroush_general
+assert "`فهرست سوره‌ها`" in soroush_general
+assert "**🛡 راهنمای مدیریت گروه فاکسی**" in soroush_admin
+assert "`ضدلینک روشن`" in soroush_admin
+assert "`تنظیم قوانین [متن]`" in soroush_admin
+assert len(soroush_general) < 3800
+assert len(soroush_admin) < 3800
+for platform in ("تلگرام", "روبیکا"):
+    assert "**🦊 راهنمای کامل فاکسی**" not in general_help_text(platform)
+    assert "`جستجو [موضوع]`" not in general_help_text(platform)
+
+print("Persian-first FOXY menus and Markdown-styled Soroush help guides: passed")
