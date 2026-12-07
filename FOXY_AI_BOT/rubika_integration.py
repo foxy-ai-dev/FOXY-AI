@@ -2202,16 +2202,14 @@ class RubikaClient:
             activation, ai_prompt = process_ai_activation(
                 text, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
             )
+            if activation == "disabled":
+                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊", message_id)
+                return
             if activation == "armed":
-                if not settings.get("speaker_enabled", 1):
-                    await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است.", message_id)
-                    return
-                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
+                await self.send_message(chat_id, "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊", message_id)
                 return
             if activation == "run":
-                if not settings.get("speaker_enabled", 1):
-                    await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است.", message_id)
-                    return
+                # Sender-scoped AI is separate from the group's normal speaker switch.
                 allowed, notice = allow_ai_request(
                     _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
                 )
@@ -2240,14 +2238,14 @@ class RubikaClient:
             # Moderation commands stay available regardless of AI speaker settings.
             if await self._natural_admin_intent(chat_id, sender_id, message, prompt):
                 return
-            if not settings.get("speaker_enabled", 1):
-                await self.send_message(chat_id, "🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.", message_id)
-                return
             activation, ai_prompt = process_ai_activation(
                 "فاکسی " + prompt, "rubika", _group_key(chat_id), _stable_user_id(sender_id)
             )
+            if activation == "disabled":
+                await self.send_message(chat_id, "🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊", message_id)
+                return
             if activation == "armed":
-                await self.send_message(chat_id, "🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.", message_id)
+                await self.send_message(chat_id, "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊", message_id)
                 return
             if activation == "run":
                 allowed, notice = allow_ai_request(
@@ -2260,6 +2258,9 @@ class RubikaClient:
                 await self._run_ai(
                     chat_id, sender_id, message_id, ai_prompt or "", group_mode=True, rate_checked=True
                 )
+                return
+            if not settings.get("speaker_enabled", 1):
+                await self.send_message(chat_id, "🔕 سخنگوی عادی این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.", message_id)
                 return
             route, prepared = route_message(prompt)
             if route == "ready" and prepared:
