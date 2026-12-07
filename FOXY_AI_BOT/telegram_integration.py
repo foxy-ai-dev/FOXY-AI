@@ -41,7 +41,7 @@ from quran_service import (
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message, process_ai_activation
+from response_router import extract_wake_prompt, route_message, process_ai_activation, should_auto_answer
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -1267,7 +1267,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     return
                 await _run_ai(update, ai_prompt or "", group_mode=True, rate_checked=True)
                 return
-            # Group games still accept guesses, but ordinary chat stays silent.
+            # Challenges and games get first chance to consume normal group messages.
             if has_pending_challenge(_chat_key(chat.id)):
                 await message.reply_text(handle_challenge_answer(
                     _chat_key(chat.id), str(_telegram_user_key(user.id)),
@@ -1280,6 +1280,26 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 )
                 if game_reply:
                     await message.reply_text(game_reply)
+                return
+
+            # With the group speaker enabled, messages do not need a wake word.
+            if not int(group_settings.get("speaker_enabled", 1)):
+                return
+            route, prepared = route_message(text)
+            if route == "ready" and prepared:
+                await _reply_prepared_with_thinking(message, prepared)
+                logger.info("Telegram fast reply selected: mode=prepared group=true")
+                return
+            if not should_auto_answer(text):
+                return
+            allowed, notice = allow_ai_request(
+                _chat_key(chat.id), _telegram_user_key(user.id), group_mode=True
+            )
+            if not allowed:
+                if notice:
+                    await message.reply_text(notice)
+                return
+            await _run_ai(update, text, group_mode=True, rate_checked=True)
             return
 
         prompt = wake_prompt or "سلام"
@@ -1324,7 +1344,15 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _reply_prepared_with_thinking(message, prepared)
             logger.info("Telegram fast reply selected: mode=prepared group=true")
             return
-        await message.reply_text("برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.")
+        if should_auto_answer(prompt):
+            allowed, notice = allow_ai_request(
+                _chat_key(chat.id), _telegram_user_key(user.id), group_mode=True
+            )
+            if not allowed:
+                if notice:
+                    await message.reply_text(notice)
+                return
+            await _run_ai(update, prompt, group_mode=True, rate_checked=True)
         return
 
     if chat.type == ChatType.PRIVATE:
@@ -1356,7 +1384,10 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         route, prepared = route_message(text)
         if route == "ready" and prepared:
             await _reply_prepared_with_thinking(message, prepared)
-            logger.info("Telegram fast reply selected: mode=prepared private=false")
+            logger.info("Telegram fast reply selected: mode=prepared private=true")
+            return
+        if should_auto_answer(text):
+            await _run_ai(update, text)
         return
 
 

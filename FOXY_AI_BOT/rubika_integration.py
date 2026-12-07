@@ -31,7 +31,7 @@ from quran_service import (
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message, process_ai_activation
+from response_router import extract_wake_prompt, route_message, process_ai_activation, should_auto_answer
 from search_service import search as web_search
 from group_controls import (
     LOCK_LABELS, LOCK_ALIASES, match_locked_message, parse_lock_instruction,
@@ -2272,6 +2272,26 @@ class RubikaClient:
                     await self.send_message(chat_id, game_reply, message_id)
                     return
             if wake_prompt is None:
+                # The group speaker handles normal messages without requiring a mention.
+                if not settings.get("speaker_enabled", 1):
+                    return
+                route, prepared = route_message(text)
+                if route == "ready" and prepared:
+                    await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
+                    logger.info("Rubika fast reply selected: mode=prepared group=true")
+                    return
+                if should_auto_answer(text):
+                    allowed, notice = allow_ai_request(
+                        _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+                    )
+                    if not allowed:
+                        if notice:
+                            await self.send_message(chat_id, notice, message_id)
+                        return
+                    await self._run_ai(
+                        chat_id, sender_id, message_id, text,
+                        group_mode=True, rate_checked=True,
+                    )
                 return
 
             prompt = wake_prompt or "سلام"
@@ -2307,7 +2327,18 @@ class RubikaClient:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared group=true")
                 return
-            await self.send_message(chat_id, "برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.", message_id)
+            if should_auto_answer(prompt):
+                allowed, notice = allow_ai_request(
+                    _group_key(chat_id), _stable_user_id(sender_id), group_mode=True
+                )
+                if not allowed:
+                    if notice:
+                        await self.send_message(chat_id, notice, message_id)
+                    return
+                await self._run_ai(
+                    chat_id, sender_id, message_id, prompt,
+                    group_mode=True, rate_checked=True,
+                )
             return
 
         if is_private and command == "/myid":
@@ -2365,6 +2396,9 @@ class RubikaClient:
             if route == "ready" and prepared:
                 await self._reply_prepared_with_thinking(chat_id, message_id, prepared)
                 logger.info("Rubika fast reply selected: mode=prepared private=true")
+                return
+            if should_auto_answer(text):
+                await self._run_ai(chat_id, sender_id, message_id, text, group_mode=False)
             return
 
     async def _set_ai_mode(self, chat_id: str, sender_id: str, message_id: str, args: str, *, group_mode: bool) -> None:

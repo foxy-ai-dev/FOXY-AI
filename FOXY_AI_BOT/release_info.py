@@ -1,20 +1,20 @@
 """Human-readable release notes shown to FOXY users after each deployment.
 
-Bump RELEASE_VERSION and update RELEASE_FEATURES whenever a new release is prepared.
-Render's RENDER_GIT_COMMIT is used as the durable per-deploy identifier when available.
+Bump RELEASE_VERSION and add a categorized CHANGELOG.md section whenever a
+new release is prepared. GitHub Actions publishes a matching GitHub Release.
 """
 from __future__ import annotations
 
 import os
 
-RELEASE_VERSION = "1.3.1"
-RELEASE_TITLE = "اعلان خودکار به‌روزرسانی فاکسی"
+RELEASE_VERSION = "2.3.0"
+RELEASE_TITLE = "پاسخ‌گویی هوشمند و انتشار نسخه‌بندی‌شده"
 
 RELEASE_FEATURES = (
-    "برای هر گفتگو فقط یک اعلان کوتاه پس از نصب نسخه فرستاده می‌شود؛ پیام‌های تکراری قبل از راه‌اندازی مجدد حذف شده‌اند.",
-    "فرمان‌های واردشده و کد خطاهای سروش، تلگرام و روبیکا در پنل مدیریتی قابل بررسی‌اند؛ متن خصوصی پیام‌ها ذخیره نمی‌شود.",
-    "حافظهٔ مشترک قابل ویرایش و حذف است و پیشنهادهای دانشی کاربران فقط پس از تأیید مالک به آن منتقل می‌شوند.",
-    "سخنگوی خاموش‌شدهٔ گروه پس از ۶۰ دقیقه به‌طور خودکار دوباره فعال می‌شود.",
+    "پاسخ‌گویی عادی در گفت‌وگوهای خصوصی و گروه‌های فعال، مطابق تنظیم سخنگوی هر گروه، به مسیر هوش مصنوعی متصل شد.",
+    "پیام‌های کوتاه و کم‌اطلاعات مانند تأییدها و ایموجی‌های تنها همچنان بی‌پاسخ می‌مانند تا گروه شلوغ نشود.",
+    "محدودکنندهٔ درخواست‌های هوش مصنوعی و فرمان‌ها، بازی‌ها و دسترسی‌های مدیریتی پیش از پاسخ‌گویی اجرا می‌شوند.",
+    "راهنمای اصلی مخزن بازنویسی و انتشار نسخه‌ها با GitHub Actions و دسته‌بندی تغییرات خودکار شد.",
 )
 
 

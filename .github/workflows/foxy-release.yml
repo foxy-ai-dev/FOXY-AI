@@ -1,0 +1,78 @@
+name: Publish FOXY AI release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "FOXY_AI_BOT/release_info.py"
+      - "CHANGELOG.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+
+      - name: خواندن شماره نسخه
+        id: release
+        shell: bash
+        run: |
+          VERSION="$(python - <<'PY'
+          import re
+          from pathlib import Path
+          source = Path("FOXY_AI_BOT/release_info.py").read_text(encoding="utf-8")
+          match = re.search(r'^RELEASE_VERSION\s*=\s*"([^"]+)"', source, re.MULTILINE)
+          if not match:
+              raise SystemExit("RELEASE_VERSION was not found")
+          version = match.group(1)
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit(f"Invalid semantic version: {version}")
+          print(version)
+          PY
+          )"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: آماده‌سازی یادداشت‌های انتشار
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          heading = f"## [{version}]"
+          start = changelog.find(heading)
+          if start < 0:
+              raise SystemExit(f"Missing CHANGELOG section for {version}")
+          next_section = changelog.find("\n## [", start + len(heading))
+          notes = changelog[start:] if next_section < 0 else changelog[start:next_section]
+          if len(notes.strip()) < 50:
+              raise SystemExit("Release notes are empty or too short")
+          Path(os.environ["RUNNER_TEMP"], "foxy-release-notes.md").write_text(
+              notes.strip() + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: ساخت Release در گیت‌هاب
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          TAG="v${VERSION}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite it."
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "FOXY AI ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/foxy-release-notes.md" \
+            --latest

@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     os.environ["DATABASE_PATH"] = str(Path(temp_dir) / "foxy-router.sqlite3")
 
     from response_router import (
-        extract_ai_prompt, extract_wake_prompt, process_ai_activation, route_message,
+        extract_ai_prompt, extract_wake_prompt, process_ai_activation, route_message, should_auto_answer,
     )
     from storage import (
         clear_training_prompt, delete_learning_document, get_training_prompt,
@@ -61,6 +61,19 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     for phrase in IGNORE_CASES:
         mode, reply = route_message(phrase)
         assert mode == "ignore" and reply is None, (phrase, mode, reply)
+
+    AUTO_ANSWER_CASES = (
+        "چرا آسمان آبی است؟",
+        "درباره پایتون توضیح بده",
+        "یه متن برای معرفی پروژه بنویس",
+        "این کد چه مشکلی دارد؟",
+    )
+    for phrase in AUTO_ANSWER_CASES:
+        assert should_auto_answer(phrase), phrase
+
+    NO_AUTO_ANSWER_CASES = ("", "😂😂", "👍", "...", "123", "باشه", "اوکی", "متوجه شدم")
+    for phrase in NO_AUTO_ANSWER_CASES:
+        assert not should_auto_answer(phrase), phrase
 
     assert extract_ai_prompt("فاکسی هوش مصنوعی چرا آسمان آبی است؟") == "چرا آسمان آبی است؟"
     assert extract_ai_prompt("فاکسی جان، هوش مصنوعی: آخرین خبرها چیست؟") == "آخرین خبرها چیست؟"

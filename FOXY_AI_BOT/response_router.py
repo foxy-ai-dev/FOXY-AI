@@ -133,6 +133,21 @@ def route_message(text: str) -> tuple[str, str | None]:
     return "ignore", None
 
 
+def should_auto_answer(text: str) -> bool:
+    """Return whether a normal message is substantial enough for an AI reply."""
+    normalized = _normalize(text)
+    if not normalized:
+        return False
+    if normalized in {
+        "باشه", "اوکی", "اوکیه", "آره", "اره", "نه", "خوبه",
+        "چشم", "متوجه شدم", "ممنون", "مرسی",
+    }:
+        return False
+    if len(normalized) <= 1 or re.fullmatch(r"\d+", normalized):
+        return False
+    return True
+
+
 def extract_ai_prompt(text: str) -> str | None:
     """Return a question after «فاکسی هوش مصنوعی», or None when not triggered."""
     original = str(text or "")

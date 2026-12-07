@@ -28,7 +28,7 @@ from mini_game import (
 )
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from persian_commands import resolve_persian_command
-from response_router import extract_wake_prompt, route_message, process_ai_activation
+from response_router import extract_wake_prompt, route_message, process_ai_activation, should_auto_answer
 from help_texts import general_help_text, group_help_text
 from learning_mode import is_learning_mode_enabled, set_learning_mode_enabled, learning_mode_label
 from group_controls import (
@@ -3080,27 +3080,26 @@ async def catch_all(message):
         if activation == "armed":
             await message.reply("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊")
             return
-        if prompt is None and activation != "run":
-            logger.info("Soroush group message ignored: FOXY was not explicitly addressed and no AI session is active")
-            return
         if activation == "run":
-            # An explicitly activated, sender-scoped AI session is independent
-            # from the group's normal conversational speaker switch.
+            # A sender-scoped AI session remains independent from the group speaker switch.
             prompt = ai_prompt or ""
         else:
             if not bool(settings.get("speaker_enabled", 1)):
-                await message.reply("🔕 سخنگوی عادی این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
+                if prompt is not None:
+                    await message.reply("🔕 سخنگوی عادی این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
+                else:
+                    logger.info("Soroush group message ignored: speaker_enabled=false")
                 return
-            prompt = prompt or "سلام"
+            # Ordinary group messages are handled when the group speaker is on.
+            prompt = (prompt if prompt is not None else text).strip() or "سلام"
             route, prepared = route_message(prompt)
             if route == "ready" and prepared:
                 await _reply_prepared_with_thinking(message, prepared)
                 logger.info("Soroush fast reply selected: mode=prepared group=true")
                 return
-            # A group wake word is permission to address FOXY, not permission
-            # to spend AI tokens. Complex AI needs its explicit activation phrase.
-            await message.reply("برای پاسخ هوشمند، بنویس «فاکسی هوش مصنوعی» و سپس سؤالت را بفرست.")
-            return
+            if not should_auto_answer(prompt):
+                logger.info("Soroush group message skipped: low-information text")
+                return
 
         allowed, notice = allow_ai_request(chat_id, user_id, group_mode=True)
         if not allowed:
@@ -3147,6 +3146,9 @@ async def catch_all(message):
     if route == "ready" and prepared:
         await _reply_prepared_with_thinking(message, prepared)
         logger.info("Soroush fast reply selected: mode=prepared private=true")
+        return
+    if should_auto_answer(text):
+        await _run_private_ai(message, text, chat_id, user_id)
     return
 
 
