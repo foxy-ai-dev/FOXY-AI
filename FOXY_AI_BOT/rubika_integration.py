@@ -23,6 +23,7 @@ import httpx
 
 from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request, invalidate_training_context_cache
 from jokes import get_joke
+from entertainment_features import get_entertainment_reply
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
@@ -1148,6 +1149,14 @@ class RubikaClient:
         self, command: str, chat_id: str, sender_id: str,
         message_id: str, args: str, *, group_mode: bool,
     ) -> bool:
+        local_kinds = {
+            "/riddle": "riddle", "/dua": "dua", "/motivation": "motivation",
+            "/memory": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
+        }
+        if command in local_kinds:
+            await self.send_message(chat_id, get_entertainment_reply(local_kinds[command], _group_key(chat_id)), message_id)
+            return True
+
         prompts = {
             "/story": f"یک داستان کوتاه، تازه و مناسب همه سنین به فارسی دربارهٔ {args or 'دوستی و همکاری'} بنویس؛ بدون محتوای ترسناک یا خطرناک.",
             "/dialogue": f"یک گفت‌وگوی کوتاه و طبیعی فارسی دربارهٔ {args or 'گفتگوی طنز بین دو دوست'} بنویس؛ مناسب همه سنین.",
@@ -1343,6 +1352,7 @@ class RubikaClient:
         if command in {
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
         }:
             await self._run_shared_user_feature(
                 command, chat_id, sender_id, message_id, args, group_mode=True
@@ -2408,10 +2418,12 @@ class RubikaClient:
             "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone",
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
         }:
             if command in {
                 "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
                 "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
             }:
                 return await self._run_shared_user_feature(
                     command, chat_id, sender_id, message_id, args, group_mode=False
@@ -2464,6 +2476,7 @@ class RubikaClient:
         if command in {
             "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
         }:
             await self._run_shared_user_feature(
                 command, chat_id, sender_id, message_id, args, group_mode=True
