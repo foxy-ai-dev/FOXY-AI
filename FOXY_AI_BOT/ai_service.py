@@ -231,6 +231,33 @@ async def close_http_client() -> None:
     if not _HTTP_CLIENT.is_closed:
         await _HTTP_CLIENT.aclose()
 
+# Retry once when the provider reports a transient overload or gateway failure.
+_AI_RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_AI_RETRY_DELAY_SECONDS = 0.8
+
+
+async def _post_ai_request(payload: dict) -> httpx.Response:
+    """Post one completion request, retrying transient HTTP statuses once."""
+    for attempt in range(2):
+        response = await _post_ai_request(payload)
+        if response.status_code not in _AI_RETRYABLE_HTTP_STATUSES or attempt == 1:
+            return response
+
+        import logging
+        logging.getLogger("foxy_ai").warning(
+            "AI provider returned transient HTTP %s; retrying once",
+            response.status_code,
+        )
+        retry_after = getattr(response, "headers", {}).get("Retry-After", "")
+        try:
+            delay = max(0.25, min(2.0, float(retry_after)))
+        except (TypeError, ValueError):
+            delay = _AI_RETRY_DELAY_SECONDS
+        await asyncio.sleep(delay)
+
+    return response
+
+
 # Owner prompt and approved shared knowledge change rarely. Cache them briefly
 # to avoid opening two database connections for every user message.
 try:
@@ -385,11 +412,7 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
                 retry_payload["max_tokens"] = max(2048, min(4096, _AI_MAX_OUTPUT_TOKENS * 2))
             else:
                 retry_payload["max_tokens"] = min(8192, max(3072, _AI_MAX_OUTPUT_TOKENS * 2))
-            retry_response = await _http_client().post(
-                AI_API_URL,
-                json=retry_payload,
-                headers={"Authorization": f"Bearer {AI_API_KEY}"},
-            )
+            retry_response = await _post_ai_request(retry_payload)
             retry_response.raise_for_status()
             retry_data = retry_response.json()
             try:

@@ -1,6 +1,8 @@
 """Offline checks for full AI mode, identity prompt and per-chat spam protection."""
 import asyncio
 import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import ai_service as ai
 from settings import FOXY_IDENTITY_PROMPT
@@ -36,6 +38,27 @@ else:
 
 
 assert 1 <= ai._AI_MAX_CONCURRENT <= 6
+
+# A transient provider overload is retried once; permanent client errors are not retried.
+original_http_client = ai._http_client
+try:
+    first_response = SimpleNamespace(status_code=503, headers={"Retry-After": "0"})
+    second_response = SimpleNamespace(status_code=200, headers={})
+    fake_client = SimpleNamespace(post=AsyncMock(side_effect=[first_response, second_response]))
+    ai._http_client = lambda: fake_client
+    response = asyncio.run(ai._post_ai_request({"model": "smoke-test"}))
+    assert response is second_response
+    fake_client.post.assert_awaited()
+    assert fake_client.post.await_count == 2
+
+    permanent_error = SimpleNamespace(status_code=401, headers={})
+    non_retrying_client = SimpleNamespace(post=AsyncMock(return_value=permanent_error))
+    ai._http_client = lambda: non_retrying_client
+    response = asyncio.run(ai._post_ai_request({"model": "smoke-test"}))
+    assert response is permanent_error
+    non_retrying_client.post.assert_awaited_once()
+finally:
+    ai._http_client = original_http_client
 
 ai._REQUEST_HISTORY.clear()
 assert ai._AI_QUEUE_WAIT_SECONDS >= 2.0, "AI should tolerate a short burst of provider work"
