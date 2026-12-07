@@ -28,13 +28,13 @@ RUBIKA_MODERATOR_IDS = _string_ids("RUBIKA_MODERATOR_IDS")
 OWNER_IDS = _ids("OWNER_IDS")
 MODERATOR_IDS = _ids("MODERATOR_IDS")
 AI_API_URL = os.getenv("AI_API_URL", "https://api.openai.com/v1/chat/completions").strip().rstrip("/")
-# Google AI Studio's OpenAI-compatible Chat Completions endpoint does not include
-# the extra "/openai" path segment. Normalize the earlier setup instructions
-# automatically so an existing Render value keeps working.
-AI_API_URL = AI_API_URL.replace(
-    "/v1beta/openai/chat/completions",
-    "/v1beta/chat/completions",
-)
+# Google AI Studio's official OpenAI-compatible REST endpoint includes /openai/.
+# Also repair the shortened URL used by the earlier configuration automatically.
+if "generativelanguage.googleapis.com" in AI_API_URL:
+    AI_API_URL = AI_API_URL.replace(
+        "/v1beta/chat/completions",
+        "/v1beta/openai/chat/completions",
+    )
 AI_API_KEY = os.getenv("AI_API_KEY", "").strip()
 AI_MODEL = os.getenv("AI_MODEL", "").strip()
 AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "35"))
