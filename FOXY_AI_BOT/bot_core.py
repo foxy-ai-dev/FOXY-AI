@@ -46,6 +46,7 @@ from storage import (
     reject_knowledge_suggestion, get_storage_backend, check_storage_connection,
     record_group_user_message, get_group_user_stats, get_top_group_users, get_group_message_count, transfer_owner,
     claim_group_install, is_group_manager, set_group_admin,
+    set_pending_ai, clear_pending_ai,
 )
 
 class _FeatureRegistry:
@@ -1983,6 +1984,41 @@ async def set_group_speaker(message, enabled: bool) -> None:
     )
 
 
+async def set_group_ai_mode(message, enabled: bool) -> None:
+    """Toggle a five-minute AI session for this sender without muting FOXY's normal bot mode."""
+    user_id = _uid(message)
+    chat_id = _chat_id(message)
+    if user_id is None or not chat_id:
+        await message.reply("شناسهٔ گفتگو یا کاربر برای تغییر حالت هوش مصنوعی در دسترس نیست.")
+        return
+    if _is_group(message) and not await _need_mod(message):
+        return
+
+    if enabled:
+        set_pending_ai("soroush", chat_id, user_id, ttl_seconds=300)
+        action = "on"
+    else:
+        clear_pending_ai("soroush", chat_id, user_id)
+        action = "off"
+
+    if _is_group(message):
+        # Earlier releases accidentally mapped «هوش مصنوعی خاموش» to the global
+        # speaker switch. Restore normal replies while keeping the two controls separate.
+        set_group_setting(chat_id, "speaker_enabled", 1)
+        log_action(chat_id, user_id, None, "ai-mode", action)
+
+    if enabled:
+        await message.reply(
+            "🧠 حالت هوش مصنوعی برای ۵ دقیقه برای خودت فعال شد. "
+            "پیام‌های بعدی‌ات در همین گفتگو با هوش مصنوعی پاسخ داده می‌شوند. "
+            "برای برگشت زودتر، بنویس «فاکسی خاموش». 🦊"
+        )
+    else:
+        await message.reply(
+            "🌙 حالت هوش مصنوعی خاموش شد؛ حالت عادی فاکسی برگشت و پاسخ‌های معمولی و فرمان‌های ربات فعال‌اند. 🦊"
+        )
+
+
 async def set_group_welcome(message, enabled: bool) -> None:
     if not await _need_mod(message):
         return
@@ -2409,6 +2445,15 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         if handler is not None:
             await handler(proxy)
             return True
+        if command == "/aimode":
+            value = args.strip().casefold()
+            if value in {"on", "1", "روشن", "فعال"}:
+                await set_group_ai_mode(proxy, True)
+            elif value in {"off", "0", "خاموش", "غیرفعال"}:
+                await set_group_ai_mode(proxy, False)
+            else:
+                await message.reply("استفاده: /aimode on یا /aimode off")
+            return True
         if command in {"/speaker", "/groupadmin"}:
             value = args.strip().casefold()
             if command == "/speaker":
@@ -2466,12 +2511,16 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         return True
 
     aliases = [
+        ("فاکسی هوش مصنوعی روشن", lambda m: set_group_ai_mode(m, True), "none"),
+        ("فاکسی هوش مصنوعی خاموش", lambda m: set_group_ai_mode(m, False), "none"),
+        ("فاکسی خاموش", lambda m: set_group_ai_mode(m, False), "none"),
+        ("هوش مصنوعی روشن", lambda m: set_group_ai_mode(m, True), "none"),
+        ("هوش مصنوعی خاموش", lambda m: set_group_ai_mode(m, False), "none"),
         ("بازی حدس عدد", group_number_game, "none"),
         ("بازی کلمات", group_word_game, "none"),
         ("ادمین کردن", lambda m: manage_group_admin(m, True), "none"),
         ("حذف ادمین", lambda m: manage_group_admin(m, False), "none"),
-        ("هوش مصنوعی روشن", lambda m: set_group_speaker(m, True), "none"),
-        ("هوش مصنوعی خاموش", lambda m: set_group_speaker(m, False), "none"),
+
         ("خوشامدگویی روشن", lambda m: set_group_welcome(m, True), "none"),
         ("خوشامدگویی خاموش", lambda m: set_group_welcome(m, False), "none"),
         ("نصب", install_group, "none"),
@@ -2479,8 +2528,7 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         ("حذف ادمین", lambda m: manage_group_admin(m, False), "none"),
         ("بازی حدس عدد", group_number_game, "none"),
         ("بازی کلمات", group_word_game, "none"),
-        ("هوش مصنوعی روشن", lambda m: set_group_speaker(m, True), "none"),
-        ("هوش مصنوعی خاموش", lambda m: set_group_speaker(m, False), "none"),
+
         ("بازی فاکسی", foxy_game_command, "none"),
         ("بازی", foxy_game_command, "none"),
         ("کانال ها", channels_command, "none"),
@@ -2829,11 +2877,14 @@ async def catch_all(message):
             "Soroush group route check: explicitly_addressed=%s activation=%s speaker_enabled=%s",
             prompt is not None, activation, bool(settings.get("speaker_enabled", 1)),
         )
+        if activation == "disabled":
+            await message.reply("🌙 حالت هوش مصنوعی خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
+            return
         if activation == "armed":
             if not bool(settings.get("speaker_enabled", 1)):
                 await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است.")
                 return
-            await message.reply("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+            await message.reply("🧠 حالت هوش مصنوعی برای ۵ دقیقه فعال شد؛ درخواست‌هایت را بفرست. 🦊")
             return
         if prompt is None and activation != "run":
             return
@@ -2887,8 +2938,11 @@ async def catch_all(message):
         await _run_private_ai(message, explicit_prompt, chat_id, user_id)
         return
     activation, ai_prompt = process_ai_activation(text, "soroush", chat_id, user_id)
+    if activation == "disabled":
+        await message.reply("🌙 حالت هوش مصنوعی خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
+        return
     if activation == "armed":
-        await message.reply("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+        await message.reply("🧠 حالت هوش مصنوعی برای ۵ دقیقه فعال شد؛ سؤال یا درخواستت را بفرست. 🦊")
         return
     if activation == "run":
         await _run_private_ai(message, ai_prompt or "", chat_id, user_id)

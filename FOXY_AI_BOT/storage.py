@@ -1095,7 +1095,8 @@ def set_ai_mode(platform: str, chat_id: str, user_id: str | int) -> None:
         )
 
 
-def set_pending_ai(platform: str, chat_id: str, user_id: str | int, ttl_seconds: int = 600) -> None:
+def set_pending_ai(platform: str, chat_id: str, user_id: str | int, ttl_seconds: int = 300) -> None:
+    """Enable AI follow-up mode for one sender for a bounded duration."""
     expires_at = int(time.time()) + max(30, min(1800, int(ttl_seconds)))
     with _connect() as db:
         _execute(
@@ -1116,19 +1117,24 @@ def clear_pending_ai(platform: str, chat_id: str, user_id: str | int) -> None:
 
 
 def consume_pending_ai(platform: str, chat_id: str, user_id: str | int) -> bool:
+    """Return whether the sender's AI mode is active; keep it until expiry."""
+    now = int(time.time())
     with _connect() as db:
         sql = "SELECT expires_at FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?"
         if USE_POSTGRES:
             sql += " FOR UPDATE"
         row = _execute(db, sql, (str(platform), str(chat_id), str(user_id))).fetchone()
-        if row and int(row["expires_at"]) == 4102444800:
+        if not row:
+            return False
+        expires_at = int(row["expires_at"])
+        if expires_at == 4102444800 or expires_at > now:
             return True
         _execute(
             db,
             "DELETE FROM ai_pending_requests WHERE platform=? AND chat_id=? AND user_id=?",
             (str(platform), str(chat_id), str(user_id)),
         )
-    return bool(row and int(row["expires_at"]) > int(time.time()))
+    return False
 
 
 def _learning_chunks(text: str, chunk_size: int = 1800, overlap: int = 180) -> list[str]:

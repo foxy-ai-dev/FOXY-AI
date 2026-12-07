@@ -51,19 +51,19 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert extract_ai_prompt("فاکسي هوش مصنوعي تفاوت چیست؟") == "تفاوت چیست؟"
     assert extract_ai_prompt("هوش مصنوعی لطفاً جواب بده") is None
 
-    # Activation is persisted per platform + chat + sender and consumed once.
-    assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "private-1", 42) == ("armed", None)
+    # AI mode lasts five minutes for the activating sender and does not leak to
+    # another user, group or platform. It remains active across several messages.
+    assert process_ai_activation("فاکسی هوش مصنوعی روشن", "telegram", "private-1", 42) == ("armed", None)
     assert process_ai_activation("علت آبی بودن آسمان چیست؟", "telegram", "private-1", 42) == (
         "run", "علت آبی بودن آسمان چیست؟"
     )
-    assert process_ai_activation("نباید اجرا شود", "telegram", "private-1", 42) == ("none", None)
-    assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "private-1", 42) == ("armed", None)
+    assert process_ai_activation("سؤال دوم", "telegram", "private-1", 42) == ("run", "سؤال دوم")
     assert process_ai_activation("پاسخ کاربر دیگر", "telegram", "private-1", 99) == ("none", None)
     assert process_ai_activation("پاسخ در پلتفرم دیگر", "rubika", "private-1", 42) == ("none", None)
     assert process_ai_activation("پاسخ در گفتگوی دیگر", "telegram", "private-2", 42) == ("none", None)
-    assert process_ai_activation("ادامه پرسش", "telegram", "private-1", 42) == ("run", "ادامه پرسش")
+    assert process_ai_activation("فاکسی خاموش", "telegram", "private-1", 42) == ("disabled", None)
+    assert process_ai_activation("ادامه پس از خاموشی", "telegram", "private-1", 42) == ("none", None)
 
-    # AI activation stays enabled for this sender until explicitly disabled.
     assert process_ai_activation("فاکسی هوش مصنوعی", "telegram", "persistent-1", 42) == ("armed", None)
     assert process_ai_activation("سؤال اول", "telegram", "persistent-1", 42) == ("run", "سؤال اول")
     assert process_ai_activation("سؤال دوم", "telegram", "persistent-1", 42) == ("run", "سؤال دوم")

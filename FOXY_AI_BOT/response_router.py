@@ -150,26 +150,57 @@ def extract_ai_prompt(text: str) -> str | None:
 
 
 def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str | int) -> tuple[str, str | None]:
-    """Enable persistent AI mode for this sender, or run one explicitly triggered prompt."""
-    from storage import clear_pending_ai, consume_pending_ai, set_ai_mode
+    """Arm a sender-scoped five-minute AI session, run follow-ups, or disable it."""
+    from storage import clear_pending_ai, consume_pending_ai, set_pending_ai
 
     normalized = _normalize(text)
-    if normalized in {
-        "فاکسی هوش مصنوعی خاموش شو", "هوش مصنوعی خاموش شو",
-        "فاکسی خاموش شو", "خاموش شو", "حالت عادی", "غیرفعال کن",
-        "غیر فعال کن", "خروج از حالت هوش مصنوعی",
-    }:
+    # Keep a second normalized copy with FOXY's name intact so «فاکسی خاموش»
+    # can stop AI mode without treating a standalone «خاموش» as a bot command.
+    raw_normalized = unicodedata.normalize("NFKC", str(text or "")).translate(
+        str.maketrans({
+            "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
+            "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
+        })
+    )
+    raw_normalized = re.sub(r"[\u200c\u200d\u200e\u200f]", " ", raw_normalized)
+    raw_normalized = re.sub(r"[^\w\s]", " ", raw_normalized, flags=re.UNICODE)
+    raw_normalized = " ".join(raw_normalized.casefold().split())
+
+    off_phrases = {
+        "هوش مصنوعی خاموش", "هوش مصنوعی خاموش شو",
+        "خروج از حالت هوش مصنوعی", "حالت عادی",
+        "غیرفعال کن", "غیر فعال کن", "خاموش شو",
+    }
+    raw_off_phrases = {
+        "فاکسی خاموش", "فاکسی جان خاموش",
+        "فاکسی هوش مصنوعی خاموش", "فاکسی هوش مصنوعی خاموش شو",
+        "فاکسی جان هوش مصنوعی خاموش",
+    }
+    if normalized in off_phrases or raw_normalized in raw_off_phrases:
         clear_pending_ai(platform, chat_id, user_id)
-        return "none", None
+        return "disabled", None
+
+    on_phrases = {
+        "هوش مصنوعی روشن", "هوش مصنوعی روشن شو",
+        "حالت هوش مصنوعی روشن", "فعال سازی هوش مصنوعی",
+        "فعال سازی حالت هوش مصنوعی",
+    }
+    if normalized in on_phrases:
+        set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
+        return "armed", None
 
     prompt = extract_ai_prompt(text)
     if prompt is not None:
+        prompt_mode = _normalize(prompt)
+        if prompt_mode in {"روشن", "روشن شو", "فعال", "فعال شو", "حالت هوش مصنوعی"}:
+            set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
+            return "armed", None
+        if prompt_mode in {"خاموش", "خاموش شو", "غیرفعال", "غیرفعال کن", "حالت عادی"}:
+            clear_pending_ai(platform, chat_id, user_id)
+            return "disabled", None
         if prompt.strip():
-            if _normalize(prompt) in {"بیدار شو", "فعال شو", "روشن شو", "حالت هوش مصنوعی", "شروع به کار کن"}:
-                set_ai_mode(platform, chat_id, user_id)
-                return "armed", None
             return "run", prompt.strip()
-        set_ai_mode(platform, chat_id, user_id)
+        set_pending_ai(platform, chat_id, user_id, ttl_seconds=300)
         return "armed", None
 
     if consume_pending_ai(platform, chat_id, user_id):
@@ -177,48 +208,3 @@ def process_ai_activation(text: str, platform: str, chat_id: str, user_id: str |
         if follow_up:
             return "run", follow_up
     return "none", None
-
-
-def extract_wake_prompt(
-    text: str,
-    *,
-    mention_names: tuple[str, ...] | list[str] = (),
-    replied_to_bot: bool = False,
-) -> str | None:
-    """Return original user text minus FOXY's name, preserving the user's wording."""
-    original = str(text or "")
-    # Translation/casefold are one-codepoint transforms for the characters used
-    # here, so match offsets remain applicable to the original message.
-    lookup = original.translate(str.maketrans({
-        "ي": "ی", "ى": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه",
-        "أ": "ا", "إ": "ا", "ؤ": "و", "ئ": "ی", "ـ": "",
-    })).casefold()
-
-    patterns = [
-        re.compile(r"(?<![\w])فاکسی(?:\s+جان)?(?![\w])", re.IGNORECASE),
-        re.compile(r"(?<![a-z0-9_])foxy(?:\s+ai)?(?![a-z0-9_])", re.IGNORECASE),
-    ]
-    for raw_name in mention_names:
-        name = str(raw_name or "").strip().lstrip("@")
-        if not name:
-            continue
-        patterns.append(
-            re.compile(r"(?<![\w])@?" + re.escape(name) + r"(?![\w])", re.IGNORECASE)
-        )
-
-    matches = []
-    for pattern in patterns:
-        match = pattern.search(lookup)
-        if match:
-            matches.append(match)
-    if matches:
-        selected = min(matches, key=lambda item: item.start())
-        prompt = (original[:selected.start()] + " " + original[selected.end():]).strip()
-        prompt = re.sub(r"\s+([،,:؛.!؟])", r"\1", prompt)
-        prompt = re.sub(r"([،,:؛.!؟])\s*([،,:؛.!؟])", r"\1", prompt)
-        prompt = re.sub(r"\s+", " ", prompt)
-        return prompt.lstrip(" \t\r\n،,:؛.!؟-").rstrip()
-
-    if replied_to_bot:
-        return re.sub(r"\s+", " ", original).strip()
-    return None
