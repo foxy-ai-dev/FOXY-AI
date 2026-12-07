@@ -121,6 +121,7 @@ def _is_group(message: Any) -> bool:
 async def _reply_prepared_with_thinking(message: Any, final_text: str) -> None:
     """Send an already-prepared local answer without creating a progress bubble."""
     await message.reply(final_text)
+    logger.info("FOXY prepared reply send call completed")
 
 
 async def _reply_group_ai(message: Any, prompt: str, chat_id: str, user_id: int) -> None:
@@ -1985,15 +1986,15 @@ async def set_group_speaker(message, enabled: bool) -> None:
 
 
 async def set_group_ai_mode(message, enabled: bool) -> None:
-    """Toggle a five-minute AI session for this sender without muting FOXY's normal bot mode."""
+    """Toggle a five-minute AI session for this sender without changing group-wide speaker settings."""
     user_id = _uid(message)
     chat_id = _chat_id(message)
     if user_id is None or not chat_id:
         await message.reply("شناسهٔ گفتگو یا کاربر برای تغییر حالت هوش مصنوعی در دسترس نیست.")
         return
-    if _is_group(message) and not await _need_mod(message):
-        return
 
+    # This setting belongs to one sender, not to the whole group. It is therefore
+    # safe for any member to manage their own five-minute AI session.
     if enabled:
         set_pending_ai("soroush", chat_id, user_id, ttl_seconds=300)
         action = "on"
@@ -2002,20 +2003,17 @@ async def set_group_ai_mode(message, enabled: bool) -> None:
         action = "off"
 
     if _is_group(message):
-        # Earlier releases accidentally mapped «هوش مصنوعی خاموش» to the global
-        # speaker switch. Restore normal replies while keeping the two controls separate.
-        set_group_setting(chat_id, "speaker_enabled", 1)
         log_action(chat_id, user_id, None, "ai-mode", action)
 
     if enabled:
         await message.reply(
-            "🧠 حالت هوش مصنوعی برای ۵ دقیقه برای خودت فعال شد. "
+            "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد. "
             "پیام‌های بعدی‌ات در همین گفتگو با هوش مصنوعی پاسخ داده می‌شوند. "
             "برای برگشت زودتر، بنویس «فاکسی خاموش». 🦊"
         )
     else:
         await message.reply(
-            "🌙 حالت هوش مصنوعی خاموش شد؛ حالت عادی فاکسی برگشت و پاسخ‌های معمولی و فرمان‌های ربات فعال‌اند. 🦊"
+            "🌙 حالت هوش مصنوعی تو خاموش شد؛ پاسخ‌های عادی و فرمان‌های فاکسی طبق تنظیمات گروه ادامه دارند. 🦊"
         )
 
 
@@ -2881,19 +2879,19 @@ async def catch_all(message):
             await message.reply("🌙 حالت هوش مصنوعی خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
             return
         if activation == "armed":
-            if not bool(settings.get("speaker_enabled", 1)):
-                await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است.")
-                return
-            await message.reply("🧠 حالت هوش مصنوعی برای ۵ دقیقه فعال شد؛ درخواست‌هایت را بفرست. 🦊")
+            await message.reply("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊")
             return
         if prompt is None and activation != "run":
-            return
-        if not bool(settings.get("speaker_enabled", 1)):
-            await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
+            logger.info("Soroush group message ignored: FOXY was not explicitly addressed and no AI session is active")
             return
         if activation == "run":
+            # An explicitly activated, sender-scoped AI session is independent
+            # from the group's normal conversational speaker switch.
             prompt = ai_prompt or ""
         else:
+            if not bool(settings.get("speaker_enabled", 1)):
+                await message.reply("🔕 سخنگوی عادی این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
+                return
             prompt = prompt or "سلام"
             route, prepared = route_message(prompt)
             if route == "ready" and prepared:
