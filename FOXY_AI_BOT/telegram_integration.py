@@ -33,6 +33,7 @@ from telegram.ext import (
 
 from ai_service import answer as ai_answer, allow_ai_request, classify_group_admin_request, invalidate_training_context_cache
 from jokes import get_joke
+from entertainment_features import get_entertainment_reply
 from challenge_game import handle_challenge, handle_challenge_answer, has_pending_challenge
 from mini_game import start_group_number_game, start_group_word_game, answer_group_game, has_active_group_game
 from persian_commands import resolve_persian_command
@@ -868,6 +869,14 @@ async def _run_shared_persian_feature(
         return True
     group_mode = chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}
 
+    local_kinds = {
+        "/riddle": "riddle", "/dua": "dua", "/motivation": "motivation",
+        "/memory": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
+    }
+    if command in local_kinds:
+        await message.reply_text(get_entertainment_reply(local_kinds[command], _chat_key(chat.id)))
+        return True
+
     prompts = {
         "/story": f"یک داستان کوتاه، تازه و مناسب همه سنین به فارسی دربارهٔ {args or 'دوستی و همکاری'} بنویس؛ بدون محتوای ترسناک یا خطرناک.",
         "/dialogue": f"یک گفت‌وگوی کوتاه و طبیعی فارسی دربارهٔ {args or 'دو گفتگوی طنز بین دو دوست'} بنویس؛ مناسب همه سنین.",
@@ -985,6 +994,7 @@ async def _dispatch_persian_command(update: Update, context: ContextTypes.DEFAUL
     feature_commands = {
         "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
         "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
+        "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
     }
     if command in feature_commands:
         return await _run_shared_persian_feature(update, context, command, args)
