@@ -1,5 +1,6 @@
 """Fast smoke checks for Persian, no-slash command routing."""
 from persian_commands import resolve_persian_command
+from entertainment_features import get_entertainment_reply
 
 CASES = {
     "راهنما": ("/help", ""),
@@ -78,4 +79,13 @@ for phrase in (
 ):
     assert resolve_persian_command(phrase) is None, phrase
 
-print(f"Persian no-slash command router: {len(CASES)} aliases and non-command fallbacks passed")
+# Local entertainment content stays deterministic in shape (not exact wording) and
+# avoids repeating the last three choices for the same category/chat.
+for kind in ("riddle", "dua", "motivation", "memory", "pnp", "text", "sermon"):
+    picks = [get_entertainment_reply(kind, "entertainment-smoke-chat") for _ in range(3)]
+    assert len(set(picks)) == 3, (kind, picks)
+    fourth = get_entertainment_reply(kind, "entertainment-smoke-chat")
+    assert fourth != picks[-1], (kind, picks, fourth)
+    assert get_entertainment_reply(kind, "entertainment-other-chat")
+
+print(f"Persian no-slash command router: {len(CASES)} aliases, entertainment variation and non-command fallbacks passed")
