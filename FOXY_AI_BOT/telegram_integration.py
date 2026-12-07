@@ -1065,16 +1065,22 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             resolved = resolve_persian_command(text)
             if resolved and resolved[0] in {"/install", "/installgroup"}:
                 await installgroup_command(update, context)
-            elif text and _chat_key(chat.id) not in _GROUP_INSTALL_NOTICE_SENT:
-                try:
-                    await message.reply_text(
-                        "🦊 من به این گروه اضافه شده‌ام، اما هنوز فعال نشده‌ام.\n"
-                        "برای راه‌اندازی، فقط عبارت «نصب» را بفرست تا پاسخ‌گویی هوشمند فعال شود."
-                    )
-                    _GROUP_INSTALL_NOTICE_SENT.add(_chat_key(chat.id))
-                    logger.info("Telegram group activation notice delivered")
-                except TelegramError:
-                    logger.exception("Could not send Telegram group activation notice")
+            else:
+                explicitly_addressed = _extract_foxy_wake_prompt(text, message, context) is not None
+                group_key = _chat_key(chat.id)
+                if text and (group_key not in _GROUP_INSTALL_NOTICE_SENT or explicitly_addressed):
+                    try:
+                        await message.reply_text(
+                            "🦊 من به این گروه اضافه شده‌ام، اما هنوز فعال نشده‌ام.\n"
+                            "برای راه‌اندازی، فقط عبارت «نصب» را بفرست تا پاسخ‌گویی هوشمند فعال شود."
+                        )
+                        _GROUP_INSTALL_NOTICE_SENT.add(group_key)
+                        logger.info(
+                            "Telegram group activation notice delivered: explicitly_addressed=%s",
+                            explicitly_addressed,
+                        )
+                    except TelegramError:
+                        logger.exception("Could not send Telegram group activation notice")
             return
         if not resolved_input and text:
             try:
