@@ -512,7 +512,7 @@ jobs:
               ai._get_shared_context_cached = lambda: ("پرامپت قدیمی: فقط با منشن جواب بده", [])
               ai._save_exchange = lambda *_args: None
               ai._chat_completion = AsyncMock(return_value="پاسخ آزمایشی")
-              result = await ai.answer("telegram:ci_group", -42, "سلام", group_mode=True)
+              result = await ai.answer("telegram:ci_group", -42, "لطفاً درباره کاربرد DNS توضیح بده", group_mode=True)
               messages = ai._chat_completion.await_args.args[0]
               assert result == "پاسخ آزمایشی"
               assert any(m["role"] == "system" and "دقیقاً معادل دستور /ask است" in m["content"] for m in messages)
