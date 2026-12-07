@@ -78,6 +78,7 @@ from storage import (
     approve_knowledge_suggestion,
     reject_knowledge_suggestion,
     claim_group_install, is_group_manager, set_group_admin,
+    set_pending_ai, clear_pending_ai,
 )
 
 logger = logging.getLogger("foxy_ai.rubika")
@@ -2329,6 +2330,61 @@ class RubikaClient:
                 logger.info("Rubika fast reply selected: mode=prepared private=true")
             return
 
+    async def _set_ai_mode(self, chat_id: str, sender_id: str, message_id: str, args: str, *, group_mode: bool) -> None:
+        """Toggle a five-minute AI session for one Rubika sender and chat."""
+        value = str(args or "").strip().casefold()
+        if value not in {"on", "off", "روشن", "خاموش"}:
+            await self.send_message(chat_id, "استفاده: «فاکسی هوش مصنوعی روشن» یا «فاکسی خاموش».", message_id)
+            return
+        enabled = value in {"on", "روشن"}
+        chat_key = _group_key(chat_id)
+        user_key = _stable_user_id(sender_id)
+        if enabled:
+            set_pending_ai("rubika", chat_key, user_key, ttl_seconds=300)
+        else:
+            clear_pending_ai("rubika", chat_key, user_key)
+        if group_mode:
+            log_action(chat_key, user_key, None, "ai-mode", "on" if enabled else "off")
+        await self.send_message(
+            chat_id,
+            "🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ پیام‌های بعدی‌ات با AI پاسخ داده می‌شوند. 🦊"
+            if enabled else
+            "🌙 حالت هوش مصنوعی تو خاموش شد؛ پاسخ‌های عادی طبق تنظیمات گروه ادامه دارند. 🦊",
+            message_id,
+        )
+
+
+    _GROUP_REPLY_STYLE_LABELS = {
+        "polite": "مودب", "casual": "خودمانی", "brief": "کم‌حرف",
+        "verbose": "پرحرف", "fun": "شوخ", "default": "پیش‌فرض",
+    }
+
+    async def _set_group_reply_style(self, chat_id: str, sender_id: str, message_id: str, args: str) -> None:
+        style = str(args or "status").strip().casefold()
+        if style == "status":
+            current = get_group_settings(_group_key(chat_id)).get("reply_style", "casual")
+            await self.send_message(
+                chat_id,
+                f"✍️ حالت نوشتاری فعلی فاکسی در این گروه: «{self._GROUP_REPLY_STYLE_LABELS.get(str(current), 'خودمانی')}» 🦊",
+                message_id,
+            )
+            return
+        if style not in self._GROUP_REPLY_STYLE_LABELS:
+            await self.send_message(chat_id, "حالت نامعتبر است؛ یکی از حالت‌های مودب، خودمانی، کم‌حرف، پرحرف، شوخ یا خاموش را انتخاب کن.", message_id)
+            return
+        if not await self._require_group_admin(chat_id, sender_id, message_id):
+            return
+        set_group_setting(_group_key(chat_id), "reply_style", style)
+        log_action(_group_key(chat_id), _stable_user_id(sender_id), None, "reply-style", style)
+        await self.send_message(
+            chat_id,
+            "🌙 لحن اختصاصی خاموش شد و به پیش‌فرض برگشت؛ سخنگوی گروه همچنان فعال می‌ماند. 🦊"
+            if style == "default" else
+            f"✍️ لحن پاسخ‌های هوش مصنوعی این گروه روی «{self._GROUP_REPLY_STYLE_LABELS[style]}» ذخیره شد. 🦊",
+            message_id,
+        )
+
+
     async def _handle_private_command(
         self,
         command: str,
@@ -2338,6 +2394,12 @@ class RubikaClient:
         args: str,
     ) -> bool:
         command = command.lower()
+        if command == "/aimode":
+            await self._set_ai_mode(chat_id, sender_id, message_id, args, group_mode=False)
+            return True
+        if command == "/writerstyle":
+            await self.send_message(chat_id, "تنظیم لحن نوشتاری فقط داخل گروه قابل استفاده است.", message_id)
+            return True
         if command in {"/start", "/help", "/commands", "/about", "/myid", "/status", "/joke"}:
             return await self._private_command(command, chat_id, sender_id, message_id, args)
         if command in {
@@ -2378,6 +2440,13 @@ class RubikaClient:
         args: str,
     ) -> None:
         message_id = str(message.get("message_id") or "")
+
+        if command == "/aimode":
+            await self._set_ai_mode(chat_id, sender_id, message_id, args, group_mode=True)
+            return
+        if command == "/writerstyle":
+            await self._set_group_reply_style(chat_id, sender_id, message_id, args)
+            return
 
         if command in {"/special", "/unspecial", "/exempt", "/unexempt"}:
             await self._update_group_member_list(command, chat_id, sender_id, message, args)
