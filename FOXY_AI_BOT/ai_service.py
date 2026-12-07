@@ -13,6 +13,7 @@ import httpx
 
 from settings import AI_API_KEY, AI_API_URL, AI_MODEL, AI_TIMEOUT, SYSTEM_PROMPT, FOXY_IDENTITY_PROMPT
 from storage import get_history, get_memories, add_history_exchange, get_training_prompt, get_shared_knowledge, search_learning_documents, get_group_settings
+from writer_styles import reply_style_instruction
 
 # Keep AI calls bounded so one busy group cannot stall all other chats.
 try:
@@ -408,18 +409,6 @@ def _save_exchange(chat_id: str, user_id: int, prompt: str, reply: str) -> None:
     add_history_exchange(chat_id, user_id, prompt, reply)
 
 
-def _reply_style_instruction(style: str) -> str:
-    """Map a persisted group style key to a bounded, safe writing instruction."""
-    styles = {
-        "polite": "لحن مودب و محترمانه داشته باش؛ رسمیِ خشک نباش و از خطاب صمیمیِ بیش‌ازحد پرهیز کن.",
-        "casual": "لحن خودمانی، طبیعی و روان داشته باش؛ مثل یک همراه خوش‌برخورد فارسی‌زبان.",
-        "brief": "پاسخ را کم‌حرف و مستقیم بنویس؛ ابتدا نتیجهٔ اصلی را بگو و فقط جزئیات ضروری را اضافه کن.",
-        "verbose": "پاسخ را با جزئیات کافی و مرحله‌بندی روشن بنویس؛ از حاشیه‌روی و تکرار خودداری کن.",
-        "fun": "لحن شوخ و سرگرم‌کننده اما مهربان داشته باش؛ هرگز توهین، تحقیر یا تمسخر افراد نکن.",
-    }
-    return styles.get(str(style or "").strip().casefold(), "")
-
-
 async def _get_learning_documents(prompt: str) -> list[dict[str, str]]:
     """Run optional RAG retrieval concurrently without blocking the AI event loop."""
     try:
@@ -566,7 +555,7 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
     if group_mode:
         try:
             group_settings = await asyncio.to_thread(get_group_settings, str(chat_id))
-            style_instruction = _reply_style_instruction(group_settings.get("reply_style", "casual"))
+            style_instruction = reply_style_instruction(group_settings.get("reply_style", "casual"))
             if style_instruction:
                 system += "\\nتنظیم لحن مخصوص این گروه (بر تنظیمات عمومی لحن اولویت دارد):\\n" + style_instruction
         except Exception as exc:
