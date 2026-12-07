@@ -2825,6 +2825,10 @@ async def catch_all(message):
         activation, ai_prompt = process_ai_activation(
             text, "soroush", chat_id, user_id
         )
+        logger.info(
+            "Soroush group route check: explicitly_addressed=%s activation=%s speaker_enabled=%s",
+            prompt is not None, activation, bool(settings.get("speaker_enabled", 1)),
+        )
         if activation == "armed":
             if not bool(settings.get("speaker_enabled", 1)):
                 await message.reply("🔕 سخنگوی هوشمند این گروه خاموش است.")
