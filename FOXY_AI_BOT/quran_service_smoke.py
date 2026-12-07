@@ -45,20 +45,22 @@ async def main() -> None:
     with patch("quran_service._api_get", new=AsyncMock(return_value={"result": first_surah})):
         page_one = await quran.render_surah_request("فاتحه صفحه ۱")
         page_two = await quran.render_surah_request("سوره ۱ صفحه ۲")
-        assert "صفحهٔ 1 از 2" in page_one
+        assert "صفحهٔ ۱ از ۲" in page_one
         assert "معنی آزمایشی 1:1" in page_one
         assert "سورهٔ الفاتحه" in page_one
-        assert "صفحهٔ 2 از 2" in page_two
+        assert "صفحهٔ ۲ از ۲" in page_two
         assert "معنی آزمایشی 1:5" in page_two
         assert "پایان سوره" in page_two
 
     topical = fake_record(13, 28)
-    with patch("quran_service._api_get", new=AsyncMock(return_value={"result": topical})) as api:
-        dua = await quran.prayer_ayah("آرامش", "quran-smoke-topic")
-        assert "آیهٔ مرتبط با «آرامش»" in dua
-        assert "سورهٔ الرعد" in dua
-        assert "معنی آزمایشی 13:28" in dua
-        assert api.await_args.args[0].endswith("/13/28")
+    with patch("quran_service.random.choice", side_effect=lambda values: values[0]):
+        with patch("quran_service._api_get", new=AsyncMock(return_value={"result": topical})) as api:
+            dua = await quran.prayer_ayah("آرامش", "quran-smoke-topic")
+            assert "آیهٔ مرتبط با «آرامش»" in dua
+            assert "سورهٔ الرعد" in dua
+            assert "آیهٔ ۲۸" in dua
+            assert "معنی آزمایشی 13:28" in dua
+            assert api.await_args.args[0].endswith("/13/28")
 
     random_record = fake_record(2, 1)
     with patch("quran_service.random.randrange", return_value=7):
