@@ -1213,7 +1213,7 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
 
         if not int(settings.get("speaker_enabled", 1)):
-            await message.reply_text("🔕 سخنگوی عادی این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
+            await message.reply_text("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن سخنگوی عادی، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
 
         route, prepared = route_message(prompt)
