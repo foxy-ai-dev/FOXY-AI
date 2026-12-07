@@ -2104,18 +2104,23 @@ class RubikaClient:
                         chat_id, sender_id, message_id,
                         str(message.get("sender_name") or message.get("first_name") or sender_id),
                     )
-                elif text and chat_id not in _GROUP_INSTALL_NOTICE_SENT:
-                    try:
-                        await self.send_message(
-                            chat_id,
-                            "🦊 فاکسی به این گروه اضافه شده، اما هنوز فعال نشده است.\n"
-                            "برای راه‌اندازی، فقط عبارت «نصب» را داخل گروه بفرست.",
-                            message_id,
-                        )
-                        _GROUP_INSTALL_NOTICE_SENT.add(chat_id)
-                        logger.info("Rubika group activation notice delivered")
-                    except Exception:
-                        logger.exception("Could not send Rubika group activation notice")
+                else:
+                    explicitly_addressed = extract_wake_prompt(text) is not None
+                    if text and (chat_id not in _GROUP_INSTALL_NOTICE_SENT or explicitly_addressed):
+                        try:
+                            await self.send_message(
+                                chat_id,
+                                "🦊 فاکسی به این گروه اضافه شده، اما هنوز فعال نشده است.\n"
+                                "برای راه‌اندازی، فقط عبارت «نصب» را داخل گروه بفرست.",
+                                message_id,
+                            )
+                            _GROUP_INSTALL_NOTICE_SENT.add(chat_id)
+                            logger.info(
+                                "Rubika group activation notice delivered: explicitly_addressed=%s",
+                                explicitly_addressed,
+                            )
+                        except Exception:
+                            logger.exception("Could not send Rubika group activation notice")
                 return
             if command in {"/install", "/installgroup"}:
                 await self._activate_group(
