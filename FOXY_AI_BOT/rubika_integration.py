@@ -1349,7 +1349,7 @@ class RubikaClient:
             await self._group_owner_transfer_command(command, chat_id, sender_id, message)
             return
         if command in {
-            "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
+            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
         }:
@@ -2408,12 +2408,12 @@ class RubikaClient:
         if command in {
             "/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget",
             "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone",
-            "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
+            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
         }:
             if command in {
-                "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
+                "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
                 "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
             }:
@@ -2466,7 +2466,7 @@ class RubikaClient:
             await self._group_owner_transfer_command(command, chat_id, sender_id, message)
             return
         if command in {
-            "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
+            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
             "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
         }:
