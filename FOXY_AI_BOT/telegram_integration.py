@@ -1140,14 +1140,14 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             activation, ai_prompt = process_ai_activation(
                 text, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
             )
+            if activation == "disabled":
+                await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
+                return
             if activation == "armed":
-                await message.reply_text("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+                await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊")
                 return
             if activation == "run":
-                settings = get_group_settings(_chat_key(chat.id))
-                if not int(settings.get("speaker_enabled", 1)):
-                    await message.reply_text("🔕 سخنگوی هوشمند این گروه خاموش است.")
-                    return
+                # A personal AI session is independent from the group-wide normal speaker switch.
                 allowed, notice = allow_ai_request(_chat_key(chat.id), _telegram_user_key(user.id), group_mode=True)
                 if not allowed:
                     if notice:
@@ -1183,15 +1183,14 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await message.reply_text("⚠️ اجرای درخواست مدیریتی با خطا روبه‌رو شد؛ دسترسی ربات و پیام ریپلای‌شده را بررسی کن.")
             return
 
-        if not int(settings.get("speaker_enabled", 1)):
-            await message.reply_text("🔕 سخنگوی هوشمند این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
-            return
-
         activation, ai_prompt = process_ai_activation(
             "فاکسی " + prompt, "telegram", _chat_key(chat.id), _telegram_user_key(user.id)
         )
+        if activation == "disabled":
+            await message.reply_text("🌙 حالت هوش مصنوعی تو خاموش شد؛ فاکسی به حالت عادی برگشت. 🦊")
+            return
         if activation == "armed":
-            await message.reply_text("🦊 حالت هوش مصنوعی فعال شد؛ سؤال یا درخواستت را در پیام بعدی بفرست.")
+            await message.reply_text("🧠 حالت هوش مصنوعی برای ۵ دقیقه فقط برای خودت فعال شد؛ درخواستت را بفرست. 🦊")
             return
         if activation == "run":
             prompt = ai_prompt or ""
@@ -1201,6 +1200,10 @@ async def text_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     await message.reply_text(notice)
                 return
             await _run_ai(update, prompt, group_mode=True, rate_checked=True)
+            return
+
+        if not int(settings.get("speaker_enabled", 1)):
+            await message.reply_text("🔕 سخنگوی عادی این گروه خاموش است. برای روشن‌کردن، مدیر گروه باید «سخنگو روشن» را بفرستد.")
             return
 
         route, prepared = route_message(prompt)
