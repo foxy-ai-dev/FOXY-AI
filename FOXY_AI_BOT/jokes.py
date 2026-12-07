@@ -93,6 +93,16 @@ def get_joke_categories() -> list[str]:
     return list(_CATEGORIES)
 
 
+def get_joke_idea_count() -> int:
+    """Return the number of distinct base joke ideas loaded from the pack."""
+    return len(_IDEAS)
+
+
+def get_joke_variant_count() -> int:
+    """Return the number of selectable texts (five styles per base idea)."""
+    return len(_IDEAS) * 5
+
+
 def get_joke_categories_text() -> str:
     if not _CATEGORIES:
         return "فعلاً فهرست دسته‌های جوک در دسترس نیست."
