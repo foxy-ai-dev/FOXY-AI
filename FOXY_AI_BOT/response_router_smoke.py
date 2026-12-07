@@ -125,9 +125,6 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert extract_wake_prompt("پیام عادی گروه") is None
     assert extract_wake_prompt("این هم پاسخ من", replied_to_bot=True) == "این هم پاسخ من"
 
-print("FOXY fast responses, explicit AI activation, sender-scoped persistence and RAG storage: passed")
-print("FOXY group wake-word routing: passed")
-
     # Personal memories must persist per user and be included in substantive AI prompts.
     from storage import add_memory, get_memories, clear_memories
     memory_user_id = 987654321
