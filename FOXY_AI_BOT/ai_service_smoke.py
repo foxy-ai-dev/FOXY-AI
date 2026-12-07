@@ -147,8 +147,9 @@ finally:
     for name, value in originals.items():
         setattr(ai, name, value)
 
-assert "Nevrox Studio" in FOXY_IDENTITY_PROMPT
-assert "Mr Foxy" in FOXY_IDENTITY_PROMPT
-assert "https://nevroxstudio.ir/" in FOXY_IDENTITY_PROMPT
+assert "Nevrox Studio" not in FOXY_IDENTITY_PROMPT
+assert "nevroxstudio.ir" not in FOXY_IDENTITY_PROMPT
+assert "حسین حیدری" in FOXY_IDENTITY_PROMPT
+assert "تصمیم‌های غیرمنتظره" in FOXY_IDENTITY_PROMPT
 
-print("FOXY full-AI-only mode, provider-error reply, owner-spam guard and fixed creator identity: passed")
+print("FOXY full-AI-only mode, provider-error reply, owner-spam guard and cleaned creator identity: passed")
