@@ -1,25 +1,48 @@
 name: Publish FOXY AI release
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "FOXY_AI_BOT/release_info.py"
-      - "CHANGELOG.md"
-  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - "FOXY AI source validation"
+    types:
+      - completed
+    branches:
+      - main
 
 permissions:
   contents: write
 
 jobs:
   publish-release:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' }}
     runs-on: ubuntu-latest
     steps:
-      - name: دریافت کد
+      - name: دریافت کد تأییدشده
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: بررسی تغییر اطلاعات انتشار
+        id: changed
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          PARENT="$(git rev-parse "${SOURCE_SHA}^" 2>/dev/null || true)"
+          if [[ -z "$PARENT" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$PARENT" "$SOURCE_SHA" | grep -Eq '^(FOXY_AI_BOT/release_info.py|CHANGELOG.md)$'; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: خواندن شماره نسخه
         id: release
+        if: steps.changed.outputs.publish == 'true'
         shell: bash
         run: |
           VERSION="$(python - <<'PY'
@@ -38,6 +61,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: آماده‌سازی یادداشت‌های انتشار
+        if: steps.changed.outputs.publish == 'true'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -59,20 +83,27 @@ jobs:
           )
           PY
 
-      - name: ساخت Release در گیت‌هاب
+      - name: ساخت یا اصلاح Release تأییدشده
+        if: steps.changed.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.release.outputs.version }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
         run: |
           TAG="v${VERSION}"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; refusing to overwrite it."
-            exit 0
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            CURRENT_TARGET="$(git rev-list -n 1 "$TAG" 2>/dev/null || true)"
+            if [[ "$CURRENT_TARGET" == "$SOURCE_SHA" ]]; then
+              echo "Release $TAG already points to the verified commit."
+              exit 0
+            fi
+            gh release delete "$TAG" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY"
           fi
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
+            --target "$SOURCE_SHA" \
             --title "FOXY AI ${VERSION}" \
             --notes-file "$RUNNER_TEMP/foxy-release-notes.md" \
             --latest

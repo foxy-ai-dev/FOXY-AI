@@ -4,7 +4,9 @@ on:
   push:
     paths:
       - "FOXY_AI_BOT/**"
+      - "CHANGELOG.md"
       - ".github/workflows/foxy-source-inspect.yml"
+      - ".github/workflows/foxy-release.yml"
   workflow_dispatch:
 
 permissions:
