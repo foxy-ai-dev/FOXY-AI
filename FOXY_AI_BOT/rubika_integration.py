@@ -1150,7 +1150,7 @@ class RubikaClient:
     ) -> bool:
         local_kinds = {
             "/riddle": "riddle", "/dua": "dua", "/motivation": "motivation",
-            "/memory": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
+            "/anecdote": "memory", "/pnp": "pnp", "/text": "text", "/sermon": "sermon",
         }
         if command in local_kinds:
             await self.send_message(chat_id, get_entertainment_reply(local_kinds[command], _group_key(chat_id)), message_id)
@@ -1349,9 +1349,9 @@ class RubikaClient:
             await self._group_owner_transfer_command(command, chat_id, sender_id, message)
             return
         if command in {
-            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+            "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
+            "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
         }:
             await self._run_shared_user_feature(
                 command, chat_id, sender_id, message_id, args, group_mode=True
@@ -2408,14 +2408,14 @@ class RubikaClient:
         if command in {
             "/ask", "/ai", "/search", "/research", "/remember", "/memory", "/forget",
             "/clearhistory", "/challenge", "/suggest", "/idea", "/ideas", "/ideadone",
-            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+            "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
+            "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
         }:
             if command in {
-                "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+                "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
                 "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
+            "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
             }:
                 return await self._run_shared_user_feature(
                     command, chat_id, sender_id, message_id, args, group_mode=False
@@ -2466,9 +2466,9 @@ class RubikaClient:
             await self._group_owner_transfer_command(command, chat_id, sender_id, message)
             return
         if command in {
-            "/story", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold",
+            "/story", "/anecdote", "/dialogue", "/fact", "/fortune", "/bio", "/currency", "/gold,
             "/stocks", "/prayer", "/fontfa", "/fonten", "/saady", "/hadith",
-            "/riddle", "/dua", "/motivation", "/memory", "/pnp", "/text", "/sermon",
+            "/riddle", "/dua", "/motivation", "/anecdote", "/pnp", "/text", "/sermon",
         }:
             await self._run_shared_user_feature(
                 command, chat_id, sender_id, message_id, args, group_mode=True
