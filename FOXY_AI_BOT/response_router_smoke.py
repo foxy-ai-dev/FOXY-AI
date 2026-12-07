@@ -127,3 +127,41 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
 
 print("FOXY fast responses, explicit AI activation, sender-scoped persistence and RAG storage: passed")
 print("FOXY group wake-word routing: passed")
+
+    # Personal memories must persist per user and be included in substantive AI prompts.
+    from storage import add_memory, get_memories, clear_memories
+    memory_user_id = 987654321
+    memory_note = "یادداشت آزمایشی: کاربر به بازی‌سازی علاقه دارد."
+    clear_memories(memory_user_id)
+    add_memory(memory_user_id, memory_note)
+    assert get_memories(memory_user_id) == [memory_note]
+
+    import asyncio
+    import ai_service
+    captured_messages = []
+
+    async def fake_completion(messages):
+        captured_messages.extend(messages)
+        return "پاسخ آزمایشی حافظه"
+
+    original_completion = ai_service._chat_completion
+    try:
+        ai_service._chat_completion = fake_completion
+        reply = asyncio.run(ai_service.answer(
+            "memory-smoke-chat",
+            memory_user_id,
+            "تفاوت موتور بازی با موتور رندر چیست؟",
+            rate_checked=True,
+        ))
+    finally:
+        ai_service._chat_completion = original_completion
+
+    memory_context = next(
+        item["content"] for item in captured_messages
+        if item.get("role") == "system" and "یادداشت‌های اختیاری این کاربر" in item.get("content", "")
+    )
+    assert memory_note in memory_context, memory_context
+    assert reply == "پاسخ آزمایشی حافظه"
+    assert get_memories(memory_user_id) == [memory_note]
+    clear_memories(memory_user_id)
+    print("FOXY personal memory persistence and AI context retrieval: passed")
