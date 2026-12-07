@@ -262,6 +262,39 @@ def invalidate_training_context_cache() -> None:
         _context_cache = None
 
 
+def _extract_completion_text(data: object) -> str:
+    """Extract usable assistant text without ever stringifying null as 'None'."""
+    if not isinstance(data, dict):
+        raise RuntimeError("AI_INVALID_RESPONSE")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise RuntimeError("AI_INVALID_RESPONSE")
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        raise RuntimeError("AI_INVALID_RESPONSE")
+
+    content = message.get("content")
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        # Some compatible providers return text as a list of content blocks.
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") in {"text", "output_text"}:
+                value = block.get("text")
+                if isinstance(value, str):
+                    parts.append(value)
+        text = "\\n".join(part.strip() for part in parts if part.strip()).strip()
+    else:
+        text = ""
+
+    if not text or text.casefold() in {"none", "null", "undefined"}:
+        raise RuntimeError("AI_EMPTY_RESPONSE")
+    return text
+
+
 async def _chat_completion(messages: list[dict[str, str]]) -> str:
     if not AI_API_KEY or not AI_MODEL:
         raise RuntimeError("AI_NOT_CONFIGURED")
@@ -283,7 +316,7 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
         )
         response.raise_for_status()
         data = response.json()
-        return str(data["choices"][0]["message"]["content"]).strip()
+        return _extract_completion_text(data)
     except httpx.HTTPStatusError as exc:
         # Keep provider response bodies out of logs and user-visible exceptions.
         raise RuntimeError(f"AI_HTTP_{exc.response.status_code}") from exc
@@ -502,6 +535,10 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
             return "⏳ هم‌زمان درخواست‌های زیادی به سرویس هوش مصنوعی رسیده است. چند ثانیه بعد دوباره فاکسی را صدا کن. 🦊"
         if error_code == "AI_NOT_CONFIGURED":
             return "⚠️ اتصال هوش مصنوعی هنوز کامل تنظیم نشده است؛ مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور بررسی کند."
+        if error_code == "AI_EMPTY_RESPONSE":
+            return "⚠️ سرویس هوش مصنوعی پاسخ خالی فرستاد؛ پیام «None» ارسال نشد. چند لحظه بعد دوباره تلاش کن."
+        if error_code == "AI_INVALID_RESPONSE":
+            return "⚠️ قالب پاسخ سرویس هوش مصنوعی معتبر نبود؛ لطفاً دوباره تلاش کن."
         if error_code.startswith("AI_HTTP_"):
             status_code = error_code.removeprefix("AI_HTTP_")
             return f"⚠️ سرویس هوش مصنوعی با خطای HTTP {status_code} پاسخ داد. تنظیمات یا وضعیت سرویس را بررسی می‌کنم؛ فعلاً پاسخ ساختگی نمی‌دهم."

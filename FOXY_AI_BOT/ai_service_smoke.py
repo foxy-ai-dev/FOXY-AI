@@ -5,6 +5,36 @@ import time
 import ai_service as ai
 from settings import FOXY_IDENTITY_PROMPT
 
+# Provider responses must never stringify JSON null into the visible word "None".
+assert ai._extract_completion_text({
+    "choices": [{"message": {"content": "  پاسخ فارسی  "}}]
+}) == "پاسخ فارسی"
+assert ai._extract_completion_text({
+    "choices": [{"message": {"content": [
+        {"type": "text", "text": "بخش اول"},
+        {"type": "output_text", "text": "بخش دوم"},
+    ]}}]
+}) == "بخش اول\\nبخش دوم"
+for invalid_payload in (
+    {"choices": [{"message": {"content": None}}]},
+    {"choices": [{"message": {"content": ""}}]},
+    {"choices": [{"message": {"content": "None"}}]},
+    {"choices": [{"message": {"content": "null"}}]},
+):
+    try:
+        ai._extract_completion_text(invalid_payload)
+    except RuntimeError as exc:
+        assert str(exc) == "AI_EMPTY_RESPONSE"
+    else:
+        raise AssertionError("Empty provider response must not be sent to users")
+try:
+    ai._extract_completion_text({"choices": []})
+except RuntimeError as exc:
+    assert str(exc) == "AI_INVALID_RESPONSE"
+else:
+    raise AssertionError("Invalid provider response must be rejected")
+
+
 assert 1 <= ai._AI_MAX_CONCURRENT <= 6
 
 ai._REQUEST_HISTORY.clear()
