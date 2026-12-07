@@ -252,7 +252,7 @@ def _soroush_general_help_text() -> str:
         "**💜 فاکسی؛ همراه هوشمند گروه شما**",
         "_سازنده: Mr.Foxy_",
     ]
-    return "\\n".join(sections)
+    return "\n".join(sections)
 
 
 def _soroush_group_help_text() -> str:
@@ -309,4 +309,4 @@ def _soroush_group_help_text() -> str:
         "━━━━━━━━━━━━━━━━━━━━",
         "**🦊 مدیریت بهتر، گروه منظم‌تر**",
     ]
-    return "\\n".join(sections)
+    return "\n".join(sections)
