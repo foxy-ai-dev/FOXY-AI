@@ -20,7 +20,7 @@ for platform in PLATFORMS:
         assert "Group Manager" not in guide
 
 general = general_help_text("تلگرام")
-for phrase in ("جستجو [موضوع]", "پرسش از فاکسی", "ذخیره یادداشت", "راهنمای مدیریت"):
+for phrase in ("جستجو [موضوع]", "پرسش از فاکسی", "ذخیره یادداشت", "راهنمای مدیریت", "دعا [موضوع]", "دعای امتحان", "دعای آرامش", "دانلود", "دریافت فایل"):
     assert phrase in general, f"missing guide entry: {phrase}"
 
 admin = group_help_text("سروش‌پلاس")
