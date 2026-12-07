@@ -2621,7 +2621,8 @@ class RubikaClient:
                 "فرمان‌های روزمره را هم می‌توانی بدون اسلش و با عبارت فارسی بفرستی؛ مثل «راهنما»، «جستجو فناوری» و «چالش راهنما».\n"
                 "گفتگو: فاکسی متن یا /ask متن\n"
                 "چالش روز: /challenge، پاسخ: /challenge جواب پاسخ، جدول: /challenge رتبه\n"
-                "دستورات: /help ، /status ، /ask ، /search ، /research ، /download ، /dua ، /quran ، /ayah ، /surahs\n"
+                "دستورات: /help ، /status ، /ask ، /search ، /research ، /download ، /dua ، /quran ، /ayah ، /surahs ، /randomayah\n"
+                "قرآن: /quran نام سوره برای خواندن صفحه‌ای؛ /ayah 2:255 برای یک آیه؛ «دعا کن» برای آیهٔ تصادفی و «دعای آرامش» برای آیهٔ موضوعی.\n"
                 "مدیریت: /admin یا /grouphelp\n"
                 "حافظه شخصی: /remember، /memory، /forget، /clearhistory\n"
                 "بخش یادگرفتن فاکسی: https://foxy-ai-arzd.onrender.com/soroush-login",
