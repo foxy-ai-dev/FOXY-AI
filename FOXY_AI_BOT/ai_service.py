@@ -338,15 +338,18 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
         raise RuntimeError("AI_BUSY") from exc
 
     try:
+        is_gemini_38 = AI_MODEL.casefold().startswith("gemini-3.8")
         payload = {
             "model": AI_MODEL,
             "messages": messages,
-            "max_tokens": _AI_MAX_OUTPUT_TOKENS,
+            # A larger ceiling prevents Gemini 3.8 thinking tokens from consuming
+            # the entire response budget before it emits user-visible text.
+            "max_tokens": max(_AI_MAX_OUTPUT_TOKENS, 4096) if is_gemini_38 else _AI_MAX_OUTPUT_TOKENS,
         }
         # Gemini 3.8 can spend substantial time on internal reasoning by default.
         # Use low reasoning effort for responsive chat, and avoid legacy sampling
         # parameters that are not part of the current Gemini 3.8 API contract.
-        if AI_MODEL.casefold().startswith("gemini-3.8"):
+        if is_gemini_38:
             payload["reasoning_effort"] = "low"
         else:
             payload["temperature"] = 0.7
@@ -362,10 +365,18 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
         except RuntimeError as exc:
             if str(exc) != "AI_EMPTY_RESPONSE":
                 raise
-            # A few compatible gateways stop before producing text when the
-            # requested output budget is too small. Retry once with a larger budget.
+            # If Gemini 3.8 returns only internal reasoning and no visible text,
+            # retry with Google's faster Flash-Lite model so the user still gets
+            # an answer instead of a silent failure. This fallback is used only
+            # after an empty primary response; normal requests keep the selected model.
             retry_payload = dict(payload)
-            retry_payload["max_tokens"] = min(8192, max(3072, _AI_MAX_OUTPUT_TOKENS * 2))
+            if is_gemini_38:
+                retry_payload["model"] = "gemini-3.5-flash-lite"
+                retry_payload.pop("reasoning_effort", None)
+                retry_payload["temperature"] = 0.7
+                retry_payload["max_tokens"] = max(2048, min(4096, _AI_MAX_OUTPUT_TOKENS * 2))
+            else:
+                retry_payload["max_tokens"] = min(8192, max(3072, _AI_MAX_OUTPUT_TOKENS * 2))
             retry_response = await _http_client().post(
                 AI_API_URL,
                 json=retry_payload,
@@ -373,7 +384,18 @@ async def _chat_completion(messages: list[dict[str, str]]) -> str:
             )
             retry_response.raise_for_status()
             retry_data = retry_response.json()
-            return _extract_completion_text(retry_data)
+            try:
+                reply_text = _extract_completion_text(retry_data)
+            except RuntimeError as retry_exc:
+                if str(retry_exc) == "AI_EMPTY_RESPONSE" and is_gemini_38:
+                    raise RuntimeError("AI_EMPTY_RESPONSE_AFTER_FALLBACK") from retry_exc
+                raise
+            if is_gemini_38:
+                import logging
+                logging.getLogger("foxy_ai").warning(
+                    "Gemini 3.8 returned empty text; fallback model produced the response"
+                )
+            return reply_text
     except httpx.HTTPStatusError as exc:
         raise RuntimeError(f"AI_HTTP_{exc.response.status_code}") from exc
     except (httpx.RequestError, KeyError, IndexError, ValueError) as exc:
@@ -620,8 +642,8 @@ async def answer(chat_id: str, user_id: int, prompt: str, search_context: str = 
             return "⏳ هم‌زمان درخواست‌های زیادی به سرویس هوش مصنوعی رسیده است. چند ثانیه بعد دوباره فاکسی را صدا کن. 🦊"
         if error_code == "AI_NOT_CONFIGURED":
             return "⚠️ اتصال هوش مصنوعی هنوز کامل تنظیم نشده است؛ مدیر باید AI_API_KEY و AI_MODEL را در تنظیمات سرور بررسی کند."
-        if error_code == "AI_EMPTY_RESPONSE":
-            return "⚠️ سرویس هوش مصنوعی پاسخ خالی فرستاد؛ پیام «None» ارسال نشد. چند لحظه بعد دوباره تلاش کن."
+        if error_code in {"AI_EMPTY_RESPONSE", "AI_EMPTY_RESPONSE_AFTER_FALLBACK"}:
+            return "⚠️ سرویس هوش مصنوعی این بار متن قابل‌نمایش برنگرداند. چند لحظه بعد دوباره فاکسی را صدا کن."
         if error_code == "AI_INVALID_RESPONSE":
             return "⚠️ قالب پاسخ سرویس هوش مصنوعی معتبر نبود؛ لطفاً دوباره تلاش کن."
         if error_code.startswith("AI_HTTP_"):
