@@ -400,7 +400,18 @@ def register_handlers(
             "Soroush outgoing group command received: command_resolved=%s slash=%s wake=%s",
             bool(resolved), is_slash_command, is_foxy_wake,
         )
-        message = _SoroushMessage(event, account_id)
+        reply_event = getattr(event, "reply_to_message", None)
+        if callable(reply_event):
+            reply_event = None
+        if reply_event is None and _reply_event_id(event) is not None:
+            getter = getattr(event, "get_reply_message", None)
+            if callable(getter):
+                try:
+                    reply_event = await getter()
+                except Exception as exc:
+                    logger.debug("Could not read the outgoing command reply (%s)", type(exc).__name__)
+
+        message = _SoroushMessage(event, account_id, reply_event, client=client)
         token = _CURRENT_MESSAGE.set(message)
         try:
             await core.catch_all(message)
