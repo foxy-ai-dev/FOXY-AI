@@ -134,6 +134,8 @@ _DUA_TOPIC_ALIASES = {
 def get_dua_reply(topic: str = "", chat_id: str | int = "global") -> str:
     """Return a varied, clearly labelled suggested prayer for a known topic."""
     value = " ".join(str(topic or "").strip().casefold().replace("ي", "ی").replace("ك", "ک").split())
+    if value.startswith("برای "):
+        value = value[5:].strip()
     if not value:
         return get_entertainment_reply("dua", chat_id)
     category = _DUA_TOPIC_ALIASES.get(value)
