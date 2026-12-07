@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert process_ai_activation("سؤال اول", "telegram", "persistent-1", 42) == ("run", "سؤال اول")
     assert process_ai_activation("سؤال دوم", "telegram", "persistent-1", 42) == ("run", "سؤال دوم")
     assert process_ai_activation("فاکسی هوش مصنوعی خاموش شو", "telegram", "persistent-1", 42) == ("disabled", None)
-    assert process_ai_activation("سؤال سوم", "telegram", "persistent-1", 42) == ("none", None)
+    assert process_ai_activation("سؤال سوم", "telegram", "persistent-1", 42) == ("blocked", None)
 
     # The full owner prompt is versioned and survives a new storage connection.
     first = set_training_prompt("همیشه فارسی روان پاسخ بده و در صورت تردید سؤال بپرس.")
