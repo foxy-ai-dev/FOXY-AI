@@ -263,36 +263,117 @@ def invalidate_training_context_cache() -> None:
 
 
 def _extract_completion_text(data: object) -> str:
-    """Extract usable assistant text without ever stringifying null as 'None'."""
+    """Extract assistant text from common OpenAI-compatible response shapes."""
     if not isinstance(data, dict):
         raise RuntimeError("AI_INVALID_RESPONSE")
+
+    def collect(value: object) -> list[str]:
+        parts: list[str] = []
+        if isinstance(value, str):
+            if value.strip():
+                parts.append(value.strip())
+        elif isinstance(value, list):
+            for block in value:
+                if isinstance(block, str) and block.strip():
+                    parts.append(block.strip())
+                elif isinstance(block, dict):
+                    kind = str(block.get("type") or "").casefold()
+                    if kind in {"text", "output_text", "refusal"}:
+                        text_value = block.get("text") or block.get("content")
+                        if isinstance(text_value, str) and text_value.strip():
+                            parts.append(text_value.strip())
+        return parts
+
     choices = data.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise RuntimeError("AI_INVALID_RESPONSE")
-    message = choices[0].get("message")
-    if not isinstance(message, dict):
-        raise RuntimeError("AI_INVALID_RESPONSE")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        choice = choices[0]
+        message = choice.get("message")
+        if isinstance(message, dict):
+            # Some providers expose refusal or output_text separately.
+            for key in ("content", "output_text", "refusal"):
+                parts = collect(message.get(key))
+                if parts:
+                    return "\\n".join(parts).strip()
+        parts = collect(choice.get("text"))
+        if parts:
+            return "\\n".join(parts).strip()
 
-    content = message.get("content")
-    if isinstance(content, str):
-        text = content.strip()
-    elif isinstance(content, list):
-        # Some compatible providers return text as a list of content blocks.
-        parts = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") in {"text", "output_text"}:
-                value = block.get("text")
-                if isinstance(value, str):
-                    parts.append(value)
-        text = "\\n".join(part.strip() for part in parts if part.strip()).strip()
-    else:
-        text = ""
+    # Support Responses-API-shaped payloads from compatible gateways.
+    parts = collect(data.get("output_text"))
+    if parts:
+        return "\\n".join(parts).strip()
+    output = data.get("output")
+    if isinstance(output, list):
+        for item in output:
+            if isinstance(item, dict):
+                parts.extend(collect(item.get("content")))
+        if parts:
+            return "\\n".join(parts).strip()
 
-    if not text or text.casefold() in {"none", "null", "undefined"}:
-        raise RuntimeError("AI_EMPTY_RESPONSE")
-    return text
+    # Log only response structure, never prompt, content, or credentials.
+    finish = "unknown"
+    message_keys = []
+    content_type = "missing"
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        choice = choices[0]
+        finish = str(choice.get("finish_reason") or "unknown")[:40]
+        message = choice.get("message")
+        if isinstance(message, dict):
+            message_keys = sorted(str(key) for key in message.keys())[:20]
+            content_type = type(message.get("content")).__name__
+    import logging
+    logging.getLogger("foxy_ai").warning(
+        "AI response contained no displayable text: top_keys=%s finish_reason=%s message_keys=%s content_type=%s",
+        sorted(str(key) for key in data.keys())[:20], finish, message_keys, content_type,
+    )
+    raise RuntimeError("AI_EMPTY_RESPONSE")
+
+
+async def _chat_completion(messages: list[dict[str, str]]) -> str:
+    if not AI_API_KEY or not AI_MODEL:
+        raise RuntimeError("AI_NOT_CONFIGURED")
+    try:
+        await asyncio.wait_for(_AI_SEMAPHORE.acquire(), timeout=_AI_QUEUE_WAIT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("AI_BUSY") from exc
+
+    try:
+        payload = {
+            "model": AI_MODEL,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": _AI_MAX_OUTPUT_TOKENS,
+        }
+        response = await _http_client().post(
+            AI_API_URL,
+            json=payload,
+            headers={"Authorization": f"Bearer {AI_API_KEY}"},
+        )
+        response.raise_for_status()
+        data = response.json()
+        try:
+            return _extract_completion_text(data)
+        except RuntimeError as exc:
+            if str(exc) != "AI_EMPTY_RESPONSE":
+                raise
+            # A few compatible gateways stop before producing text when the
+            # requested output budget is too small. Retry once with a larger budget.
+            retry_payload = dict(payload)
+            retry_payload["max_tokens"] = min(8192, max(3072, _AI_MAX_OUTPUT_TOKENS * 2))
+            retry_response = await _http_client().post(
+                AI_API_URL,
+                json=retry_payload,
+                headers={"Authorization": f"Bearer {AI_API_KEY}"},
+            )
+            retry_response.raise_for_status()
+            retry_data = retry_response.json()
+            return _extract_completion_text(retry_data)
+    except httpx.HTTPStatusError as exc:
+        raise RuntimeError(f"AI_HTTP_{exc.response.status_code}") from exc
+    except (httpx.RequestError, KeyError, IndexError, ValueError) as exc:
+        raise RuntimeError(f"AI_REQUEST_FAILED: {type(exc).__name__}") from exc
+    finally:
+        _AI_SEMAPHORE.release()
 
 
 async def _chat_completion(messages: list[dict[str, str]]) -> str:
