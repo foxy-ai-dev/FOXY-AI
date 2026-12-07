@@ -46,6 +46,10 @@ FOXY AI پروژه‌ای در حال توسعه از **Nevrox Studio** است. 
 
 با آماده شدن هر نسخه، شماره نسخه در فایل release_info.py افزایش می‌یابد و GitHub Actions انتشار متناظر را از روی CHANGELOG.md ایجاد می‌کند.
 
+## 🦊 پنل فاکسی
+
+رابط داشبورد FOXY PANEL در پوشهٔ [FOXY-PANEL](FOXY-PANEL/README.md) قرار دارد. فهرست تغییرات آن در [FOXY-PANEL/CHANGELOG.md](FOXY-PANEL/CHANGELOG.md) است. انتشار نسخه‌های پنل از گردش‌کار **FOXY PANEL Release** در بخش Actions انجام می‌شود.
+
 ## 🧪 بررسی کیفیت
 
 روی هر تغییر در شاخهٔ اصلی، گردش‌کارهای GitHub Actions کد پایتون، مسیر فرمان‌های فارسی، راهنما و تست‌های آفلاین سرویس‌ها را بررسی می‌کنند.
