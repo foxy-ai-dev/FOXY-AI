@@ -14,6 +14,7 @@ from typing import Any
 
 from ai_service import answer as ai_answer, allow_ai_request, invalidate_training_context_cache
 from jokes import get_joke
+from entertainment_features import get_entertainment_reply
 from search_service import search as web_search
 from settings import OWNER_IDS, MODERATOR_IDS, WARNING_LIMIT, ANTISPAM_WINDOW_SECONDS, ANTISPAM_MAX_MESSAGES, is_moderator
 from mini_game import (
@@ -2444,6 +2445,11 @@ async def hadith_feature(message) -> None:
     await message.reply(f"📜 حدیث کوتاه\n{arabic}\n\nترجمه: {translation}\nمنبع: {source}")
 
 
+async def local_entertainment_feature(message, kind: str) -> None:
+    """Serve short Persian entertainment replies locally, without AI or repeated recent picks."""
+    await message.reply(get_entertainment_reply(kind, _chat_id(message)))
+
+
 async def _dispatch_persian_menu(message, raw_text: str) -> bool:
     """Route old slash commands and Persian labels to the same guarded handlers."""
     raw = str(raw_text or "").strip()
@@ -2551,6 +2557,15 @@ async def _dispatch_persian_menu(message, raw_text: str) -> bool:
         return True
 
     aliases = [
+        ("چیستان", lambda m: local_entertainment_feature(m, "riddle"), "none"),
+        ("معما", lambda m: local_entertainment_feature(m, "riddle"), "none"),
+        ("دعا", lambda m: local_entertainment_feature(m, "dua"), "none"),
+        ("انگیزشی", lambda m: local_entertainment_feature(m, "motivation"), "none"),
+        ("متن انگیزشی", lambda m: local_entertainment_feature(m, "motivation"), "none"),
+        ("خاطره", lambda m: local_entertainment_feature(m, "memory"), "none"),
+        ("پ ن پ", lambda m: local_entertainment_feature(m, "pnp"), "none"),
+        ("تکست", lambda m: local_entertainment_feature(m, "text"), "none"),
+        ("خطبه", lambda m: local_entertainment_feature(m, "sermon"), "none"),
         ("حالت کنونی", show_group_reply_style, "none"),
         ("حالت مودب", lambda m: set_group_reply_style(m, "polite"), "none"),
         ("حالت خودمانی", lambda m: set_group_reply_style(m, "casual"), "none"),
