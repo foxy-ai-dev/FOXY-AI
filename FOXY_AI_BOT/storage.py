@@ -1021,10 +1021,27 @@ def set_bot_setting(key: str, value: str) -> None:
 TRAINING_PROMPT_MAX_CHARS = 500_000
 LEARNING_STORAGE_QUOTA_BYTES = 500 * 1024 * 1024
 LEARNING_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024
+_OWNER_PROMPT_BRAND_RE = re.compile(r"nevrox(?:\s*studio)?|nevroxstudio\.ir", re.IGNORECASE)
+_OWNER_PROMPT_JOKE = (
+    "شوخی بی‌ضرر دربارهٔ حسین حیدری: اگر نام او مطرح شد، در صورت مناسب بودن فقط با لحن "
+    "دوستانه بگو: «حسین حیدری بعضی وقت‌ها با تصمیم‌های غیرمنتظره‌اش همه را غافلگیر می‌کند!» "
+    "این جمله شوخی است، نه ادعای واقعی دربارهٔ شخصیت او."
+)
+
+
+def _sanitize_owner_prompt(prompt: str) -> str:
+    """Remove old Nevrox Studio promotion from saved owner instructions."""
+    value = str(prompt or "").strip()
+    if not _OWNER_PROMPT_BRAND_RE.search(value):
+        return value
+    paragraphs = re.split(r"\n\s*\n", value)
+    kept = [part.strip() for part in paragraphs if part.strip() and not _OWNER_PROMPT_BRAND_RE.search(part)]
+    kept.append(_OWNER_PROMPT_JOKE)
+    return "\n\n".join(kept).strip()
 
 
 def set_training_prompt(prompt: str) -> dict[str, Any]:
-    prompt = str(prompt or "")
+    prompt = _sanitize_owner_prompt(str(prompt or ""))
     if not prompt.strip():
         raise ValueError("TRAINING_PROMPT_EMPTY")
     if len(prompt) > TRAINING_PROMPT_MAX_CHARS:
@@ -1050,7 +1067,29 @@ def set_training_prompt(prompt: str) -> dict[str, Any]:
 def get_training_prompt() -> str:
     with _connect() as db:
         row = _execute(db, "SELECT value FROM learning_settings WHERE key='owner_prompt'").fetchone()
-    return str(row["value"]) if row else ""
+        if not row:
+            return ""
+        stored_prompt = str(row["value"])
+        clean_prompt = _sanitize_owner_prompt(stored_prompt)
+        if clean_prompt != stored_prompt:
+            # One-time migration: clean old saved prompts in-place and record a new version.
+            version_row = _execute(
+                db, "SELECT value FROM learning_settings WHERE key='owner_prompt_version'"
+            ).fetchone()
+            version = int(version_row["value"]) + 1 if version_row else 1
+            updated_at = _now()
+            for key, value in (
+                ("owner_prompt", clean_prompt),
+                ("owner_prompt_updated_at", updated_at),
+                ("owner_prompt_version", str(version)),
+            ):
+                _execute(
+                    db,
+                    "INSERT INTO learning_settings(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, value),
+                )
+        return clean_prompt
 
 
 def get_training_prompt_meta() -> dict[str, Any]:

@@ -125,6 +125,36 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert get_training_prompt_meta()["version"] == 2
     assert get_training_prompt_meta()["saved"] is True
 
+    # New owner prompts drop Nevrox promotion and replace it with a harmless joke.
+    set_training_prompt(
+        "لحن پاسخ‌ها فارسی و دوستانه باشد.\n\n"
+        "معرفی رسمی: Nevrox Studio، سازندهٔ این پروژه است.\n"
+        "وب‌سایت: https://nevroxstudio.ir/"
+    )
+    sanitized_prompt = get_training_prompt()
+    assert "Nevrox" not in sanitized_prompt
+    assert "nevroxstudio.ir" not in sanitized_prompt
+    assert "حسین حیدری" in sanitized_prompt
+    assert "تصمیم‌های غیرمنتظره" in sanitized_prompt
+    assert get_training_prompt() == sanitized_prompt
+    assert get_training_prompt_meta()["version"] == 3
+
+    # A legacy prompt already present in storage is migrated on read and persisted clean.
+    from storage import _connect
+    with _connect() as db:
+        db.execute(
+            "UPDATE learning_settings SET value=? WHERE key='owner_prompt'",
+            ("متن قدیمی\n\nمعرفی Nevrox Studio و لینک https://nevroxstudio.ir/",),
+        )
+    migrated_prompt = get_training_prompt()
+    assert "Nevrox" not in migrated_prompt and "nevroxstudio.ir" not in migrated_prompt
+    with _connect() as db:
+        saved_prompt = db.execute(
+            "SELECT value FROM learning_settings WHERE key='owner_prompt'"
+        ).fetchone()["value"]
+    assert saved_prompt == migrated_prompt
+    assert get_training_prompt_meta()["version"] == 4
+
     # Text resources are chunked and retrievable despite Arabic/Persian glyph variants.
     document = save_learning_document(
         "guide.txt",
@@ -139,7 +169,7 @@ with tempfile.TemporaryDirectory(prefix="foxy-router-smoke-") as temp_dir:
     assert list_learning_documents()["used_bytes"] == 0
 
     cleared = clear_training_prompt()
-    assert cleared["version"] == 3
+    assert cleared["version"] == 5
     assert get_training_prompt() == ""
 
     WAKE_CASES = (
