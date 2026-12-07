@@ -14,7 +14,10 @@ for platform in PLATFORMS:
     assert not re.search(r"/[A-Za-z][A-Za-z0-9_]*", menu), "English slash commands leaked into the Persian menu"
 
     for guide in (general_help_text(platform), group_help_text(platform)):
-        assert "🌐" in guide and "✦" in guide
+        if platform == "سروش‌پلاس":
+            assert "**" in guide and "`" in guide, "Soroush guide must use rich Markdown formatting"
+        else:
+            assert "🌐" in guide and "✦" in guide
         assert not re.search(r"/[A-Za-z][A-Za-z0-9_]*", guide), "English slash commands leaked into the Persian guide"
         assert not re.search(r"(?m)^\s*[A-Za-z][A-Za-z0-9_]*\s*[—:]", guide), "English command label leaked into the Persian guide"
         assert "Group Manager" not in guide
